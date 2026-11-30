@@ -25,19 +25,25 @@
 	function showUpdate(id: string): void {
 		markUpdateSeen(id);
 		updateReady = true;
+		armHide();
+	}
+	// The auto-hide waits while the notice is hovered, touched or focused.
+	function armHide(): void {
+		clearTimeout(hideTimer);
 		hideTimer = setTimeout(dismissUpdate, 9000);
+	}
+	function pauseHide(): void {
+		clearTimeout(hideTimer);
 	}
 	/** A reload would drop text the user has typed but not sent (drafts are kept in memory on the web). */
 	function hasUnsentText(): boolean {
-		return [...document.querySelectorAll('textarea, input:not([type])')].some(
-			(el) => (el as HTMLInputElement | HTMLTextAreaElement).value.trim() !== ''
-		);
+		// Only the message composer: other fields (search, dialogs with prefilled values) are not drafts.
+		return [...document.querySelectorAll<HTMLTextAreaElement>('textarea.composer-input')].some((el) => el.value.trim() !== '');
 	}
 	function reload(): void {
 		if (hasUnsentText()) {
 			updateBlocked = true;
-			clearTimeout(hideTimer);
-			hideTimer = setTimeout(dismissUpdate, 9000);
+			armHide();
 			return;
 		}
 		location.reload();
@@ -70,7 +76,16 @@
 {@render children()}
 
 {#if updateReady}
-	<div class="update" role="status">
+	<div
+		class="update"
+		role="status"
+		onpointerenter={pauseHide}
+		onpointerleave={armHide}
+		ontouchstart={pauseHide}
+		ontouchend={armHide}
+		onfocusin={pauseHide}
+		onfocusout={armHide}
+	>
 		<span>{updateBlocked ? t('update_later') : t('update_ready')}</span>
 		{#if !updateBlocked}
 			<button type="button" class="go" onclick={reload}>{t('update_reload')}</button>
@@ -80,11 +95,11 @@
 {/if}
 
 <style>
-	/* Top of the screen, below the status bar: the composer and every input stay free at the bottom. */
+	/* Just under the header bar (landing header and app bar, --bar-h): it never hides the header, and the composer stays free at the bottom. */
 	.update {
 		position: fixed;
 		left: 50%;
-		top: calc(env(safe-area-inset-top, 0px) + 0.5rem);
+		top: calc(env(safe-area-inset-top, 0px) + var(--bar-h) + 0.6rem);
 		transform: translateX(-50%);
 		z-index: 50;
 		display: flex;
