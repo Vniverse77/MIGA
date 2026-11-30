@@ -30,7 +30,9 @@ and web app operated by the person named above. The Turkish information notice u
 ## 2. What MIGA does not collect
 
 - No phone number, e-mail address, name or account. You do not sign up.
-- No analytics, advertising, tracking cookies or third-party requests inside the app.
+- No analytics, advertising or tracking cookies. The only request to a third party is the optional link preview
+  (see section 5): in the Android and desktop apps, when you send a link, your device itself may load that web page.
+  It is on by default and can be switched off in Settings, Privacy. The web app never does this.
 - No message content, no contact list, no profile name: these exist only on your devices and, as encrypted
   data, on the way between them. The relay holds no key that can open them.
 
@@ -69,6 +71,9 @@ Please do not assume more privacy than MIGA gives:
 - **Metadata is visible to the relay:** which address sends to which address, when, and the size of the encrypted
   data. It cannot see the text, the name you chose to share, or who is behind an address.
 - **Addresses are stable identifiers.** Anyone who knows your address can send messages to you. Use "block" in the app for unwanted senders, and "report" (chat menu) to tell the operator about abuse.
+- **Link previews (Android and desktop apps):** if the setting is on and you send a link, your device loads that
+  web page directly, so the site sees your IP address. We do not see it and it does not pass through our relay.
+  The preview then travels inside the encrypted message. Turn it off in Settings, Privacy.
 - A person who gets hold of your unlocked device, or your secret key, can read your chats.
 - Message size and timing can reveal patterns even though the text is encrypted.
 

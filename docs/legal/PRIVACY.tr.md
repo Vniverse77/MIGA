@@ -29,7 +29,9 @@ adı geçen kişinin işlettiği aktarıcıyı ve web uygulamasını kapsar. KVK
 ## 2. MIGA'nın toplamadıkları
 
 - Telefon numarası, e-posta adresi, ad veya hesap yok. Kayıt olmazsın.
-- Uygulama içinde analitik, reklam, takip çerezi veya üçüncü taraf isteği yok.
+- Analitik, reklam veya takip çerezi yok. Üçüncü tarafa tek istek isteğe bağlı bağlantı önizlemesidir (bölüm 5):
+  Android ve masaüstü uygulamalarında bir bağlantı gönderdiğinde cihazın o web sayfasını kendisi yükleyebilir. Varsayılan
+  olarak açıktır; Ayarlar, Gizlilik'ten kapatılır. Web uygulaması bunu hiç yapmaz.
 - Mesaj içeriği, kişi listesi ve profil adı yok: bunlar yalnızca cihazlarında, aralarında ise şifreli olarak bulunur.
   Aktarıcıda bunları açabilecek anahtar yoktur.
 
@@ -70,6 +72,9 @@ MIGA'nın verdiğinden fazla gizlilik varsaymayın:
   Metni, paylaşmayı seçtiğin adı ve bir adresin arkasındaki kişiyi göremez.
 - **Adresler sabit tanımlayıcıdır.** Adresini bilen herkes sana mesaj gönderebilir. İstenmeyen gönderenler için
   uygulamadaki "engelle" seçeneğini, kötüye kullanımı işleticiye bildirmek için sohbet menüsündeki "bildir" seçeneğini kullan.
+- **Bağlantı önizlemeleri (Android ve masaüstü uygulamaları):** ayar açıksa ve bir bağlantı gönderirsen cihazın o web
+  sayfasını doğrudan yükler; site IP adresini görür. Biz görmeyiz, aktarıcımızdan geçmez. Önizleme sonra şifreli mesajın
+  içinde gider. Ayarlar, Gizlilik'ten kapat.
 - Kilidi açık cihazını ya da gizli anahtarını ele geçiren kişi sohbetlerini okuyabilir.
 - Metin şifreli olsa da mesaj boyutu ve zamanlaması örüntüler ele verebilir.
 
