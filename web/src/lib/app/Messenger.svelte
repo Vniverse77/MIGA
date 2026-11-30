@@ -95,6 +95,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import Shortcuts from './Shortcuts.svelte';
 	import MessageSheet from './MessageSheet.svelte';
 	import { swipeReply } from './swipe';
+	import { appear, progress, quiet as quietAppear, swipeNav, type Handler, type Rules } from './gestures';
 	import { pwa, promptInstall, setUnreadBadge } from '../pwa.svelte';
 	import BackgroundSetting from './BackgroundSetting.svelte';
 	import { closeTopLayer, layers, onShortcutKey, shortcutsOn, type ShortcutActions } from './shortcuts.svelte';
@@ -365,6 +366,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	// inside the app (chat -> list, settings or safety number -> chat) and answers false only on the conversation list,
 	// where the app may close. Browser history is not used: entries made without a tap are skipped by WebView.
 	function stepBack(): boolean {
+		// System Back during a swipe's settle: a finished swipe already was that Back; a cancelled one is rolled back first.
+		if (pendingFinish) {
+			const commit = pendingKind === 'commit';
+			void pendingFinish();
+			if (commit) return true;
+		}
 		// One layer per Back: dialog, viewer, sheet or menu first, then the emoji/GIF panel under them.
 		if (layers.lang) return (layers.lang = false), true;
 		if (confirmOpen()) return dismissConfirm(), true;
@@ -516,7 +523,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	});
 
 	// Screen transitions (phone layout only, see the CSS): list <-> chat slides, everything else fades.
-	let nav = $state<'' | 'fwd' | 'back' | 'fade'>('');
+	let nav = $state<'' | 'fwd' | 'back' | 'fade' | 'panel'>('');
+	/** A swipe drives the screen change itself: 'skip' = no extra transition, 'panel' = the next screen slides in from the right. */
+	let navHint = '';
 	/** Called before the DOM changes: the chat that is about to disappear leaves as a snapshot sliding to the right. */
 	function slideChatOut(): void {
 		const shell = document.querySelector('.shell:not(.desktop)');
@@ -535,18 +544,178 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const run = ghost.animate([{ transform: 'none' }, { transform: 'translateX(100%)' }], { duration: 250, easing: 'cubic-bezier(0.3, 0, 0, 1)', fill: 'forwards' });
 		run.onfinish = run.oncancel = () => ghost.remove();
 	}
+	// Opening a chat or screen mounts the whole history at once: only bubbles that arrive later animate.
+	$effect.pre(() => {
+		void active;
+		void view;
+		quietAppear(900);
+	});
 	let prevScreen: string | undefined;
 	let navTimer: ReturnType<typeof setTimeout> | undefined;
 	$effect.pre(() => {
 		const s = screen;
 		if (prevScreen !== undefined && s !== prevScreen && ready) {
-			nav = prevScreen === 'list' && s === 'chat' ? 'fwd' : prevScreen === 'chat' && s === 'list' ? 'back' : 'fade';
+			nav = navHint === 'skip' ? '' : navHint === 'panel' ? 'panel' : prevScreen === 'list' && s === 'chat' ? 'fwd' : prevScreen === 'chat' && s === 'list' ? 'back' : 'fade';
 			if (nav === 'back') slideChatOut();
 			clearTimeout(navTimer);
 			navTimer = setTimeout(() => (nav = ''), 320);
 		}
 		prevScreen = s;
 	});
+
+	// ---- Swipe navigation (phone layout, touch only; gestures.ts has the pointer logic) ----
+	// Right: chat -> list, sub screen -> back, list -> own profile/settings (drawer). Left: chat -> contact profile or group info,
+	// settings -> list. Bubbles keep left = reply (swipe.ts). While dragging, the screen follows the finger with the one underneath
+	// (the list) dimmed and shifted a little.
+	const SWIPE_MS = 220;
+	const SWIPE_EASE = 'cubic-bezier(0.3, 0, 0, 1)';
+	const PARALLAX = 0.24;
+	const reducedMotion = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches;
+	const swipeEls = (): { shell: HTMLElement | null; main: HTMLElement | null; list: HTMLElement | null } => {
+		const shell = document.querySelector<HTMLElement>('.shell:not(.desktop)');
+		return { shell, main: shell?.querySelector<HTMLElement>(':scope > main') ?? null, list: shell?.querySelector<HTMLElement>(':scope > aside') ?? null };
+	};
+	/** Moves one screen: `to` is a translate in px, `fade` the opacity; animated when `ms` > 0. */
+	function place(el: HTMLElement | null, x: number, opacity: number, ms: number): void {
+		if (!el) return;
+		el.style.transition = ms ? `transform ${ms}ms ${SWIPE_EASE}, opacity ${ms}ms ${SWIPE_EASE}` : 'none';
+		el.style.transform = x ? `translateX(${x}px)` : '';
+		el.style.opacity = opacity < 1 ? String(opacity) : '';
+	}
+	/** Runs the closing animation, then `done()` (state change) and a clean-up one tick later so nothing flashes. */
+	let settleTimer: ReturnType<typeof setTimeout> | undefined;
+	/** The settle that has not finished yet: a new touch completes it at once (state change included) before anything else. */
+	let pendingFinish: (() => Promise<void>) | null = null;
+	/** Drops any pending settle and all inline swipe styles, so a new drag (or a finished one) starts from a clean state. */
+	function clearSwipe(): void {
+		clearTimeout(settleTimer);
+		const { shell, main, list } = swipeEls();
+		for (const el of [main, list]) if (el) (el.style.transition = el.style.transform = el.style.opacity = ''), el.style.removeProperty('will-change');
+		shell?.classList.remove('swiping', 'under');
+	}
+	let swipeGen = 0;
+	function beginSwipe(): void {
+		swipeGen++;
+		clearSwipe();
+	}
+	/** 'commit' = the swipe changes screen when it settles, 'cancel' = it only returns to where it was. */
+	let pendingKind: 'commit' | 'cancel' = 'cancel';
+	function settle(done: (() => void) | null, animate: () => void, kind: 'commit' | 'cancel' = 'cancel', instant = false): void {
+		const ms = reducedMotion() || instant ? 0 : SWIPE_MS;
+		animate();
+		const finish = async (): Promise<void> => {
+			if (pendingFinish !== finish) return;
+			pendingFinish = null;
+			clearTimeout(settleTimer);
+			navHint = done ? 'skip' : '';
+			const gen = swipeGen;
+			done?.();
+			await tick();
+			if (gen === swipeGen) clearSwipe();
+			navHint = '';
+		};
+		pendingFinish = finish;
+		pendingKind = kind;
+		if (ms) settleTimer = setTimeout(finish, ms + 20);
+		else void finish();
+	}
+	/** "Slide this screen away to reveal the list": back from a chat, or from a sub screen that returns to the list. */
+	function slideAway(dirn: 1 | -1, listBelow: () => boolean, commit: () => void): Handler {
+		return {
+			begin() {
+				beginSwipe();
+				const { shell, main, list } = swipeEls();
+				shell?.classList.add('swiping');
+				if (listBelow()) shell?.classList.add('under');
+				for (const el of [main, list]) el?.style.setProperty('will-change', 'transform');
+			},
+			move(d, w) {
+				const { main, list } = swipeEls();
+				const p = progress(d, w);
+				place(main, dirn * d, 1, 0);
+				place(list, dirn === 1 ? -PARALLAX * w * (1 - p) : PARALLAX * w * (1 - p), 0.4 + 0.6 * p, 0);
+			},
+			end(ok, instant) {
+				const { main, list } = swipeEls();
+				const ms = reducedMotion() || instant ? 0 : SWIPE_MS;
+				settle(ok ? commit : null, () => {
+					const w = main?.clientWidth ?? 0;
+					if (ok) {
+						place(main, dirn * w, 1, ms);
+						place(list, 0, 1, ms);
+					} else {
+						place(main, 0, 1, ms);
+						place(list, dirn === 1 ? -PARALLAX * w : PARALLAX * w, 0.4, ms);
+					}
+				}, ok ? 'commit' : 'cancel', instant);
+			}
+		};
+	}
+	/** Own profile / settings as a drawer from the left: opened at once, the finger pulls it in. */
+	const drawerHandler: Handler = {
+		begin() {
+			beginSwipe();
+			navHint = 'skip';
+			view = 'settings';
+			const { shell, main, list } = swipeEls();
+			shell?.classList.add('swiping', 'under');
+			for (const el of [main, list]) el?.style.setProperty('will-change', 'transform');
+			place(main, -(main?.clientWidth ?? 0), 1, 0);
+			void tick().then(() => (navHint = ''));
+		},
+		move(d, w) {
+			const { main, list } = swipeEls();
+			const p = progress(d, w);
+			place(main, -w + d, 1, 0);
+			place(list, PARALLAX * w * p, 1 - 0.6 * p, 0);
+		},
+		end(ok, instant) {
+			const { main, list } = swipeEls();
+			const ms = reducedMotion() || instant ? 0 : SWIPE_MS;
+			settle(ok ? null : () => (view = 'chat'), () => {
+				const w = main?.clientWidth ?? 0;
+				if (ok) {
+					place(main, 0, 1, ms);
+					place(list, PARALLAX * w, 0.4, ms);
+				} else {
+					place(main, -w, 1, ms);
+					place(list, 0, 1, ms);
+				}
+			}, 'cancel', instant);
+		}
+	};
+	/** Left swipe in a chat: the chat slides a little with the finger, then the profile panel comes in from the right. */
+	const profileHandler: Handler = {
+		begin() {
+			beginSwipe();
+			swipeEls().main?.style.setProperty('will-change', 'transform');
+		},
+		move(d, w) {
+			const p = progress(d, w);
+			place(swipeEls().main, -d * 0.4, 1 - 0.3 * p, 0);
+		},
+		end(ok, instant) {
+			const ms = reducedMotion() || instant ? 0 : SWIPE_MS;
+			const { main } = swipeEls();
+			if (!ok) return settle(null, () => place(main, 0, 1, ms), 'cancel', instant);
+			clearSwipe();
+			navHint = 'panel';
+			if (activeGroup) gSettingsOpen = true;
+			else if (activeContact) openVerify(activeContact.address);
+			void tick().then(() => (navHint = ''));
+		}
+	};
+	const backHandler = slideAway(1, () => !active && !(view === 'settings' && setPage), stepBack);
+	const chatBackHandler = slideAway(1, () => true, stepBack);
+	const closeDrawerHandler = slideAway(-1, () => !active, stepBack);
+	function navRules(): Rules | null {
+		void pendingFinish?.();
+		if (!phoneLayout || !identity || !ready || overlayCount > 0 || chatSheet || emojiOpen || gifOpen || msgMenu || gMenu || newMenu || ctx || menuOpen || nudge || layers.lang || confirmOpen() || sheetOpen() || viewer || scanning) return null;
+		if (screen === 'list') return { right: drawerHandler };
+		if (screen === 'chat') return activeGroup || activeContact ? { right: chatBackHandler, left: profileHandler } : { right: chatBackHandler };
+		if (view === 'settings' && !setPage) return { left: closeDrawerHandler };
+		return { right: backHandler };
+	}
 	const hexOf = (rgb: string): string | null => {
 		const m = rgb.match(/\d+/g);
 		return m && m.length >= 3 ? '#' + m.slice(0, 3).map((n) => Number(n).toString(16).padStart(2, '0')).join('') : null;
@@ -3782,7 +3951,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	<p class="hint">{t('profile_note')} {t('photo_note')}</p>
 {/snippet}
 
-<div class="shell" class:desktop={isDesktop} class:sub={view !== 'chat' && !!identity} class:chat-open={active !== null || view !== 'chat'} class:nav-fwd={nav === 'fwd'} class:nav-back={nav === 'back'} class:nav-fade={nav === 'fade'}>
+<div class="shell" use:swipeNav={{ rules: navRules, haptic: () => platform.haptic?.(), ondrag: () => (pressEnd(), rowPressEnd()) }} class:desktop={isDesktop} class:sub={view !== 'chat' && !!identity} class:chat-open={active !== null || view !== 'chat'} class:nav-fwd={nav === 'fwd'} class:nav-back={nav === 'back'} class:nav-fade={nav === 'fade'} class:nav-panel={nav === 'panel'}>
 	{#if !isDesktop}
 	<header class="top">
 		{#if platform.target === 'web'}
@@ -4483,6 +4652,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 								data-from={message.from}
 								role="group"
 								oncontextmenu={(e) => groupContext(e, message)}
+								use:appear
 								use:swipeReply={{ onreply: () => startGroupReply(message), haptic: () => platform.haptic?.() }}
 								onpointerdown={(e) => groupPressStart(e, message)}
 								onpointerup={pressEnd}
@@ -4686,6 +4856,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 							data-key={(message.mine ? 'm' : 't') + message.id}
 							role="group"
 							oncontextmenu={(e) => msgContext(e, message)}
+							use:appear
 							use:swipeReply={{ onreply: () => startReply(message), haptic: () => platform.haptic?.() }}
 							onpointerdown={(e) => pressStart(e, message)}
 							onpointerup={pressEnd}
@@ -5699,6 +5870,17 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		}
 		.contact:active:not(:disabled) {
 			background: var(--panel);
+			transform: scale(0.985);
+		}
+		.contact {
+			transition: transform 0.15s ease-out, background-color 0.15s ease-out;
+		}
+		@media (prefers-reduced-motion: reduce) {
+			.contact,
+			.contact:active:not(:disabled) {
+				transition: none;
+				transform: none;
+			}
 		}
 	}
 	@media (max-width: 760px) {
@@ -7223,6 +7405,28 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		.shell:not(.chat-open):not(.desktop) main {
 			display: none;
 		}
+		/* Swipe navigation (gestures.ts): while a finger drags a screen, the one underneath stays visible. Classes are set from script. */
+		.shell:global(.swiping):not(.desktop) {
+			position: relative;
+			overflow: hidden;
+			touch-action: pan-y pinch-zoom;
+		}
+		.shell:global(.swiping):not(.desktop) main {
+			display: flex;
+			grid-area: 1 / 1;
+			z-index: 1;
+			background: var(--bg);
+			box-shadow: 0 0 24px rgb(0 0 0 / 0.35);
+		}
+		.shell:global(.swiping):global(.under):not(.desktop) aside {
+			display: flex;
+			grid-area: 1 / 1;
+		}
+		/* The pane the finger drags can start from anywhere: vertical scrolling stays with the browser, horizontal is ours. */
+		.shell:not(.desktop) main,
+		.shell:not(.desktop) aside {
+			touch-action: pan-y pinch-zoom;
+		}
 		/* Screen transitions on phones: list <-> chat slide for 250ms, other screens fade. Both panes stay on screen
 		   (stacked in one grid cell) while the animation runs; reduced motion gets none. */
 		@media (prefers-reduced-motion: no-preference) {
@@ -7247,6 +7451,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			/* Going back, the chat that leaves is a snapshot (see goBackGhost) sliding off over the incoming list. */
 			.shell.nav-back:not(.desktop) aside {
 				animation: nav-in-left 250ms cubic-bezier(0.3, 0, 0, 1) both;
+			}
+			/* Profile panel opened by a left swipe: slides in from the right over the chat. */
+			.shell.nav-panel:not(.desktop) main {
+				animation: nav-in-right 250ms cubic-bezier(0.3, 0, 0, 1) both;
 			}
 			.shell.nav-fade:not(.desktop) main,
 			.shell.nav-fade:not(.desktop) aside {
@@ -7405,7 +7613,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/* Touch phones: swipe-to-reply needs vertical panning left to the browser; new chat is a floating button instead of the header plus. */
 	@media (hover: none), (pointer: coarse) {
 		.bubble {
-			touch-action: pan-y;
+			touch-action: pan-y pinch-zoom;
 		}
 	}
 	@media ((hover: none) or (pointer: coarse)) and (max-width: 760px) {
