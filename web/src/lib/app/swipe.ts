@@ -2,6 +2,8 @@
 // threshold, and it springs back. Touch only. Vertical scrolling stays with the browser (touch-action: pan-y on the bubble).
 const THRESHOLD = 56;
 const SLOP = 10;
+import { eatNextClick } from './gestures';
+const IGNORE = 'input, textarea, select, video, audio, [contenteditable], .cluster, .failed-actions, [data-no-swipe]';
 const ICON =
 	'<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v3"/></svg>';
 
@@ -16,8 +18,10 @@ export function swipeReply(node: HTMLElement, opts: { onreply: () => void; hapti
 	let icon: HTMLElement | null = null;
 
 	function reset(animate: boolean): void {
-		node.style.transition = animate ? 'transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1)' : '';
+		const motion = animate && mode === 'h' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+		node.style.transition = motion ? 'transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1)' : '';
 		node.style.transform = '';
+		if (motion) setTimeout(() => id === -1 && (node.style.transition = ''), 340);
 		if (icon) {
 			icon.style.opacity = '0';
 			const gone = icon;
@@ -30,13 +34,18 @@ export function swipeReply(node: HTMLElement, opts: { onreply: () => void; hapti
 	}
 
 	function down(e: PointerEvent): void {
-		if (e.pointerType !== 'touch' || !e.isPrimary) return;
-		if ((e.target as Element | null)?.closest?.('a, button, input, textarea, video, audio')) return;
+		if (e.pointerType !== 'touch') return;
+		if (id !== -1) {
+			// A second finger: drop the reply gesture.
+			if (e.pointerId !== id) reset(false);
+			return;
+		}
+		if (!e.isPrimary) return;
+		if ((e.target as Element | null)?.closest?.(IGNORE)) return;
 		id = e.pointerId;
 		x0 = e.clientX;
 		y0 = e.clientY;
 		mode = '';
-		node.style.transition = 'none';
 	}
 	function move(e: PointerEvent): void {
 		if (e.pointerId !== id) return;
@@ -46,6 +55,7 @@ export function swipeReply(node: HTMLElement, opts: { onreply: () => void; hapti
 			if (Math.abs(dx) < SLOP && Math.abs(dy) < SLOP) return;
 			if (dx < 0 && Math.abs(dx) > Math.abs(dy) * 1.5 && !getSelection()?.toString()) {
 				mode = 'h';
+				node.style.transition = 'none';
 				try {
 					node.setPointerCapture(e.pointerId);
 				} catch {
@@ -79,10 +89,14 @@ export function swipeReply(node: HTMLElement, opts: { onreply: () => void; hapti
 	function up(e: PointerEvent): void {
 		if (e.pointerId !== id) return;
 		const fire = mode === 'h' && armed;
+		if (mode === 'h') eatNextClick();
 		reset(true);
 		if (fire) o.onreply();
 	}
 	function cancel(e: PointerEvent): void {
+		if (e.pointerId === id) reset(true);
+	}
+	function lost(e: PointerEvent): void {
 		if (e.pointerId === id) reset(true);
 	}
 
@@ -90,6 +104,7 @@ export function swipeReply(node: HTMLElement, opts: { onreply: () => void; hapti
 	node.addEventListener('pointermove', move);
 	node.addEventListener('pointerup', up);
 	node.addEventListener('pointercancel', cancel);
+	node.addEventListener('lostpointercapture', lost);
 	return {
 		update(next: typeof opts) {
 			o = next;
@@ -99,6 +114,7 @@ export function swipeReply(node: HTMLElement, opts: { onreply: () => void; hapti
 			node.removeEventListener('pointermove', move);
 			node.removeEventListener('pointerup', up);
 			node.removeEventListener('pointercancel', cancel);
+			node.removeEventListener('lostpointercapture', lost);
 		}
 	};
 }

@@ -95,7 +95,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import Shortcuts from './Shortcuts.svelte';
 	import MessageSheet from './MessageSheet.svelte';
 	import { swipeReply } from './swipe';
-	import { appear, quiet as quietAppear, swipeNav, type Handler, type Rules } from './gestures';
+	import { appear, progress, quiet as quietAppear, swipeNav, type Handler, type Rules } from './gestures';
 	import { pwa, promptInstall, setUnreadBadge } from '../pwa.svelte';
 	import BackgroundSetting from './BackgroundSetting.svelte';
 	import { closeTopLayer, layers, onShortcutKey, shortcutsOn, type ShortcutActions } from './shortcuts.svelte';
@@ -366,6 +366,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	// inside the app (chat -> list, settings or safety number -> chat) and answers false only on the conversation list,
 	// where the app may close. Browser history is not used: entries made without a tap are skipped by WebView.
 	function stepBack(): boolean {
+		// System Back during a swipe's settle: a finished swipe already was that Back; a cancelled one is rolled back first.
+		if (pendingFinish) {
+			const commit = pendingKind === 'commit';
+			void pendingFinish();
+			if (commit) return true;
+		}
 		// One layer per Back: dialog, viewer, sheet or menu first, then the emoji/GIF panel under them.
 		if (layers.lang) return (layers.lang = false), true;
 		if (confirmOpen()) return dismissConfirm(), true;
@@ -592,8 +598,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		swipeGen++;
 		clearSwipe();
 	}
-	function settle(done: (() => void) | null, animate: () => void): void {
-		const ms = reducedMotion() ? 0 : SWIPE_MS;
+	/** 'commit' = the swipe changes screen when it settles, 'cancel' = it only returns to where it was. */
+	let pendingKind: 'commit' | 'cancel' = 'cancel';
+	function settle(done: (() => void) | null, animate: () => void, kind: 'commit' | 'cancel' = 'cancel', instant = false): void {
+		const ms = reducedMotion() || instant ? 0 : SWIPE_MS;
 		animate();
 		const finish = async (): Promise<void> => {
 			if (pendingFinish !== finish) return;
@@ -607,6 +615,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			navHint = '';
 		};
 		pendingFinish = finish;
+		pendingKind = kind;
 		if (ms) settleTimer = setTimeout(finish, ms + 20);
 		else void finish();
 	}
@@ -622,13 +631,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			},
 			move(d, w) {
 				const { main, list } = swipeEls();
-				const p = Math.min(1, d / w);
+				const p = progress(d, w);
 				place(main, dirn * d, 1, 0);
 				place(list, dirn === 1 ? -PARALLAX * w * (1 - p) : PARALLAX * w * (1 - p), 0.4 + 0.6 * p, 0);
 			},
-			end(ok) {
+			end(ok, instant) {
 				const { main, list } = swipeEls();
-				const ms = reducedMotion() ? 0 : SWIPE_MS;
+				const ms = reducedMotion() || instant ? 0 : SWIPE_MS;
 				settle(ok ? commit : null, () => {
 					const w = main?.clientWidth ?? 0;
 					if (ok) {
@@ -638,7 +647,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 						place(main, 0, 1, ms);
 						place(list, dirn === 1 ? -PARALLAX * w : PARALLAX * w, 0.4, ms);
 					}
-				});
+				}, 'commit', instant);
 			}
 		};
 	}
@@ -656,13 +665,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		},
 		move(d, w) {
 			const { main, list } = swipeEls();
-			const p = Math.min(1, d / w);
+			const p = progress(d, w);
 			place(main, -w + d, 1, 0);
 			place(list, PARALLAX * w * p, 1 - 0.6 * p, 0);
 		},
-		end(ok) {
+		end(ok, instant) {
 			const { main, list } = swipeEls();
-			const ms = reducedMotion() ? 0 : SWIPE_MS;
+			const ms = reducedMotion() || instant ? 0 : SWIPE_MS;
 			settle(ok ? null : () => (view = 'chat'), () => {
 				const w = main?.clientWidth ?? 0;
 				if (ok) {
@@ -672,7 +681,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					place(main, -w, 1, ms);
 					place(list, 0, 1, ms);
 				}
-			});
+			}, 'cancel', instant);
 		}
 	};
 	/** Left swipe in a chat: the chat slides a little with the finger, then the profile panel comes in from the right. */
@@ -682,13 +691,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			swipeEls().main?.style.setProperty('will-change', 'transform');
 		},
 		move(d, w) {
-			const p = Math.min(1, d / w);
+			const p = progress(d, w);
 			place(swipeEls().main, -d * 0.4, 1 - 0.3 * p, 0);
 		},
-		end(ok) {
-			const ms = reducedMotion() ? 0 : SWIPE_MS;
+		end(ok, instant) {
+			const ms = reducedMotion() || instant ? 0 : SWIPE_MS;
 			const { main } = swipeEls();
-			if (!ok) return settle(null, () => place(main, 0, 1, ms));
+			if (!ok) return settle(null, () => place(main, 0, 1, ms), 'cancel', instant);
 			clearSwipe();
 			navHint = 'panel';
 			if (activeGroup) gSettingsOpen = true;
@@ -701,7 +710,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	const closeDrawerHandler = slideAway(-1, () => !active, stepBack);
 	function navRules(): Rules | null {
 		void pendingFinish?.();
-		if (!phoneLayout || !identity || !ready || overlayCount > 0 || emojiOpen || gifOpen || msgMenu || gMenu || newMenu || ctx || menuOpen || nudge || layers.lang || confirmOpen() || sheetOpen() || viewer || scanning) return null;
+		if (!phoneLayout || !identity || !ready || overlayCount > 0 || chatSheet || emojiOpen || gifOpen || msgMenu || gMenu || newMenu || ctx || menuOpen || nudge || layers.lang || confirmOpen() || sheetOpen() || viewer || scanning) return null;
 		if (screen === 'list') return { right: drawerHandler };
 		if (screen === 'chat') return activeGroup || activeContact ? { right: chatBackHandler, left: profileHandler } : { right: chatBackHandler };
 		if (view === 'settings' && !setPage) return { left: closeDrawerHandler };
@@ -3942,7 +3951,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	<p class="hint">{t('profile_note')} {t('photo_note')}</p>
 {/snippet}
 
-<div class="shell" use:swipeNav={{ rules: navRules, haptic: () => platform.haptic?.() }} class:desktop={isDesktop} class:sub={view !== 'chat' && !!identity} class:chat-open={active !== null || view !== 'chat'} class:nav-fwd={nav === 'fwd'} class:nav-back={nav === 'back'} class:nav-fade={nav === 'fade'} class:nav-panel={nav === 'panel'}>
+<div class="shell" use:swipeNav={{ rules: navRules, haptic: () => platform.haptic?.(), ondrag: () => (pressEnd(), rowPressEnd()) }} class:desktop={isDesktop} class:sub={view !== 'chat' && !!identity} class:chat-open={active !== null || view !== 'chat'} class:nav-fwd={nav === 'fwd'} class:nav-back={nav === 'back'} class:nav-fade={nav === 'fade'} class:nav-panel={nav === 'panel'}>
 	{#if !isDesktop}
 	<header class="top">
 		{#if platform.target === 'web'}

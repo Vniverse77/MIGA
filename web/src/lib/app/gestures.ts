@@ -48,11 +48,11 @@ export type Handler = {
 	/** d = px dragged in this direction (>= 0, follows the finger), width = width of the swipe area. */
 	move: (d: number, width: number) => void;
 	/** Finger up (commit) or cancelled / not far enough (!commit). */
-	end: (commit: boolean) => void;
+	end: (commit: boolean, instant?: boolean) => void;
 };
 export type Rules = { left?: Handler; right?: Handler };
 
-const IGNORE = 'a, input, textarea, select, video, audio, [contenteditable], [data-no-swipe]';
+const IGNORE = 'input, textarea, select, video, audio, [contenteditable], [data-no-swipe]';
 
 /** True when something between the target and `root` owns the gesture: it scrolls sideways (code blocks, pickers) or declares touch-action: none (viewer, photo crop). */
 function scrollsSideways(el: Element | null, root: HTMLElement): boolean {
@@ -63,11 +63,24 @@ function scrollsSideways(el: Element | null, root: HTMLElement): boolean {
 	return false;
 }
 
+/** The click a finished drag would produce (finger lifted over a row, link or photo) is swallowed once; any new touch ends the guard. */
+export function eatNextClick(): void {
+	const eat = (ev: Event): void => (ev.stopPropagation(), ev.preventDefault());
+	const done = (): void => {
+		clearTimeout(timer);
+		removeEventListener('click', eat, true);
+		removeEventListener('pointerdown', done, true);
+	};
+	const timer = setTimeout(done, 80);
+	addEventListener('click', eat, { capture: true });
+	addEventListener('pointerdown', done, { capture: true });
+}
+
 /**
  * One finger, touch only. `rules` is asked on every pointer-down and returns what a left / right swipe does right now (or null).
  * Left swipes that start on a message bubble are left to swipeReply (reply); everything else is decided here.
  */
-export function swipeNav(node: HTMLElement, opts: { rules: () => Rules | null; haptic?: () => void }) {
+export function swipeNav(node: HTMLElement, opts: { rules: () => Rules | null; haptic?: () => void; ondrag?: () => void }) {
 	let o = opts;
 	let id = -1;
 	let x0 = 0;
@@ -80,20 +93,28 @@ export function swipeNav(node: HTMLElement, opts: { rules: () => Rules | null; h
 	let armed = false;
 	let samples: { x: number; t: number }[] = [];
 
-	function finish(commit: boolean): void {
+	function finish(commit: boolean, instant = false): void {
 		const h = handler;
 		id = -1;
 		mode = '';
 		handler = undefined;
 		armed = false;
-		h?.end(commit);
+		h?.end(commit, instant);
 	}
 	function down(e: PointerEvent): void {
-		if (id !== -1 || e.pointerType !== 'touch' || !e.isPrimary) return;
-		const target = e.target as Element | null;
-		if (!target || target.closest?.(IGNORE) || scrollsSideways(target, node)) return;
+		if (e.pointerType !== 'touch') return;
+		// A second finger ends the single-finger gesture (pinch, two-thumb touch): nothing is navigated.
+		if (id !== -1 && e.pointerId !== id) {
+			if (mode === 'drag') finish(false, true);
+			else id = -1;
+			mode = '';
+			return;
+		}
+		if (id !== -1 || !e.isPrimary) return;
+		// Asked on every touch, also for ignored targets: the app finishes a pending screen change before the touch acts.
 		rules = o.rules();
-		if (!rules) return;
+		const target = e.target as Element | null;
+		if (!rules || !target || target.closest?.(IGNORE) || scrollsSideways(target, node)) return;
 		id = e.pointerId;
 		x0 = e.clientX;
 		y0 = e.clientY;
@@ -124,6 +145,7 @@ export function swipeNav(node: HTMLElement, opts: { rules: () => Rules | null; h
 				// Synthetic pointer: the drag still works without capture.
 			}
 			h.begin();
+			o.ondrag?.();
 		}
 		const d = dir * dx;
 		handler?.move(Math.max(0, d), node.clientWidth);
@@ -140,16 +162,15 @@ export function swipeNav(node: HTMLElement, opts: { rules: () => Rules | null; h
 			mode = '';
 			return;
 		}
+		samples.push({ x: e.clientX, t: e.timeStamp });
 		const commit = shouldCommit(dir * (e.clientX - x0), node.clientWidth, dir * velocity(samples));
 		// The finger lifted over a row or link: that is the end of a drag, not a tap.
-		const eat = (ev: Event): void => (ev.stopPropagation(), ev.preventDefault());
-		addEventListener('click', eat, { capture: true, once: true });
-		setTimeout(() => removeEventListener('click', eat, true), 80);
+		eatNextClick();
 		finish(commit);
 	}
 	function cancel(e: PointerEvent): void {
 		if (e.pointerId !== id) return;
-		if (mode === 'drag') finish(false);
+		if (mode === 'drag') finish(false, true);
 		else {
 			id = -1;
 			mode = '';
@@ -159,11 +180,14 @@ export function swipeNav(node: HTMLElement, opts: { rules: () => Rules | null; h
 	node.addEventListener('pointermove', move);
 	node.addEventListener('pointerup', up);
 	node.addEventListener('pointercancel', cancel);
+	node.addEventListener('lostpointercapture', cancel);
 	return {
 		update(next: typeof opts) {
 			o = next;
 		},
 		destroy() {
+			if (mode === 'drag') finish(false, true);
+			node.removeEventListener('lostpointercapture', cancel);
 			node.removeEventListener('pointerdown', down);
 			node.removeEventListener('pointermove', move);
 			node.removeEventListener('pointerup', up);
@@ -177,8 +201,8 @@ let quietUntil = 0;
 export function quiet(ms: number): void {
 	quietUntil = performance.now() + ms;
 }
-/** A new message bubble fades in and rises a few px (180 ms, transform + opacity only). Not with reduced motion. */
+/** A new message bubble fades in and rises a few px (180 ms, transform + opacity only). Phone width only (desktop is unchanged), not with reduced motion. */
 export function appear(node: HTMLElement): void {
-	if (performance.now() < quietUntil || matchMedia('(prefers-reduced-motion: reduce)').matches || !node.animate) return;
+	if (performance.now() < quietUntil || !node.animate || node.closest('.shell.desktop') || matchMedia('(prefers-reduced-motion: reduce), (min-width: 761px)').matches) return;
 	node.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'ease-out' });
 }

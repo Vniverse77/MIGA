@@ -39,3 +39,10 @@ Deno.test('velocity uses the last 100ms only', () => {
 	assertEquals(velocity([{ x: 0, t: 0 }, { x: 10, t: 400 }, { x: 60, t: 450 }, { x: 110, t: 500 }]), 1.0);
 	assertEquals(velocity([{ x: 100, t: 0 }, { x: 0, t: 100 }]), -1);
 });
+
+Deno.test('a pause before lifting leaves no velocity (the release is sampled too)', () => {
+	const flick = [{ x: 0, t: 0 }, { x: 60, t: 80 }];
+	assertEquals(velocity(flick) > 0.5, true);
+	assertEquals(velocity([...flick, { x: 60, t: 1800 }]), 0);
+	assertEquals(shouldCommit(60, 390, velocity([...flick, { x: 60, t: 1800 }])), false);
+});
