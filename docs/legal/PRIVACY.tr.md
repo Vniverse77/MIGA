@@ -126,7 +126,7 @@ Cloudflare ve barındırıcı kendi verilerinden kendileri sorumludur. Arka kap�
 
 ## 12. Çocuklar
 
-MIGA 16 yaş ve üzeri içindir ve çocuklara yönelik değildir. Daha gençsen kullanma. Bir çocuğun kullandığını düşünüyorsan
+MIGA 17 yaş ve üzeri içindir ve çocuklara yönelik değildir. Daha gençsen kullanma. Bir çocuğun kullandığını düşünüyorsan
 yukarıdaki iletişime yaz; belirttiğin adresin bekleyen verilerini kaldırabiliriz. Çocukların cinsel istismarına ve sömürülmesine
 karşı standartlarımız ve nasıl bildirileceği [çocuk güvenliği sayfasındadır](/child-safety).
 

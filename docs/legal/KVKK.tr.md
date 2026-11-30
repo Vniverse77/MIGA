@@ -81,6 +81,6 @@ belirterek gönder. Başvurular ücretsizdir ve en geç 30 gün içinde yanıtla
 
 ## 8. Yaş sınırı ve değişiklikler
 
-MIGA 16 yaş ve üzeri içindir. Bu metin değişirse üstteki tarih de değişir.
+MIGA 17 yaş ve üzeri içindir. Bu metin değişirse üstteki tarih de değişir.
 
 Bu metin bağımsız bir geliştirici tarafından hazırlanmıştır ve hukuki incelemesi sürmektedir.
