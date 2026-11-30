@@ -3,7 +3,7 @@ AVUKAT İNCELEMESİ İÇİN TASLAK. Hukuki tavsiye değildir. 6698 sayılı Kanu
 -->
 # KVKK Aydınlatma Metni
 
-Son güncelleme: 2026-11-20
+Son güncelleme: 2026-11-30 (aynı gün yürürlükte)
 
 > **Kısaca**
 > MIGA hesap, telefon veya e-posta istemez. İşlenen kişisel veri çok azdır: IP adresin (yalnızca bellekte), gönderen ve
@@ -76,7 +76,7 @@ okuyamadığımız için içerik veremeyiz.
 ## 7. Başvuru yolu
 
 Taleplerini yazılı olarak root@vniverse77.com adresine, adresini ve talebini
-belirterek gönder. Başvurular ücretsizdir ve en geç 30 gün içinde yanıtlanır. Yanıttan memnun kalmazsan
+belirterek gönder. Başvurular ücretsizdir ve en geç 30 gün içinde yanıtlanır. Veri silme: [veri silme sayfası](/data-deletion). Yanıttan memnun kalmazsan
 [Kişisel Verileri Koruma Kurulu](https://www.kvkk.gov.tr)'na şikâyette bulunabilirsin.
 
 ## 8. Yaş sınırı ve değişiklikler

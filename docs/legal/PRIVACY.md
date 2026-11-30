@@ -6,7 +6,7 @@ Turkish version: PRIVACY.tr.md. Turkish KVKK notice: KVKK.tr.md. Rendered at /pr
 -->
 # MIGA Privacy Policy
 
-Last updated: 2026-11-20
+Last updated: 2026-11-30 (effective the same day)
 
 > **The short version**
 > No accounts, no phone number, no e-mail, no ads, no analytics, and your data is never sold. The relay cannot read
@@ -68,7 +68,7 @@ Please do not assume more privacy than MIGA gives:
   to you; MIGA does not hide it.
 - **Metadata is visible to the relay:** which address sends to which address, when, and the size of the encrypted
   data. It cannot see the text, the name you chose to share, or who is behind an address.
-- **Addresses are stable identifiers.** Anyone who knows your address can send messages to you. Use "block" in the app for unwanted senders.
+- **Addresses are stable identifiers.** Anyone who knows your address can send messages to you. Use "block" in the app for unwanted senders, and "report" (chat menu) to tell the operator about abuse.
 - A person who gets hold of your unlocked device, or your secret key, can read your chats.
 - Message size and timing can reveal patterns even though the text is encrypted.
 
@@ -86,7 +86,7 @@ because it is encrypted on your device before it is sent.
 Your key, contacts, chats, pictures and settings are stored on your device (browser storage or the app's data
 folder). They are not uploaded. Clearing browser data, removing the app or using "Erase this device" deletes
 them, and it cannot be undone. Linking another device sends an encrypted bundle through the relay under the
-same 30-day maximum.
+same 30-day maximum. A full step-by-step guide is on the [data deletion page](/data-deletion).
 
 ## 8. Why we process data, and the legal basis
 
@@ -124,8 +124,16 @@ We do not add backdoors or weaken the encryption.
 
 ## 12. Children
 
-MIGA is for people aged 16 and over. Do not use it if you are younger. If you believe a child is using it, write
-to the contact above and we will delete queued data for the address you name.
+MIGA is for people aged 16 and over and is not directed at children. Do not use it if you are younger. If you
+believe a child is using it, write to the contact above and we will delete queued data for the address you name.
+Our standards against child sexual abuse and exploitation, and how to report it, are on the
+[child safety page](/child-safety).
+
+## 12a. Deleting your data and your "account"
+
+MIGA has no accounts, so there is no account to close. Your identity is a key on your device; "Erase this device"
+in Settings removes it and everything else stored on the device. Data on the relay is deleted automatically within
+30 days and sooner on request; backups rotate within 7 more days. Details: [data deletion page](/data-deletion).
 
 ## 13. Security and limits
 

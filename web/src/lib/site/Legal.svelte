@@ -9,16 +9,20 @@
 	import termsTr from '../../../../docs/legal/TERMS.tr.md?raw';
 	import kvkkEn from '../../../../docs/legal/KVKK.md?raw';
 	import kvkkTr from '../../../../docs/legal/KVKK.tr.md?raw';
+	import deletionEn from '../../../../docs/legal/DELETION.md?raw';
+	import deletionTr from '../../../../docs/legal/DELETION.tr.md?raw';
+	import childEn from '../../../../docs/legal/CHILD-SAFETY.md?raw';
+	import childTr from '../../../../docs/legal/CHILD-SAFETY.tr.md?raw';
 
-	let { doc }: { doc: 'privacy' | 'terms' | 'kvkk' } = $props();
+	let { doc }: { doc: 'privacy' | 'terms' | 'kvkk' | 'deletion' | 'child' } = $props();
 
 	// Only English and Turkish texts exist; Turkmen and Russian readers get English.
 	// The KVKK notice is binding in Turkish; a link switches between the Turkish text and the English summary.
-	const texts = { privacy: [privacyEn, privacyTr], terms: [termsEn, termsTr], kvkk: [kvkkEn, kvkkTr] } as const;
+	const texts = { privacy: [privacyEn, privacyTr], terms: [termsEn, termsTr], kvkk: [kvkkEn, kvkkTr], deletion: [deletionEn, deletionTr], child: [childEn, childTr] } as const;
 	let swap = $state(false);
 	const turkish = $derived((getLanguage() === 'tr') !== (doc === 'kvkk' && swap));
 	const html = $derived(renderMarkdown(texts[doc][turkish ? 1 : 0]));
-	const titles = { privacy: 'MIGA Privacy', terms: 'MIGA Terms', kvkk: 'MIGA KVKK' };
+	const titles = { privacy: 'MIGA Privacy', terms: 'MIGA Terms', kvkk: 'MIGA KVKK', deletion: 'MIGA Data Deletion', child: 'MIGA Child Safety' };
 </script>
 
 <svelte:head>
@@ -38,6 +42,8 @@
 		<a href="/privacy" aria-current={doc === 'privacy' ? 'page' : undefined}>{t('legal_privacy')}</a>
 		<a href="/terms" aria-current={doc === 'terms' ? 'page' : undefined}>{t('legal_terms')}</a>
 		<a href="/kvkk" aria-current={doc === 'kvkk' ? 'page' : undefined}>{t('legal_kvkk')}</a>
+		<a href="/data-deletion" aria-current={doc === 'deletion' ? 'page' : undefined}>{t('legal_deletion')}</a>
+		<a href="/child-safety" aria-current={doc === 'child' ? 'page' : undefined}>{t('legal_child')}</a>
 	</nav>
 	{#if doc === 'kvkk'}
 		<p class="alt">

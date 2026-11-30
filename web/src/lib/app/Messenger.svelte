@@ -170,6 +170,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let chats = $state<Chats>({});
 	let profile = $state<Profile>({ name: '', share: true });
 	let devices = $state<Device[]>([]);
+	/** Abuse contact of the operator; same address as in the Privacy Policy and Terms. */
+	const ABUSE_MAIL = 'root@vniverse77.com';
+	/** First-run acceptance of the Terms (Google Play User Generated Content policy). */
+	let agreed = $state(false);
 	let blocked = $state<string[]>([]);
 	/** Message requests: unknown senders wait in Requests until accepted. `filtered` counts messages dropped for a bad or missing proof of work. */
 	let filtered = $state(0);
@@ -1396,6 +1400,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	function createAddress(event: SubmitEvent): void {
 		event.preventDefault();
+		if (!agreed) return;
 		saveProfile($state.snapshot(profile));
 		notice = '';
 		start(createIdentity());
@@ -3294,6 +3299,28 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		syncAll({ k: 'state', blocked: $state.snapshot(blocked) });
 	}
 
+	/** Report: nothing is sent by MIGA. Opens the e-mail app with a prefilled message to the operator; message text is never attached. */
+	async function reportAddress(address: string): Promise<void> {
+		menuOpen = false;
+		ctx = null;
+		gMenu = null;
+		const contact = contacts.find((c) => c.address === address);
+		const name = contact?.name ?? shortAddress(address);
+		const wasBlocked = blocked.includes(address);
+		const body = t('report_body', { name, mail: ABUSE_MAIL });
+		const choice = wasBlocked
+			? (await ask({ title: t('report_title'), body, confirm: t('report_mail') })) ? 'confirm' : 'cancel'
+			: await askChoice({ title: t('report_title'), body, confirm: t('report_mail'), alt: t('report_block_mail') });
+		if (choice === 'cancel') return;
+		if (choice === 'alt' && !blocked.includes(address)) {
+			blocked = [...blocked, address].slice(0, MAX_BLOCKED);
+			saveBlocked($state.snapshot(blocked));
+			syncAll({ k: 'state', blocked: $state.snapshot(blocked) });
+		}
+		const text = `Report about a MIGA address.\n\nReported address: ${address}\nDate: ${new Date().toISOString().slice(0, 10)}\nWhat happened (please write here; paste a message only if you choose to):\n\n`;
+		platform.openExternal(`mailto:${ABUSE_MAIL}?subject=${encodeURIComponent('MIGA report')}&body=${encodeURIComponent(text)}`);
+	}
+
 	/** Removes the contact and its conversation from this device. */
 	async function deleteContact(address: string): Promise<void> {
 		menuOpen = false;
@@ -3816,7 +3843,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					<h1>{t('ob_title')}</h1>
 					<p class="lead">{t('ob_text')}</p>
 					{@render profileFields()}
-					<button type="submit" class="primary">{t('ob_create')}</button>
+					<label class="check"><input type="checkbox" bind:checked={agreed} /><span>{t('ob_agree')}</span></label>
+					<div class="row agree-links">
+						<button type="button" onclick={() => platform.openExternal('https://miga.vniverse77.com/terms')}>{t('legal_terms')}</button>
+						<button type="button" onclick={() => platform.openExternal('https://miga.vniverse77.com/privacy')}>{t('legal_privacy')}</button>
+					</div>
+					<button type="submit" class="primary" disabled={!agreed}>{t('ob_create')}</button>
 					<div class="row stack">
 						<button type="button" class="with-icon" onclick={() => ((onboard = 'link'), (notice = ''))}>
 							<Icon name="device-add" size={16} />{t('ob_link')}
@@ -4269,6 +4301,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 								<button type="button" onclick={() => platform.openExternal('https://miga.vniverse77.com/privacy')}>{t('legal_privacy')}</button>
 								<button type="button" onclick={() => platform.openExternal('https://miga.vniverse77.com/terms')}>{t('legal_terms')}</button>
 								<button type="button" onclick={() => platform.openExternal('https://miga.vniverse77.com/kvkk')}>{t('legal_kvkk')}</button>
+								<button type="button" onclick={() => platform.openExternal('https://miga.vniverse77.com/data-deletion')}>{t('legal_deletion')}</button>
+								<button type="button" onclick={() => platform.openExternal('https://miga.vniverse77.com/child-safety')}>{t('legal_child')}</button>
 							</div>
 						</section>
 							{:else if curPage === 'erase'}
@@ -4624,6 +4658,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 								>
 									<Icon name="block" size={16} />{t(blocked.includes(activeContact.address) ? 'unblock' : 'block')}
 								</button>
+								<button type="button" role="menuitem" class="danger" onclick={() => reportAddress(activeContact.address)}>
+									<Icon name="alert" size={16} />{t('report')}
+								</button>
 							</div>
 						{/if}
 					</div>
@@ -4846,6 +4883,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		<button type="button" role="menuitem" onclick={() => ctx && toggleBlock(ctx.address)}>
 			<Icon name="block" size={16} />{t(ctx && blocked.includes(ctx.address) ? 'unblock' : 'block')}
 		</button>
+		<button type="button" role="menuitem" class="danger" onclick={() => ctx && reportAddress(ctx.address)}>
+			<Icon name="alert" size={16} />{t('report')}
+		</button>
 	{/if}
 	</div>
 {/if}
@@ -4925,6 +4965,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			{ icon: pinnedNow(target) ? 'pin-off' : 'pin', label: t(pinnedNow(target) ? 'unpin_msg' : 'pin_msg'), run: () => toggleMessagePin(target) },
 			...(target.text ? [{ icon: 'copy' as const, label: t('msg_copy'), run: () => void copyGroupMessage(target) }] : []),
 			...(target.mine && activeGroup && canWrite(activeGroup) ? [{ icon: 'edit' as const, label: t('edit_msg'), run: () => startGroupEdit(target) }] : []),
+			...(!target.mine ? [{ icon: 'alert' as const, label: t('report'), danger: true, run: () => void reportAddress(target.from) }] : []),
 			{ icon: 'trash', label: t('delete_msg_me'), danger: true, run: () => void groupDeleteMe(target) },
 			...(target.mine ? [{ icon: 'trash' as const, label: t('delete_msg_all'), danger: true, run: () => void groupDeleteAll(target) }] : [])
 		]}
@@ -4938,6 +4979,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		</button>
 		{#if target.text}<button type="button" role="menuitem" onclick={() => void copyGroupMessage(target)}><Icon name="copy" size={16} />{t('msg_copy')}</button>{/if}
 		{#if target.mine && activeGroup && canWrite(activeGroup)}<button type="button" role="menuitem" onclick={() => startGroupEdit(target)}><Icon name="edit" size={16} />{t('edit_msg')}</button>{/if}
+		{#if !target.mine}<button type="button" role="menuitem" class="danger" onclick={() => void reportAddress(target.from)}><Icon name="alert" size={16} />{t('report')}</button>{/if}
 		<button type="button" role="menuitem" class="danger" onclick={() => void groupDeleteMe(target)}><Icon name="trash" size={16} />{t('delete_msg_me')}</button>
 		{#if target.mine}<button type="button" role="menuitem" class="danger" onclick={() => void groupDeleteAll(target)}><Icon name="trash" size={16} />{t('delete_msg_all')}</button>{/if}
 	</div>
@@ -7702,5 +7744,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			right: 1rem;
 			bottom: calc(5rem + env(safe-area-inset-bottom));
 		}
+	}
+	.agree-links {
+		justify-content: center;
+		flex-wrap: wrap;
 	}
 </style>

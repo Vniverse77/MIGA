@@ -5,7 +5,7 @@ AVUKAT İNCELEMESİ İÇİN TASLAK. Hukuki tavsiye değildir. MIGA kodundan ve b
 -->
 # MIGA Gizlilik Politikası
 
-Son güncelleme: 2026-11-20
+Son güncelleme: 2026-11-30 (aynı gün yürürlükte)
 
 > **Kısaca**
 > Hesap yok, telefon numarası yok, e-posta yok, reklam yok, analitik yok ve verilerin satılmaz. Aktarıcı (relay)
@@ -69,7 +69,7 @@ MIGA'nın verdiğinden fazla gizlilik varsaymayın:
 - **Üst veriyi (metadata) aktarıcı görür:** hangi adres hangi adrese, ne zaman ve ne büyüklükte şifreli veri gönderdi.
   Metni, paylaşmayı seçtiğin adı ve bir adresin arkasındaki kişiyi göremez.
 - **Adresler sabit tanımlayıcıdır.** Adresini bilen herkes sana mesaj gönderebilir. İstenmeyen gönderenler için
-  uygulamadaki "engelle" seçeneğini kullan.
+  uygulamadaki "engelle" seçeneğini, kötüye kullanımı işleticiye bildirmek için sohbet menüsündeki "bildir" seçeneğini kullan.
 - Kilidi açık cihazını ya da gizli anahtarını ele geçiren kişi sohbetlerini okuyabilir.
 - Metin şifreli olsa da mesaj boyutu ve zamanlaması örüntüler ele verebilir.
 
@@ -85,8 +85,8 @@ gönderilmeden önce cihazında şifrelenir.
 ## 7. Cihazındaki veriler
 
 Anahtarın, kişilerin, sohbetlerin, resimlerin ve ayarların cihazında (tarayıcı depolaması veya uygulama veri klasörü)
-durur ve yüklenmez. Tarayıcı verisini temizlemek, uygulamayı kaldırmak veya "Bu cihazı sil" seçeneği bunları siler ve
-geri alınamaz. Başka bir cihazı bağlamak, aynı 30 günlük üst sınırla aktarıcı üzerinden şifreli bir paket gönderir.
+durur ve yüklenmez. Tarayıcı verisini temizlemek, uygulamayı kaldırmak veya "Bu cihazı temizle" seçeneği bunları siler ve
+geri alınamaz. Başka bir cihazı bağlamak, aynı 30 günlük üst sınırla aktarıcı üzerinden şifreli bir paket gönderir. Adım adım anlatım [veri silme sayfasındadır](/data-deletion).
 
 ## 8. İşleme amacı ve hukuki sebep
 
@@ -121,8 +121,15 @@ Cloudflare ve barındırıcı kendi verilerinden kendileri sorumludur. Arka kap�
 
 ## 12. Çocuklar
 
-MIGA 16 yaş ve üzeri içindir. Daha gençsen kullanma. Bir çocuğun kullandığını düşünüyorsan yukarıdaki iletişime yaz;
-belirttiğin adresin bekleyen verilerini sileriz.
+MIGA 16 yaş ve üzeri içindir ve çocuklara yönelik değildir. Daha gençsen kullanma. Bir çocuğun kullandığını düşünüyorsan
+yukarıdaki iletişime yaz; belirttiğin adresin bekleyen verilerini sileriz. Çocukların cinsel istismarına ve sömürülmesine
+karşı standartlarımız ve nasıl bildirileceği [çocuk güvenliği sayfasındadır](/child-safety).
+
+## 12a. Verilerini ve "hesabını" silme
+
+MIGA'da hesap yoktur, dolayısıyla kapatılacak bir hesap da yoktur. Kimliğin cihazındaki bir anahtardır; Ayarlar'daki
+"Bu cihazı temizle" onu ve cihazda saklanan her şeyi siler. Aktarıcıdaki veri 30 gün içinde kendiliğinden, istek üzerine
+daha erken silinir; yedekler en çok 7 gün içinde döner. Ayrıntılar: [veri silme sayfası](/data-deletion).
 
 ## 13. Güvenlik ve sınırlar
 

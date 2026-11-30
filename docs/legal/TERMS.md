@@ -5,7 +5,7 @@ Turkish version: TERMS.tr.md. Rendered at /terms in the web app; this comment is
 -->
 # MIGA Terms of Use
 
-Last updated: 2026-11-20
+Last updated: 2026-11-30 (effective the same day)
 
 > **The short version**
 > MIGA is a free, experimental, encrypted messenger. Be a decent human, send nothing illegal, do not spam or attack
@@ -59,7 +59,10 @@ The operator cannot read messages and cannot tell who is behind an address. For 
 - Delete a stored attachment or a queued message when its identifier is known.
 - Change or lower limits, or stop the service.
 
-Users can block addresses in the app. The operator may suspend access to protect the service or comply with the
+Users can block addresses in the app, and can report an address with **Report** in the chat menu (or the menu of a
+group message). Report opens the user's own e-mail app with a prepared message to the operator; MIGA sends nothing by
+itself and attaches no message text. Child sexual abuse and exploitation are handled as described on the
+[child safety page](/child-safety). The operator may suspend access to protect the service or comply with the
 law, without notice where urgent. To report abuse write to: root@vniverse77.com.
 
 ## 7. Requests from authorities

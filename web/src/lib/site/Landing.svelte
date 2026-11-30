@@ -406,6 +406,8 @@
 				<a href="/privacy/">{t('legal_privacy')}</a>
 				<a href="/terms/">{t('legal_terms')}</a>
 				<a href="/kvkk/">{t('legal_kvkk')}</a>
+				<a href="/data-deletion/">{t('legal_deletion')}</a>
+				<a href="/child-safety/">{t('legal_child')}</a>
 				<a href="https://github.com/Vniverse77/MIGA">{t('nav_source')}</a>
 				<a href="https://forum.vniverse77.com/">Forum</a>
 				<a href="https://vniverse77.com/">Vniverse77</a>

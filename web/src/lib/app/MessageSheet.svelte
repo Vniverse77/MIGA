@@ -4,7 +4,7 @@
 	import Icon from './Icon.svelte';
 	import { t } from '../i18n.svelte';
 
-	type Action = { icon: 'reply' | 'copy' | 'edit' | 'trash' | 'pin' | 'pin-off' | 'bell' | 'bell-off'; label: string; danger?: boolean; run: () => void };
+	type Action = { icon: 'reply' | 'copy' | 'edit' | 'trash' | 'pin' | 'pin-off' | 'bell' | 'bell-off' | 'alert'; label: string; danger?: boolean; run: () => void };
 	let { preview, actions, onclose }: { preview: string; actions: Action[]; onclose: () => void } = $props();
 
 	let sheet = $state<HTMLElement | null>(null);

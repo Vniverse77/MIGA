@@ -5,7 +5,7 @@ orada görünmez.
 -->
 # MIGA Kullanım Koşulları
 
-Son güncelleme: 2026-11-20
+Son güncelleme: 2026-11-30 (aynı gün yürürlükte)
 
 > **Kısaca**
 > MIGA ücretsiz, deneysel, şifreli bir mesajlaşma uygulamasıdır. Düzgün davran, yasa dışı bir şey gönderme, spam yapma
@@ -61,7 +61,10 @@ zararlardan sorumlu değildir. Hizmet, kanunun izin verdiği ölçüde "olduğu 
 - Kimliği bilinen saklanmış bir eki ya da kuyruktaki bir mesajı silme.
 - Sınırları değiştirme ya da hizmeti durdurma.
 
-Kullanıcılar uygulamada adresleri engelleyebilir. İşletici, hizmeti korumak ya da kanuna uymak için, acil
+Kullanıcılar uygulamada adresleri engelleyebilir ve sohbet menüsündeki (veya bir grup mesajının menüsündeki) **Bildir** ile
+bir adresi bildirebilir. Bildir, kullanıcının kendi e-posta uygulamasını işleticiye hazır bir iletiyle açar; MIGA kendiliğinden
+hiçbir şey göndermez ve mesaj metni eklemez. Çocukların cinsel istismarı ve sömürülmesi
+[çocuk güvenliği sayfasında](/child-safety) anlatıldığı gibi ele alınır. İşletici, hizmeti korumak ya da kanuna uymak için, acil
 durumlarda haber vermeden erişimi askıya alabilir. Kötüye kullanımı bildirmek için:
 root@vniverse77.com.
 

@@ -4,7 +4,7 @@ that counts for Law No. 6698. Placeholders must be filled by the owner before pu
 -->
 # KVKK Information Notice (English summary)
 
-Last updated: 2026-11-20
+Last updated: 2026-11-30 (effective the same day)
 
 > **The short version**
 > Turkish law (KVKK, Law No. 6698, Art. 10) requires a notice in Turkish. This is a summary. MIGA asks for no account,
@@ -41,7 +41,7 @@ abroad (Art. 9). Nothing is sold or shared for marketing.
 
 You may ask whether data about you is processed, get information, learn the purpose and recipients, ask for correction,
 deletion or destruction, object to automated results, and claim compensation for unlawful processing. Write to
-root@vniverse77.com with your MIGA address. It is free; we answer within 30 days. You can complain
+root@vniverse77.com with your MIGA address. It is free; we answer within 30 days. How to delete data: [data deletion page](/data-deletion). You can complain
 to the [Personal Data Protection Board](https://www.kvkk.gov.tr).
 
 Prepared by an independent developer; legal review in progress.
