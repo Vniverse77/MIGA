@@ -647,7 +647,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 						place(main, 0, 1, ms);
 						place(list, dirn === 1 ? -PARALLAX * w : PARALLAX * w, 0.4, ms);
 					}
-				}, 'commit', instant);
+				}, ok ? 'commit' : 'cancel', instant);
 			}
 		};
 	}
