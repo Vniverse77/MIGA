@@ -1,40 +1,99 @@
-# Android release signing
+# Android release signing and Google Play
 
 ## Why
 Android only installs an update if it is signed with the same key as the installed app. Until now the APK was
 signed with the build machine's auto-generated debug key: it is not under the owner's control, not backed up on
-purpose, and anyone with that machine's file could sign a fake "update". A real release key, created and kept by
-the owner, fixes that. It must never be replaced afterwards.
+purpose, and anyone with that machine's file could sign a fake "update". A real key, created and kept by the
+owner, fixes that. It must never be replaced afterwards.
 
-## Create the key (owner, once, own terminal)
+## Two distribution channels, two certificates
+- **Website APK** (`MIGA_X.Y.Z-beta_android.apk`): signed by us with the key below.
+- **Google Play** (`MIGA_X.Y.Z_android.aab`): uses **Play App Signing**. The same key below is only the **upload key**:
+  it proves to Google that an upload comes from us. Google holds the real app signing key and re-signs every APK it
+  serves. Consequence: an app installed from Play and an APK installed from the website have different certificates
+  and cannot update each other (uninstall first, and back up the identity key before). Publish both fingerprints
+  (website APK = our key, Play = shown in Play Console under App integrity).
+- If the upload key is lost or leaked, Play can reset it (support request, a few days). That is the big advantage
+  over the website APK key, which can never be replaced.
+
+## Create the key (owner, once, own terminal, on Thanos)
+Either the helper (recommended: refuses synced folders and refuses to overwrite an existing key):
 ```
 scripts/android-keygen.sh
 ```
-- RSA 4096, PKCS12, validity 100 years, alias `miga`, DN `CN=MIGA, O=Vniverse77` (no personal data).
-  RSA was chosen over EC P-256: apksigner supports both, but RSA works on every Android version and every tool.
-- File: `~/.config/miga-release/miga-release.p12` (dir 0700, file 0600). The script refuses to write into
-  `~/Projects`, `~/Documents`, Syncthing folders or other cloud folders, and refuses to overwrite an existing key.
-- `keytool` asks for the password itself (no echo). Nobody else, and no tool, ever sees it.
-- At the end it prints the certificate SHA-256 fingerprint. Publish it (README, landing page, release notes).
+or the plain command it wraps (same result; keytool asks for the password itself, no echo):
+```
+mkdir -p ~/.config/miga-release && chmod 700 ~/.config/miga-release
+keytool -genkeypair -v -storetype PKCS12 -keystore ~/.config/miga-release/miga-release.p12 \
+  -alias miga -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=MIGA, O=Vniverse77"
+chmod 600 ~/.config/miga-release/miga-release.p12
+```
+- RSA 4096, PKCS12, validity 100 years (Play needs a validity beyond 2033), alias `miga`, no personal data in the DN.
+  Use one password for the store and the key (PKCS12 default); keep it in your password manager, never in the repo.
+- The `.p12` stays in `~/.config/miga-release/` (not under `~/Projects`, `~/Documents` or any Syncthing/cloud folder).
+- Print the fingerprint any time:
+  `keytool -list -v -storetype PKCS12 -keystore ~/.config/miga-release/miga-release.p12 -alias miga | grep SHA256`
 
 ## Backups (do this immediately)
 Two offline copies of the `.p12` AND the password (password manager): e.g. encrypted USB stick + a second
 encrypted medium kept elsewhere. Never in the repo, Syncthing, or any cloud folder.
 
-## Sign a release
-`scripts/release-build.sh X.Y.Z` signs automatically:
-- keystore: `MIGA_ANDROID_KEYSTORE` (default `~/.config/miga-release/miga-release.p12`), alias `MIGA_ANDROID_KEY_ALIAS` (default `miga`).
-- password: asked once at start in the terminal (hidden), or taken from `MIGA_ANDROID_KS_PASS` if already set.
-  It is passed to apksigner as `env:` only: never on a command line, never in `build.log`.
-- if the keystore is missing the build FAILS. `MIGA_ALLOW_DEBUG_SIGNING=1` allows the old debug key (testing only;
-  such an APK cannot update release-key installs).
-- after signing, the certificate SHA-256 is printed and appended to `NOTES.md` (`android-signing-cert.txt` in the release folder).
-  Compare it with the published fingerprint before publishing.
-- Signature schemes v2/v3 are apksigner defaults (min SDK 24).
+## Build and sign a release (APK + AAB)
+Environment variables (all optional if you used the defaults above):
+```
+export MIGA_ANDROID_KEYSTORE=~/.config/miga-release/miga-release.p12   # default
+export MIGA_ANDROID_KEY_ALIAS=miga                                      # default
+# MIGA_ANDROID_KS_PASS: leave it unset; the script asks for it once (hidden). Set it only in non-interactive runs.
+```
+The one build command (on Thanos, in a clean `master` checkout, in a real terminal):
+```
+scripts/release-build.sh X.Y.Z
+```
+Android output in the release folder (`~/Projects/MIGA-release-X.Y.Z/`):
+- `MIGA_X.Y.Z-beta_android.apk`: zip-aligned to 16 KB, signed with apksigner (v2/v3), for the website.
+- `MIGA_X.Y.Z_android.aab`: release bundle, signed with `jarsigner` (SHA256withRSA) using the same keystore, for Play.
+- `android-signing-cert.txt`: certificate SHA-256 of the signing key (also appended to `NOTES.md`).
+
+versionName = `X.Y.Z` (pre-release suffix dropped), versionCode = `MAJOR*10000 + MINOR*100 + PATCH`
+(0.10.1 -> 1001); Play requires it to grow with every upload. compileSdk and targetSdk are pinned to 36 by
+`desktop/android-patch/apply.sh` (it survives `tauri android init` regenerations).
+The password is passed to the tools as an environment reference (`env:`), never on a command line or in `build.log`.
+If the keystore is missing the build FAILS. `MIGA_ALLOW_DEBUG_SIGNING=1` allows the old debug key for the APK only
+(testing); the AAB is then left unsigned and Play rejects it.
+
+Checks run automatically at the end of the Android step (`scripts/android-check-aab.sh`, also runnable alone on any
+AAB): every 64-bit `.so` must have ELF LOAD alignment 0x4000 (16 KB pages, Play requirement), zip alignment,
+versionCode, targetSdk 36, and the merged permission list is printed. Review that list before each upload.
+
+## Upload the first AAB to Google Play (Play App Signing)
+1. Play Console: create the app (name MIGA; the package `com.vniverse77.miga` is fixed forever; free app).
+2. Fill in the app content declarations (see the table below), store listing, privacy policy URL, target audience
+   (17+, matches the onboarding) and the data safety form.
+3. Testing > Internal testing (later Production) > Create new release.
+4. Play App Signing is on by default for new apps. At the first upload keep **"Use Google-generated key"**
+   (the default). Do NOT hand over your `.p12` as the app signing key.
+5. Upload `MIGA_X.Y.Z_android.aab`. Play checks the signature, targetSdk, 16 KB alignment and versionCode.
+6. Open App integrity and note the **app signing certificate** SHA-256 (what users get from Play). Your `.p12` is only
+   the upload certificate: Play compares the AAB signature with it on every later upload.
+7. New personal developer accounts must run a closed test (about 12 testers for 14 days) before production access.
+   Check the current rule in the Play Console help before planning the launch date.
+
+## Play declarations the merged manifest needs
+| Manifest entry | Play Console declaration |
+|---|---|
+| `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_REMOTE_MESSAGING`, service type `remoteMessaging` | Foreground service permissions form, type "Remote messaging": persistent connection that receives E2E messages without Google push (no FCM). Provide a short demo video showing the notification. |
+| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Permissions declaration form (restricted). Justify: messenger receiving messages in the background without FCM; the app only opens the system dialog, the user decides. If Play refuses, remove it and keep the link to the battery settings page. |
+| `POST_NOTIFICATIONS` | None (runtime permission, Android 13+). |
+| `CAMERA` (+ `uses-feature camera required=false`) | None; QR scanner only. Data safety: no photos or video collected or stored. |
+| `WAKE_LOCK`, `INTERNET` | None. |
+| `RECEIVE_BOOT_COMPLETED` | Removed from the merge (only the unused notification-plugin restore receiver needed it). |
+| Absent (good): `READ_MEDIA_*`, `READ/WRITE_EXTERNAL_STORAGE`, `AD_ID`, `USE_FULL_SCREEN_INTENT` | Data safety: no advertising ID. No photo/video permission declaration needed. |
 
 ## If the key is lost
-Installed apps can never be updated again: users must uninstall and reinstall a new app (new key), losing local
-data. Treat the key like a root secret. If it leaks: same consequence plus a trust problem; publish a notice and migrate.
+Website APK: installed apps can never be updated again: users must uninstall and reinstall a new app (new key),
+losing local data. Treat the key like a root secret. If it leaks: same consequence plus a trust problem; publish a
+notice and migrate. Play AAB: only the upload key is lost; ask Play support to reset the upload key (Play Console >
+App integrity > Request upload key reset), then register a new `.p12` the same way.
 
 ## Migration of existing users (one time)
 Current installs (up to v0.8.x) are debug-signed. Android refuses to update them with a release-key APK, so each user
@@ -64,3 +123,4 @@ Do not skip the notice: silent failure ("app not installed, conflicting package"
 ## Publishing the fingerprint
 After key creation put the fingerprint in: README (section below), the landing page next to the APK link, and every
 release's notes. Users verify with `apksigner verify --print-certs MIGA_X.Y.Z-beta_android.apk`.
+The Play build is signed by Google: its fingerprint comes from Play Console > App integrity.

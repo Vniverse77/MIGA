@@ -101,6 +101,19 @@ f_flatpak() {
   return $rc
 }
 
+# Google Play bundle: v1 (jarsigner) signature with the same keystore (= the Play UPLOAD key). Password via env only.
+sign_aab() {
+  local in="$1" out="$2" ks alias
+  ks="${MIGA_ANDROID_KEYSTORE:-$HOME/.config/miga-release/miga-release.p12}"; alias="${MIGA_ANDROID_KEY_ALIAS:-miga}"
+  if [[ -f "$ks" && -n "${MIGA_ANDROID_KS_PASS:-}" ]]; then
+    cp "$in" "$out"
+    jarsigner -sigalg SHA256withRSA -digestalg SHA-256 -keystore "$ks" -storepass:env MIGA_ANDROID_KS_PASS "$out" "$alias" >/dev/null
+    jarsigner -verify "$out" | head -1
+  else
+    echo "WARNING: AAB not signed (needs the release keystore and its password); Play will reject it"
+    cp "$in" "$out"
+  fi
+}
 f_android() {
   # shellcheck disable=SC1091
   source "$HOME/.local/share/android-env.sh"
@@ -125,18 +138,24 @@ f_android() {
   cd "$ROOT/desktop"; [[ -d node_modules ]] || npm install --no-audit --no-fund --no-package-lock
   [[ -d src-tauri/gen/android/app ]] || npx tauri android init --ci
   bash android-patch/apply.sh
-  npx tauri android build --apk --target aarch64 --target armv7
+  npx tauri android build --apk --aab --target aarch64 --target armv7
   local u="src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk"
   local apk="$OUT/MIGA_${V}-beta_android.apk"
+  local aab_in="src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab"
+  local aab="$OUT/MIGA_${V}_android.aab"
+  [[ -f "$aab_in" ]] || { echo "AAB not found: $aab_in"; return 1; }
   local t; t="$(mktemp -d "${TMPDIR:-/tmp}/miga-apk.XXXXXX")"
   local rc=0
-  { zipalign -f -p 4 "$u" "$t/aligned.apk" \
+  { zipalign -f -P 16 4 "$u" "$t/aligned.apk" \
     && { set +x; apksigner sign "${sign[@]}" --out "$apk" "$t/aligned.apk"; } \
     && rm -f "$apk.idsig" \
+    && zipalign -c -P 16 4 "$apk" \
     && apksigner verify --print-certs "$apk" > "$t/certs.txt" \
     && head -3 "$t/certs.txt" \
     && { echo "signing key : $kind"; grep -m1 'certificate SHA-256' "$t/certs.txt"; } > "$OUT/android-signing-cert.txt" \
-    && cat "$OUT/android-signing-cert.txt"; } || rc=$?
+    && cat "$OUT/android-signing-cert.txt" \
+    && sign_aab "$aab_in" "$aab" \
+    && bash "$ROOT/scripts/android-check-aab.sh" "$aab" "$V" "$VCODE"; } || rc=$?
   rm -rf "$t"
   return $rc
 }
@@ -170,7 +189,7 @@ f_collect() {
   fi
   git -C "$ROOT" status --porcelain
 }
-export -f f_preflight f_bump f_check f_commit f_web f_relay f_deb f_flatpak f_android f_aur f_collect
+export -f sign_aab f_preflight f_bump f_check f_commit f_web f_relay f_deb f_flatpak f_android f_aur f_collect
 export NOTES BRANCH SKIP
 
 # Android release key password: asked once, here (not inside a logged step); kept only in this process's env.
@@ -192,7 +211,7 @@ step "web build"                   900  f_web
 step "relay vet+build"             900  f_relay
 skipped deb     || step "desktop .deb"          2400 f_deb
 skipped flatpak || step "flatpak bundle"        2400 f_flatpak
-skipped android || step "android APK"           3000 f_android
+skipped android || step "android APK+AAB"          3000 f_android
 skipped aur     || step "AUR makepkg test"      1800 f_aur
 step "collect + sha256"            60   f_collect
 
