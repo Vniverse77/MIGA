@@ -1,6 +1,6 @@
 <!--
-AVUKAT İNCELEMESİ İÇİN TASLAK. Hukuki tavsiye değildir.
-yayından önce doldurulmalıdır. İngilizce sürüm: TERMS.md. Web uygulamasında /terms sayfasında gösterilir; bu yorum
+AVUKAT İNCELEMESİ İÇİN TASLAK. Hukuki tavsiye değildir. Hukuki inceleme sürmektedir.
+İngilizce sürüm: TERMS.md. Web uygulamasında /terms sayfasında gösterilir; bu yorum
 orada görünmez.
 -->
 # MIGA Kullanım Koşulları
@@ -17,7 +17,7 @@ değildir: herkese açık paylaşım, akış ya da aranabilir profil yoktur.
 
 ## 1. İşletici
 
-Vniverse77 (bağımsız bir geliştirici). Posta adresi: Doğrulanmış başvuru üzerine root@vniverse77.com aracılığıyla bildirilir. İletişim: root@vniverse77.com. Ayrıca bkz.
+Vniverse77 (bağımsız bir geliştirici). Posta adresi: Yetkili makamlara ve ilgili kişilere, doğrulanmış başvuru üzerine root@vniverse77.com aracılığıyla bildirilir. İletişim: root@vniverse77.com. Ayrıca bkz.
 [Gizlilik Politikası](/privacy).
 
 ## 2. Kimler kullanabilir
@@ -56,7 +56,7 @@ zararlardan sorumlu değildir. Hizmet, kanunun izin verdiği ölçüde "olduğu 
 
 İşletici mesajları okuyamaz ve bir adresin arkasındaki kişiyi bilemez. Bu yüzden denetim sınırlıdır:
 
-- Bilinen bir adres veya kimlik için saklanan şifreli veriyi ya da eki doğrudan sunucuda elle kaldırma.
+- Bilinen bir adrese ait kuyruktaki şifreli veriyi ya da bilinen bir kimliğe sahip eki doğrudan sunucuda elle kaldırma.
 - Sınırları değiştirme ya da hizmeti durdurma.
 - Tek bir adresi yasaklama aracı yoktur ve kötüye kullanan biri yeni bir adres üretebilir; bu yüzden kullanıcıların
   engellemesi ve bildirmesi önemlidir.

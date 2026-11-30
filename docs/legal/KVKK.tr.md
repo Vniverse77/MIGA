@@ -16,9 +16,9 @@ miga.vniverse77.com üzerindeki MIGA aktarıcısı ve web uygulaması için geç
 ## 1. Veri sorumlusu
 
 - Veri sorumlusu: Vniverse77
-- Adres: Doğrulanmış başvuru üzerine root@vniverse77.com aracılığıyla bildirilir
+- Adres: Yetkili makamlara ve ilgili kişilere, doğrulanmış başvuru üzerine root@vniverse77.com aracılığıyla bildirilir
 - İletişim: root@vniverse77.com
-- KEP adresi (varsa): Doğrulanmış başvuru üzerine root@vniverse77.com aracılığıyla bildirilir
+- KEP adresi (varsa): Yetkili makamlara ve ilgili kişilere, doğrulanmış başvuru üzerine root@vniverse77.com aracılığıyla bildirilir
 
 Hizmet, Vniverse77 takma adıyla yayın yapan bireysel bir geliştirici tarafından kişisel bir proje olarak işletilir.
 

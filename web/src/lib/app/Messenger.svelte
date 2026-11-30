@@ -3305,7 +3305,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		ctx = null;
 		gMenu = null;
 		const contact = contacts.find((c) => c.address === address);
-		const name = contact?.name ?? shortAddress(address);
+		const name = contact?.name ?? gName(address);
 		const wasBlocked = blocked.includes(address);
 		const body = t('report_body', { name, mail: ABUSE_MAIL });
 		const copy = { label: t('report_copy'), text: ABUSE_MAIL, done: t('dl_copied') };
@@ -3314,9 +3314,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			: await askChoice({ title: t('report_title'), body, confirm: t('report_mail'), alt: t('report_block_mail'), copy });
 		if (choice === 'cancel') return;
 		if (choice === 'alt' && !blocked.includes(address)) {
-			blocked = [...blocked, address].slice(0, MAX_BLOCKED);
+			// Keep the newest entries: the address just blocked must not be the one dropped when the list is full.
+			blocked = [...blocked, address].slice(-MAX_BLOCKED);
 			saveBlocked($state.snapshot(blocked));
 			syncAll({ k: 'state', blocked: $state.snapshot(blocked) });
+			denyRequest(address);
 		}
 		const text = `Report about a MIGA address.\n\nReported address: ${address}\nDate: ${new Date().toISOString().slice(0, 10)}\nWhat happened (please write here; paste a message only if you choose to):\n\n`;
 		platform.openExternal(`mailto:${ABUSE_MAIL}?subject=${encodeURIComponent('MIGA report')}&body=${encodeURIComponent(text)}`);
@@ -4349,6 +4351,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 								<button type="button" class="ibtn req-accept" title={t('req_accept')} aria-label={t('req_accept')} onclick={() => acceptGroup(g.state.id)}><Icon name="check" size={22} /></button>
 								<button type="button" class="ibtn req-delete" title={t('req_delete')} aria-label={t('req_delete')} onclick={() => declineGroup(g.state.id)}><Icon name="trash" size={22} /></button>
 								<button type="button" class="ibtn req-block" title={t('block')} aria-label={t('block')} onclick={() => blockGroupInvite(g.state.id)}><Icon name="block" size={22} /></button>
+								<button type="button" class="ibtn req-block" title={t('report')} aria-label={t('report')} onclick={() => reportAddress(g.state.admin)}><Icon name="alert" size={22} /></button>
 							</div>
 						</section>
 					{/each}
@@ -4383,6 +4386,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 								<button type="button" class="ibtn req-accept" title={t('req_accept')} aria-label={t('req_accept')} onclick={() => acceptRequest(r.address)}><Icon name="check" size={22} /></button>
 								<button type="button" class="ibtn req-delete" title={t('req_delete')} aria-label={t('req_delete')} onclick={() => denyRequest(r.address)}><Icon name="trash" size={22} /></button>
 								<button type="button" class="ibtn req-block" title={t('block')} aria-label={t('block')} onclick={() => blockRequest(r.address)}><Icon name="block" size={22} /></button>
+								<button type="button" class="ibtn req-block" title={t('report')} aria-label={t('report')} onclick={() => reportAddress(r.address)}><Icon name="alert" size={22} /></button>
 							</div>
 						</section>
 					{/each}

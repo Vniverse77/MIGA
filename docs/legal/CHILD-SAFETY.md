@@ -30,8 +30,8 @@ Messages and files are encrypted on the sender's device. The relay never has the
 hash-match content, and we do not know who is behind an address. We will not weaken the encryption. So we do not
 find abuse by ourselves: it comes to our attention when a user reports it.
 
-What the operator can do today: manually remove stored ciphertext or attachments for a known address or identifier
-directly on the server, change limits, or stop the service. The relay has no tool to ban an address and no
+What the operator can do today: manually remove queued ciphertext for a known address, or an attachment for a known identifier,
+directly on the server (attachments carry no address, so we cannot find them by address), change limits, or stop the service. The relay has no tool to ban an address and no
 automatic moderation, and a person can always make a new address. That is why blocking and reporting by users
 matter.
 
@@ -45,7 +45,7 @@ matter.
   happened.
 - If a child is in danger now, contact your local emergency number or police first.
 - Please do not forward images or videos of child abuse to us beyond what the authorities of your country tell you
-  to do. Say where it is (address, date) and we will act on that.
+  to do. Say where it is (address, date) and we will look at what we can do.
 
 ## 4. What we do when we get a report
 

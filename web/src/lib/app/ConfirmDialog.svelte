@@ -62,6 +62,7 @@
 
 	let field = $state<HTMLInputElement | null>(null);
 	let cancelButton = $state<HTMLButtonElement | null>(null);
+	let altButton = $state<HTMLButtonElement | null>(null);
 	let confirmButton = $state<HTMLButtonElement | null>(null);
 
 	let copyButton = $state<HTMLButtonElement | null>(null);
@@ -107,7 +108,7 @@
 		} else if (event.key === 'Tab') {
 			// Keep focus inside the dialog.
 			event.preventDefault();
-			const order = [field, copyButton, cancelButton, confirmButton].filter((x) => x !== null);
+			const order = [field, copyButton, cancelButton, altButton, confirmButton].filter((x) => x !== null);
 			const at = order.findIndex((x) => x === document.activeElement);
 			const step = event.shiftKey ? -1 : 1;
 			order[(at + step + order.length) % order.length]?.focus();
@@ -143,7 +144,7 @@
 			{/if}
 			<div class="actions">
 				<button type="button" bind:this={cancelButton} onclick={() => close(false)}>{t('cancel')}</button>
-				{#if pending.options.alt}<button type="button" class="alt" onclick={pickAlt}>{pending.options.alt}</button>{/if}
+				{#if pending.options.alt}<button type="button" class="alt" bind:this={altButton} onclick={pickAlt}>{pending.options.alt}</button>{/if}
 				<button
 					type="button"
 					class={pending.options.danger ? 'danger' : 'primary'}

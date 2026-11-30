@@ -31,8 +31,8 @@ Mesajlar ve dosyalar göndericinin cihazında şifrelenir. Aktarıcıda anahtar 
 veya karma (hash) eşleştirmesi yapamayız ve bir adresin arkasındakini bilmeyiz. Şifrelemeyi zayıflatmayız. Dolayısıyla
 istismarı kendimiz bulmayız: bir kullanıcı bildirdiğinde haberimiz olur.
 
-İşletici bugün şunları yapabilir: bilinen bir adres veya kimlik için saklanan şifreli veriyi ya da ekleri sunucuda elle
-kaldırmak, sınırları değiştirmek veya hizmeti durdurmak. Aktarıcıda bir adresi yasaklayan bir araç ve otomatik denetim
+İşletici bugün şunları yapabilir: bilinen bir adrese ait kuyruktaki şifreli veriyi ya da bilinen bir kimliğe sahip eki sunucuda elle
+kaldırmak (eklerin üzerinde adres olmadığından onları adresle bulamayız), sınırları değiştirmek veya hizmeti durdurmak. Aktarıcıda bir adresi yasaklayan bir araç ve otomatik denetim
 yoktur; biri her zaman yeni bir adres üretebilir. Bu yüzden kullanıcıların engellemesi ve bildirmesi önemlidir.
 
 ## 3. Nasıl bildirilir
@@ -42,8 +42,7 @@ yoktur; biri her zaman yeni bir adres üretebilir. Bu yüzden kullanıcıların 
   şey göndermez; kendin yapıştırmadıkça mesaj metni eklenmez. Aynı adımda kişiyi engelleyebilirsin.
 - **E-postayla:** root@vniverse77.com adresine yaz. Adresi (sohbetteki uzun adres), tarihi ve ne olduğunu belirt.
 - Bir çocuk şu anda tehlikedeyse önce yerel acil numarayı veya polisi ara.
-- Lütfen çocuk istismarı görsellerini veya videolarını, ülkenin makamlarının söylediğinden öte bize iletme. Nerede
-  olduğunu (adres, tarih) yaz; buna göre harekete geçeriz.
+- Lütfen çocuk istismarı görsellerini veya videolarını, ülkenin makamlarının söylediğinden öte bize iletme. Nerede olduğunu (adres, tarih) yaz; neler yapabileceğimize bakarız.
 
 ## 4. Bildirim alınca ne yapıyoruz
 

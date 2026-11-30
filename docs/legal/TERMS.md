@@ -54,7 +54,7 @@ Content belongs to you. The operator cannot read it and takes no rights in it. Y
 
 The operator cannot read messages and cannot tell who is behind an address. For that reason moderation is limited:
 
-- Manually remove stored ciphertext or an attachment for a known address or identifier, directly on the server.
+- Manually remove queued ciphertext for a known address, or an attachment for a known identifier, directly on the server.
 - Change or lower limits, or stop the service.
 - There is no tool to ban a single address, and an abusive person can create a new one, so blocking and reporting
   by users matter.

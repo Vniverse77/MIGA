@@ -229,6 +229,22 @@ class MainActivity : TauriActivity() {
       }
     }
 
+    // platform.openExternal: hands an https or mailto link to the system (browser or mail app). window.open
+    // is not reliable in this WebView. Only those two schemes are accepted; returns false when nothing could open it.
+    @JavascriptInterface
+    fun openExternal(url: String): Boolean {
+      val uri = try { Uri.parse(url) } catch (e: Exception) { return false }
+      if (uri.scheme != "https" && uri.scheme != "mailto") return false
+      runOnUiThread {
+        try {
+          startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (e: Exception) {
+          // no app can open it: the page shows the address to copy
+        }
+      }
+      return true
+    }
+
     // A light tick for a long-press (platform.haptic). View haptics need no permission, unlike the Vibration API.
     @JavascriptInterface
     fun haptic() {

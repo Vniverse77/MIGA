@@ -25,11 +25,12 @@ publishing as Vniverse77.
   Until delivered, unsent or 30 days.
 - Encrypted attachments with size and expiry: up to 30 days.
 - Daily database backups: the last 7 are kept.
+- E-mail address and correspondence, if you write to us: to answer your request, for as long as needed.
 
 ## Legal basis and method
 
-Automatic collection when the app connects. Bases: performance of the service (Art. 5(2)(c)), legal obligation
-(5(2)(ç)) and legitimate interest in security and abuse prevention (5(2)(f)).
+Automatic collection when the app connects. Bases: performance of the service (Art. 5(2)(c)) and legitimate interest, without harming your fundamental rights, in
+security and abuse prevention (5(2)(f)).
 
 ## Recipients and transfers abroad
 
@@ -37,11 +38,21 @@ Cloudflare (US, global) as processor sees IP address, timing and traffic size; t
 technical logs; authorities only on a legal written request. Data such as the IP address can therefore be processed
 abroad (Art. 9). Nothing is sold or shared for marketing.
 
+## Security and breach notice (Art. 12)
+
+Messages are encrypted end to end on the device; the relay cannot read content. The relay does not log IP addresses and keeps
+no account or contact list. After a data breach, the Board and the people affected are notified within the time the law
+requires (at most 72 hours).
+
 ## Your rights (Art. 11) and how to apply
 
 You may ask whether data about you is processed, get information, learn the purpose and recipients, ask for correction,
 deletion or destruction, object to automated results, and claim compensation for unlawful processing. Write to
 root@vniverse77.com with your MIGA address. It is free; we answer within 30 days. How to delete data: [data deletion page](/data-deletion). You can complain
 to the [Personal Data Protection Board](https://www.kvkk.gov.tr).
+
+## Age limit and changes
+
+MIGA is for people aged 16 and over. If this text changes, the date at the top changes too.
 
 Prepared by an independent developer; legal review in progress.
