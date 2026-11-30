@@ -138,7 +138,7 @@
 			{#if pending.options.copy}
 				<div class="copyrow">
 					<code class="selectable">{pending.options.copy.text}</code>
-					<button type="button" bind:this={copyButton} onclick={copyShown}>{copied ? pending.options.copy.done : pending.options.copy.label}</button>
+					<button type="button" class="copy" class:done={copied} bind:this={copyButton} onclick={copyShown}>{copied ? pending.options.copy.done : pending.options.copy.label}</button>
 				</div>
 			{/if}
 			<div class="actions">
@@ -197,6 +197,11 @@
 		justify-content: space-between;
 		gap: 0.6rem;
 		flex-wrap: wrap;
+	}
+	button.copy.done {
+		border-color: var(--line-strong);
+		background: transparent;
+		color: var(--dim);
 	}
 	.copyrow code {
 		overflow-wrap: anywhere;

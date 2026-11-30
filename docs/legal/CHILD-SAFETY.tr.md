@@ -20,7 +20,7 @@ miga.vniverse77.com adresinde işlettiği aktarıcı için geçerlidir. Bkz. [Ko
 ## 1. Tutumumuz
 
 - Çocukların cinsel istismarı ve sömürülmesi, CSAM, çocuğu kandırma (grooming), cinsel şantaj ve çocuklarla her türlü
-  cinselleştirilmiş temas yasaktır (Koşullar, bölüm 3). Bunu yapan, işlettiğimiz hizmete erişimini kaybeder.
+  cinselleştirilmiş temas yasaktır (Koşullar, bölüm 3). Kaldırabildiğimizi kaldırırız, hizmeti sınırlayabilir veya durdurabiliriz ve kanunun gerektirdiği yerde bildiririz.
 - MIGA 16 yaş ve üzeri içindir (Koşullar, bölüm 2). Özel bir mesajlaşma uygulamasıdır: herkese açık akış, yabancı arama
   veya kişi keşfi yoktur. Birisi sana ancak adresini biliyorsa yazabilir.
 - MIGA kişi önermez, yakındaki insanları göstermez, yabancıları eşleştirmez.

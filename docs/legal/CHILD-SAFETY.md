@@ -19,7 +19,7 @@ Vniverse77 runs at miga.vniverse77.com. See also the [Terms](/terms) and the [Pr
 ## 1. Our position
 
 - Child sexual abuse and exploitation, CSAM, grooming, sextortion and any sexualised contact with children are
-  forbidden (Terms, section 3). Anyone who does this loses access to the service we run.
+  forbidden (Terms, section 3). We remove what we can, may limit or stop the service, and report where the law requires.
 - MIGA is for people aged 16 and over (Terms, section 2). It is a private messenger: there are no public feeds,
   no search for strangers, no discovery of people. Someone can write to you only if they already know your address.
 - MIGA does not recommend contacts, show nearby people or match strangers.
