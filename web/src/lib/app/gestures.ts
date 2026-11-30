@@ -170,3 +170,14 @@ export function swipeNav(node: HTMLElement, opts: { rules: () => Rules | null; h
 		}
 	};
 }
+
+let quietUntil = 0;
+/** Bubbles that mount within `ms` from now (a chat was just opened, so the whole history appears) do not animate. */
+export function quiet(ms: number): void {
+	quietUntil = performance.now() + ms;
+}
+/** A new message bubble fades in and rises a few px (180 ms, transform + opacity only). Not with reduced motion. */
+export function appear(node: HTMLElement): void {
+	if (performance.now() < quietUntil || matchMedia('(prefers-reduced-motion: reduce)').matches || !node.animate) return;
+	node.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'ease-out' });
+}
