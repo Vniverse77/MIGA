@@ -52,12 +52,13 @@ export type Handler = {
 };
 export type Rules = { left?: Handler; right?: Handler };
 
-const IGNORE = 'a, input, textarea, select, video, audio, canvas, [contenteditable], [data-no-swipe], button:not(.contact)';
+const IGNORE = 'a, input, textarea, select, video, audio, [contenteditable], [data-no-swipe]';
 
-/** True when something between the target and `root` scrolls sideways (code blocks, pickers): that motion belongs to it. */
+/** True when something between the target and `root` owns the gesture: it scrolls sideways (code blocks, pickers) or declares touch-action: none (viewer, photo crop). */
 function scrollsSideways(el: Element | null, root: HTMLElement): boolean {
 	for (; el && el !== root; el = el.parentElement) {
-		if (el.scrollWidth > el.clientWidth + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowX)) return true;
+		const cs = getComputedStyle(el);
+		if (cs.touchAction === 'none' || (el.scrollWidth > el.clientWidth + 24 && /(auto|scroll)/.test(cs.overflowX))) return true;
 	}
 	return false;
 }
