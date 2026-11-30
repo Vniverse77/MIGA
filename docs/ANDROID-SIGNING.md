@@ -96,12 +96,12 @@ notice and migrate. Play AAB: only the upload key is lost; ask Play support to r
 App integrity > Request upload key reset), then register a new `.p12` the same way.
 
 ## Migration of existing users (one time)
-Current installs (up to v0.8.x) are debug-signed. Android refuses to update them with a release-key APK, so each user
+Current installs (all published APKs up to v0.9.9, and v0.10.x until the first release-key build) are debug-signed. Android refuses to update them with a release-key APK, so each user
 must **uninstall the old app and install the new one once**. Uninstalling deletes app data, including the
-**identity key**, so users must first make a backup with the key-backup feature (P0-2, branch `feat/key-backup`) and restore it after
+**identity key**, so users must first make a backup with the in-app key backup (merged since v0.9.x, see docs/BACKUP.md) and restore it after
 installing.
 
-Recommendation: ship the key switch in the same release as the backup feature, or right after it, never before.
+The backup feature already ships in every current release, so the key switch can go out any time with the "back up first" notice.
 The previous release (backup feature present, debug-signed) lets users back up; the first release-key release
 then needs the one-time reinstall. In that case: release N = backup feature (debug-signed, notice "back up now"),
 release N+1 = key switch. If both ship together, the notice must say "back up first" prominently and the in-app
