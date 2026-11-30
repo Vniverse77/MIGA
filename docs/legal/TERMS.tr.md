@@ -56,16 +56,16 @@ zararlardan sorumlu değildir. Hizmet, kanunun izin verdiği ölçüde "olduğu 
 
 İşletici mesajları okuyamaz ve bir adresin arkasındaki kişiyi bilemez. Bu yüzden denetim sınırlıdır:
 
-- Bir adresi relay'de engelleme (artık bağlanamaz ve başkalarına gönderemez). Kötüye kullanan yeni bir adres
-  üretebilir; bu sınırlı bir araçtır.
-- Kimliği bilinen saklanmış bir eki ya da kuyruktaki bir mesajı silme.
+- Bilinen bir adres veya kimlik için saklanan şifreli veriyi ya da eki doğrudan sunucuda elle kaldırma.
 - Sınırları değiştirme ya da hizmeti durdurma.
+- Tek bir adresi yasaklama aracı yoktur ve kötüye kullanan biri yeni bir adres üretebilir; bu yüzden kullanıcıların
+  engellemesi ve bildirmesi önemlidir.
 
 Kullanıcılar uygulamada adresleri engelleyebilir ve sohbet menüsündeki (veya bir grup mesajının menüsündeki) **Bildir** ile
 bir adresi bildirebilir. Bildir, kullanıcının kendi e-posta uygulamasını işleticiye hazır bir iletiyle açar; MIGA kendiliğinden
 hiçbir şey göndermez ve mesaj metni eklemez. Çocukların cinsel istismarı ve sömürülmesi
 [çocuk güvenliği sayfasında](/child-safety) anlatıldığı gibi ele alınır. İşletici, hizmeti korumak ya da kanuna uymak için, acil
-durumlarda haber vermeden erişimi askıya alabilir. Kötüye kullanımı bildirmek için:
+durumlarda haber vermeden hizmeti sınırlayabilir veya durdurabilir. Kötüye kullanımı bildirmek için:
 root@vniverse77.com.
 
 ## 7. Makam talepleri

@@ -3308,9 +3308,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const name = contact?.name ?? shortAddress(address);
 		const wasBlocked = blocked.includes(address);
 		const body = t('report_body', { name, mail: ABUSE_MAIL });
+		const copy = { label: t('report_copy'), text: ABUSE_MAIL, done: t('dl_copied') };
 		const choice = wasBlocked
-			? (await ask({ title: t('report_title'), body, confirm: t('report_mail') })) ? 'confirm' : 'cancel'
-			: await askChoice({ title: t('report_title'), body, confirm: t('report_mail'), alt: t('report_block_mail') });
+			? (await ask({ title: t('report_title'), body, confirm: t('report_mail'), copy })) ? 'confirm' : 'cancel'
+			: await askChoice({ title: t('report_title'), body, confirm: t('report_mail'), alt: t('report_block_mail'), copy });
 		if (choice === 'cancel') return;
 		if (choice === 'alt' && !blocked.includes(address)) {
 			blocked = [...blocked, address].slice(0, MAX_BLOCKED);

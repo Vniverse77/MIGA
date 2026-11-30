@@ -48,7 +48,7 @@ ile geri çekebilirsin.
 ## 4. Aktarıcı verisinin daha erken silinmesini iste
 
 **root@vniverse77.com** adresine yaz ve MIGA adresini belirt (Ayarlar'da görünen uzun adres). Bu adres için kuyrukta
-ne olduğuna bakar ve sileriz. Mesaj metnini göremeyiz ve ona ihtiyacımız yoktur. Ücretsizdir, 30 gün içinde yanıtlarız.
+ne olduğuna bakıp sunucuda doğrudan elle kaldırabiliriz. Mesaj metnini göremeyiz ve ona ihtiyacımız yoktur. Ücretsizdir, 30 gün içinde yanıtlarız.
 7 günlük yedekteki veri değiştirilemez ve olağan döngüyle çıkar. Hesap olmadığı için kim olduğunu doğrulayamayız;
 yalnızca belirttiğin adres için aktarıcıda bulunanı işleriz.
 

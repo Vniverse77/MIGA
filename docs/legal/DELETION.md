@@ -47,8 +47,8 @@ be taken back with "unsend" in the chat before you erase.
 
 ## 4. Ask us to delete relay data sooner
 
-Write to **root@vniverse77.com** and name your MIGA address (the long address shown in Settings). We then check what is
-queued for that address and delete it. We cannot see message text, and we do not need it. There is no fee, and we
+Write to **root@vniverse77.com** and name your MIGA address (the long address shown in Settings). We can then look at what is
+queued for that address and remove it by hand directly on the server. We cannot see message text, and we do not need it. There is no fee, and we
 answer within 30 days. Data in the 7 daily backups cannot be changed and leaves with the normal rotation. Because we
 have no accounts, we cannot check who you are; we act only on what the relay holds for the address you name.
 

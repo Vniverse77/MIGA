@@ -54,15 +54,15 @@ Content belongs to you. The operator cannot read it and takes no rights in it. Y
 
 The operator cannot read messages and cannot tell who is behind an address. For that reason moderation is limited:
 
-- Block an address at the relay (it can no longer connect or send to others). An abusive person can create a new
-  address, so this is a limited tool.
-- Delete a stored attachment or a queued message when its identifier is known.
+- Manually remove stored ciphertext or an attachment for a known address or identifier, directly on the server.
 - Change or lower limits, or stop the service.
+- There is no tool to ban a single address, and an abusive person can create a new one, so blocking and reporting
+  by users matter.
 
 Users can block addresses in the app, and can report an address with **Report** in the chat menu (or the menu of a
 group message). Report opens the user's own e-mail app with a prepared message to the operator; MIGA sends nothing by
 itself and attaches no message text. Child sexual abuse and exploitation are handled as described on the
-[child safety page](/child-safety). The operator may suspend access to protect the service or comply with the
+[child safety page](/child-safety). The operator may limit or stop the service to protect it or to comply with the
 law, without notice where urgent. To report abuse write to: root@vniverse77.com.
 
 ## 7. Requests from authorities

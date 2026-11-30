@@ -114,7 +114,7 @@ your device.
 Where GDPR or Turkish KVKK (Law No. 6698) applies you may ask whether we process data about you, ask for access,
 correction or deletion, object to processing, withdraw consent, and complain to your data protection authority (in
 Turkey the Personal Data Protection Authority, https://www.kvkk.gov.tr). Because there are no accounts, we can only
-find data when you tell us your address. We can then check whether messages for that address are queued and delete
+find data when you tell us your address. We can then check by hand on the server whether messages for that address are queued and remove
 them. We cannot give you message content, because we cannot read it. Write to the contact in section 1. It is free,
 and we answer within 30 days.
 

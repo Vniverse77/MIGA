@@ -113,7 +113,7 @@ ve kanunun gerektirdiği hâllerde yetkili makamlar (bölüm 11). Aktarıcı İs
 GDPR veya KVKK (6698 sayılı Kanun) uygulanıyorsa; hakkında veri işlenip işlenmediğini sorabilir, erişim, düzeltme veya
 silme isteyebilir, işlemeye itiraz edebilir, rızanı geri çekebilir ve veri koruma otoritene (Türkiye'de Kişisel
 Verileri Koruma Kurumu, https://www.kvkk.gov.tr) şikâyet edebilirsin. Hesap olmadığı için veriyi ancak adresini
-bildirirsen bulabiliriz. O zaman o adrese bekleyen mesaj olup olmadığına bakıp silebiliriz. Mesaj içeriğini
+bildirirsen bulabiliriz. O zaman sunucuda elle o adrese bekleyen mesaj olup olmadığına bakıp kaldırabiliriz. Mesaj içeriğini
 veremeyiz, çünkü okuyamıyoruz. Bölüm 1'deki iletişime yaz. Ücretsizdir ve 30 gün içinde yanıtlarız.
 
 ## 11. Makam talepleri

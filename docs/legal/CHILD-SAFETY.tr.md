@@ -31,9 +31,9 @@ Mesajlar ve dosyalar göndericinin cihazında şifrelenir. Aktarıcıda anahtar 
 veya karma (hash) eşleştirmesi yapamayız ve bir adresin arkasındakini bilmeyiz. Şifrelemeyi zayıflatmayız. Dolayısıyla
 istismarı kendimiz bulmayız: bir kullanıcı bildirdiğinde haberimiz olur.
 
-İşletici şunları yapabilir: bir adresi aktarıcıda engellemek (artık bağlanamaz ve gönderemez), kimliği bilinen
-kuyruktaki bir iletiyi veya saklanmış bir eki silmek, sınırları değiştirmek veya hizmeti durdurmak. Engellenen kişi yeni
-bir adres üretebilir; bu yüzden kullanıcıların bildirmesi ve engellemesi önemlidir.
+İşletici bugün şunları yapabilir: bilinen bir adres veya kimlik için saklanan şifreli veriyi ya da ekleri sunucuda elle
+kaldırmak, sınırları değiştirmek veya hizmeti durdurmak. Aktarıcıda bir adresi yasaklayan bir araç ve otomatik denetim
+yoktur; biri her zaman yeni bir adres üretebilir. Bu yüzden kullanıcıların engellemesi ve bildirmesi önemlidir.
 
 ## 3. Nasıl bildirilir
 
@@ -47,16 +47,16 @@ bir adres üretebilir; bu yüzden kullanıcıların bildirmesi ve engellemesi ö
 
 ## 4. Bildirim alınca ne yapıyoruz
 
-1. Genellikle 72 saat içinde okuruz; çocuklarla ilgili bildirimler önce gelir.
-2. Aktarıcıda veriyi belirleyebiliyorsak (kuyruktaki iletiler veya bir ek) sileriz ve makamlar için gereken bilgiyi, kanunun
-   izin verdiği ölçüde saklarız.
-3. Bildirilen adresi aktarıcıda engelleriz.
+1. Okuruz. Çabuk yanıt vermeyi hedefleriz; çocuklarla ilgili bildirimler önce gelir.
+2. Aktarıcıda veriyi belirleyebiliyorsak (kuyruktaki iletiler veya bir ek) sunucuda elle kaldırırız ve kanunun izin verdiği
+   ölçüde makamların ihtiyaç duyabileceği bilgiyi saklarız.
+3. Mümkün ve yararlı olduğunda hizmeti sınırlarız veya durdururuz; tek bir adresi yasaklama aracımız yoktur.
 4. Kanunun gerektirdiği veya doğru bulduğumuz durumlarda yetkili makamlara bildiririz ve yazılı hukuki taleplerini
    yanıtlarız (Gizlilik Politikası bölüm 11). Elimizde yalnızca aktarıcıda bulunan vardır: en çok 30 gün için gönderen ve
    alıcı adresleri, zamanlar, boyutlar ve şifreli metin. Mesaj metnini veya kişinin kimliğini veremeyiz.
-5. Bildirenin yanıt yolu varsa ve güvenliyse, harekete geçtiğimizi ona söyleriz.
+5. Bildirenin yanıt yolu varsa ve güvenliyse, ne yaptığımızı ona söyleyebiliriz.
 
-Bildirimlerin ve işlemlerin kısa bir iç kaydını tutarız.
+Bir bildirimin ve yaptığımızın en az düzeyde bir kaydını tutabiliriz.
 
 ## 5. Çocuk güvenliği iletişim noktası
 

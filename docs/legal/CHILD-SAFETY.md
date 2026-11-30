@@ -30,9 +30,10 @@ Messages and files are encrypted on the sender's device. The relay never has the
 hash-match content, and we do not know who is behind an address. We will not weaken the encryption. So we do not
 find abuse by ourselves: it comes to our attention when a user reports it.
 
-What the operator can do: block an address at the relay (it can no longer connect or send), delete a queued message
-or stored attachment when its identifier is known, change limits, or stop the service. A blocked person can make a
-new address, which is why reports and blocking by users matter.
+What the operator can do today: manually remove stored ciphertext or attachments for a known address or identifier
+directly on the server, change limits, or stop the service. The relay has no tool to ban an address and no
+automatic moderation, and a person can always make a new address. That is why blocking and reporting by users
+matter.
 
 ## 3. How to report
 
@@ -48,16 +49,16 @@ new address, which is why reports and blocking by users matter.
 
 ## 4. What we do when we get a report
 
-1. Read it, usually within 72 hours; reports about children come first.
-2. Where we can identify the data on the relay (queued messages or an attachment), delete it and keep the
-   information needed for the authorities, as the law allows.
-3. Block the reported address at the relay.
+1. Read it. We aim to respond promptly, and reports about children come first.
+2. Where we can identify the data on the relay (queued messages or an attachment), remove it by hand on the server
+   and, as the law allows, keep what the authorities may need.
+3. Where it is possible and useful, limit or stop the service; we have no way to ban a single address.
 4. Report to the competent authorities where the law requires it or where we judge it right, and answer their
    written legal requests (see Privacy Policy, section 11). We hold only what the relay holds: sender and recipient
    addresses, times, sizes and ciphertext for up to 30 days. We cannot give message text or the person's identity.
-5. Tell the reporter that we acted, if they gave a way to answer and it is safe to do so.
+5. We may tell the reporter what we did, if they gave a way to answer and it is safe to do so.
 
-We keep a short internal record of reports and actions.
+We may keep a minimal record of a report and what we did about it.
 
 ## 5. Contact point for child safety
 
