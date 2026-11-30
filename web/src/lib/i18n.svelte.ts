@@ -68,8 +68,9 @@ const en = {
 
 	// App
 	status_online: 'online',
-	update_ready: 'A new version is ready',
+	update_ready: 'New version available',
 	update_reload: 'Reload',
+	update_later: 'Finish your message first; the new version loads next time you open MIGA.',
 	status_offline: 'offline',
 	status_connecting: 'connecting',
 	your_address: 'Your address',
@@ -584,8 +585,9 @@ const tr: Dictionary = {
 		'MIGA deneyseldir ve güvenlik denetiminden geçmemiştir. Güvenliğinizin ona bağlı olduğu durumlarda henüz ona güvenmeyin.',
 
 	status_online: 'çevrimiçi',
-	update_ready: 'Yeni sürüm hazır',
+	update_ready: 'Yeni sürüm var',
 	update_reload: 'Yenile',
+	update_later: 'Önce mesajını bitir; yeni sürüm MIGA\'yı bir sonraki açışında yüklenir.',
 	status_offline: 'çevrimdışı',
 	status_connecting: 'bağlanıyor',
 	your_address: 'Adresiniz',
@@ -1099,8 +1101,9 @@ const tk: Dictionary = {
 		'MIGA synag tapgyrynda we howpsuzlyk barlagyndan geçmedi. Howpsuzlygyňyz oňa bagly bolan ýagdaýlarda entek oňa bil baglamaň.',
 
 	status_online: 'onlaýn',
-	update_ready: 'Täze wersiýa taýýar',
+	update_ready: 'Täze wersiýa bar',
 	update_reload: 'Täzele',
+	update_later: 'Ilki habaryňy tamamla; täze wersiýa MIGA-ny indiki açanyňda ýüklener.',
 	status_offline: 'oflaýn',
 	status_connecting: 'birikdirilýär',
 	your_address: 'Siziň salgyňyz',
@@ -1615,6 +1618,7 @@ const ru: Dictionary = {
 	status_online: 'в сети',
 	update_ready: 'Доступна новая версия',
 	update_reload: 'Обновить',
+	update_later: 'Сначала закончите сообщение; новая версия загрузится при следующем открытии MIGA.',
 	status_offline: 'нет связи',
 	status_connecting: 'подключение',
 	your_address: 'Ваш адрес',

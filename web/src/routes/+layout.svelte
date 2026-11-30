@@ -6,7 +6,7 @@
 	import { initLanguage, t } from '../lib/i18n.svelte';
 	import { initTheme } from '../lib/theme.svelte';
 	import { platform } from '../lib/platform';
-	import { newerBuildOnServer } from '../lib/version';
+	import { markUpdateSeen, newerBuildOnServer } from '../lib/version';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -14,6 +14,34 @@
 	// A cached copy keeps the app opening when the site cannot be reached; this tells the user when
 	// the server has a newer build than the one running.
 	let updateReady = $state(false);
+	let updateBlocked = $state(false);
+	let hideTimer: ReturnType<typeof setTimeout> | undefined;
+
+	// The notice appears once per new server build, never covers the composer (it sits at the top) and goes away by itself.
+	function dismissUpdate(): void {
+		clearTimeout(hideTimer);
+		updateReady = false;
+	}
+	function showUpdate(id: string): void {
+		markUpdateSeen(id);
+		updateReady = true;
+		hideTimer = setTimeout(dismissUpdate, 9000);
+	}
+	/** A reload would drop text the user has typed but not sent (drafts are kept in memory on the web). */
+	function hasUnsentText(): boolean {
+		return [...document.querySelectorAll('textarea, input:not([type])')].some(
+			(el) => (el as HTMLInputElement | HTMLTextAreaElement).value.trim() !== ''
+		);
+	}
+	function reload(): void {
+		if (hasUnsentText()) {
+			updateBlocked = true;
+			clearTimeout(hideTimer);
+			hideTimer = setTimeout(dismissUpdate, 9000);
+			return;
+		}
+		location.reload();
+	}
 
 	// "D" opens the download page, from the public pages only: not in the app, not while typing, not with modifiers.
 	function onkeydown(e: KeyboardEvent): void {
@@ -32,7 +60,8 @@
 		platform.setupWindow();
 		initLanguage();
 		initTheme();
-		newerBuildOnServer().then((yes) => (updateReady = yes));
+		newerBuildOnServer().then((id) => id && showUpdate(id));
+		return () => clearTimeout(hideTimer);
 	});
 </script>
 
@@ -42,35 +71,61 @@
 
 {#if updateReady}
 	<div class="update" role="status">
-		<span>{t('update_ready')}</span>
-		<button type="button" onclick={() => location.reload()}>{t('update_reload')}</button>
+		<span>{updateBlocked ? t('update_later') : t('update_ready')}</span>
+		{#if !updateBlocked}
+			<button type="button" class="go" onclick={reload}>{t('update_reload')}</button>
+		{/if}
+		<button type="button" class="x" aria-label={t('close')} onclick={dismissUpdate}>×</button>
 	</div>
 {/if}
 
 <style>
+	/* Top of the screen, below the status bar: the composer and every input stay free at the bottom. */
 	.update {
 		position: fixed;
 		left: 50%;
-		bottom: 1rem;
+		top: calc(env(safe-area-inset-top, 0px) + 0.5rem);
 		transform: translateX(-50%);
 		z-index: 50;
 		display: flex;
 		align-items: center;
-		gap: 0.8rem;
-		padding: 0.5rem 0.6rem 0.5rem 0.9rem;
+		gap: 0.6rem;
+		padding: 0.3rem 0.4rem 0.3rem 0.8rem;
 		background: var(--panel-2);
 		border: 0.5px solid var(--line-strong);
 		border-radius: var(--radius-lg);
-		font-size: 0.85rem;
-		max-width: calc(100vw - 2rem);
+		font-size: 0.8rem;
+		width: max-content;
+		max-width: calc(100vw - 1rem);
+		animation: update-in 0.2s ease-out;
 	}
 	.update button {
-		background: var(--accent);
-		color: var(--accent-ink);
 		border: 0;
 		border-radius: var(--radius);
-		padding: 0.3rem 0.8rem;
 		cursor: pointer;
+		min-height: 2rem;
+	}
+	.update .go {
+		background: var(--accent);
+		color: var(--accent-ink);
+		padding: 0.2rem 0.7rem;
+	}
+	.update .x {
+		background: transparent;
+		min-width: 2rem;
+		font-size: 1.2rem;
+		line-height: 1;
+	}
+	@keyframes update-in {
+		from {
+			opacity: 0;
+			transform: translate(-50%, -0.5rem);
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.update {
+			animation: none;
+		}
 	}
 	/* Design tokens shared with vniverse77.com so the two sites read as one family. */
 	:global(:root) {
