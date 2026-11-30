@@ -27,6 +27,7 @@ type Native = {
 	setBackground?(on: boolean): void;
 	batteryExemption?(): void;
 	convertImage?(base64: string, maxEdge: number): string;
+	openExternal?(url: string): boolean;
 };
 // MainActivity.kt registers this object; it is absent in a plain browser.
 const native = () => (window as unknown as { MigaNative?: Native }).MigaNative;
@@ -138,7 +139,11 @@ export const platform: Platform = {
 	packaged: true,
 	relayUrl: () => PUBLIC_RELAY,
 	publicOrigin: () => PUBLIC_ORIGIN,
-	openExternal: (url) => void window.open(url, '_blank', 'noopener,noreferrer'),
+	// The native shell hands https and mailto links to the system; window.open is the fallback.
+	openExternal: (url) => {
+		if (native()?.openExternal?.(url)) return;
+		void window.open(url, '_blank', 'noopener,noreferrer');
+	},
 	setupWindow: () => {},
 	convertImage: async (bytes, maxEdge) => {
 		const n = native();

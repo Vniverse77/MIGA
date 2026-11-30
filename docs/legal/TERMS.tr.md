@@ -1,11 +1,11 @@
 <!--
-AVUKAT İNCELEMESİ İÇİN TASLAK. Hukuki tavsiye değildir.
-yayından önce doldurulmalıdır. İngilizce sürüm: TERMS.md. Web uygulamasında /terms sayfasında gösterilir; bu yorum
+AVUKAT İNCELEMESİ İÇİN TASLAK. Hukuki tavsiye değildir. Hukuki inceleme sürmektedir.
+İngilizce sürüm: TERMS.md. Web uygulamasında /terms sayfasında gösterilir; bu yorum
 orada görünmez.
 -->
 # MIGA Kullanım Koşulları
 
-Son güncelleme: 2026-11-20
+Son güncelleme: 2026-11-30 (aynı gün yürürlükte)
 
 > **Kısaca**
 > MIGA ücretsiz, deneysel, şifreli bir mesajlaşma uygulamasıdır. Düzgün davran, yasa dışı bir şey gönderme, spam yapma
@@ -17,7 +17,7 @@ değildir: herkese açık paylaşım, akış ya da aranabilir profil yoktur.
 
 ## 1. İşletici
 
-Vniverse77 (bağımsız bir geliştirici). Posta adresi: Doğrulanmış başvuru üzerine root@vniverse77.com aracılığıyla bildirilir. İletişim: root@vniverse77.com. Ayrıca bkz.
+Vniverse77 (bağımsız bir geliştirici). Posta adresi: Yetkili makamlara ve ilgili kişilere, doğrulanmış başvuru üzerine root@vniverse77.com aracılığıyla bildirilir. İletişim: root@vniverse77.com. Ayrıca bkz.
 [Gizlilik Politikası](/privacy).
 
 ## 2. Kimler kullanabilir
@@ -56,13 +56,16 @@ zararlardan sorumlu değildir. Hizmet, kanunun izin verdiği ölçüde "olduğu 
 
 İşletici mesajları okuyamaz ve bir adresin arkasındaki kişiyi bilemez. Bu yüzden denetim sınırlıdır:
 
-- Bir adresi relay'de engelleme (artık bağlanamaz ve başkalarına gönderemez). Kötüye kullanan yeni bir adres
-  üretebilir; bu sınırlı bir araçtır.
-- Kimliği bilinen saklanmış bir eki ya da kuyruktaki bir mesajı silme.
+- Bilinen bir adrese ait kuyruktaki şifreli veriyi ya da bilinen bir kimliğe sahip eki doğrudan sunucuda elle kaldırma.
 - Sınırları değiştirme ya da hizmeti durdurma.
+- Tek bir adresi yasaklama aracı yoktur ve kötüye kullanan biri yeni bir adres üretebilir; bu yüzden kullanıcıların
+  engellemesi ve bildirmesi önemlidir.
 
-Kullanıcılar uygulamada adresleri engelleyebilir. İşletici, hizmeti korumak ya da kanuna uymak için, acil
-durumlarda haber vermeden erişimi askıya alabilir. Kötüye kullanımı bildirmek için:
+Kullanıcılar uygulamada adresleri engelleyebilir ve sohbet menüsündeki (veya bir grup mesajının menüsündeki) **Bildir** ile
+bir adresi bildirebilir. Bildir, kullanıcının kendi e-posta uygulamasını işleticiye hazır bir iletiyle açar; MIGA kendiliğinden
+hiçbir şey göndermez ve mesaj metni eklemez. Çocukların cinsel istismarı ve sömürülmesi
+[çocuk güvenliği sayfasında](/child-safety) anlatıldığı gibi ele alınır. İşletici, hizmeti korumak ya da kanuna uymak için, acil
+durumlarda haber vermeden hizmeti sınırlayabilir veya durdurabilir. Kötüye kullanımı bildirmek için:
 root@vniverse77.com.
 
 ## 7. Makam talepleri

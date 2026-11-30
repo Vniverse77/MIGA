@@ -143,6 +143,10 @@
 		<a href="/terms">{t('legal_terms')}</a>
 		<span aria-hidden="true">·</span>
 		<a href="/kvkk">{t('legal_kvkk')}</a>
+		<span aria-hidden="true">·</span>
+		<a href="/data-deletion">{t('legal_deletion')}</a>
+		<span aria-hidden="true">·</span>
+		<a href="/child-safety">{t('legal_child')}</a>
 	</nav>
 </footer>
 

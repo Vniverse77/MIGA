@@ -1,5 +1,5 @@
 // Tiny renderer for the legal pages. It handles only what docs/legal/*.md uses: headings, paragraphs,
-// bullet lists, tables, **bold**, `code` and [text](url). Input is escaped first, so no raw HTML gets through.
+// bullet and numbered lists, tables, **bold**, `code` and [text](url). Input is escaped first, so no raw HTML gets through.
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 function inline(s: string): string {
@@ -49,8 +49,18 @@ export function renderMarkdown(src: string): string {
 			out.push('<ul>' + items.map((x) => `<li>${inline(x)}</li>`).join('') + '</ul>');
 			continue;
 		}
+		if (/^\d+\.\s/.test(line)) {
+			const items: string[] = [];
+			while (i < lines.length && lines[i].trim()) {
+				if (/^\d+\.\s/.test(lines[i])) items.push(lines[i].replace(/^\d+\.\s+/, ''));
+				else items[items.length - 1] += ' ' + lines[i].trim();
+				i++;
+			}
+			out.push('<ol>' + items.map((x) => `<li>${inline(x)}</li>`).join('') + '</ol>');
+			continue;
+		}
 		const para: string[] = [];
-		while (i < lines.length && lines[i].trim() && !/^(#{1,3}\s|\||>|[-*]\s)/.test(lines[i])) para.push(lines[i++].trim());
+		while (i < lines.length && lines[i].trim() && !/^(#{1,3}\s|\||>|[-*]\s|\d+\.\s)/.test(lines[i])) para.push(lines[i++].trim());
 		const text = para.join(' ');
 		out.push(/^(Last updated|Son güncelleme):/.test(text) ? `<p class="date">${inline(text)}</p>` : `<p>${inline(text)}</p>`);
 	}
