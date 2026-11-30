@@ -53,6 +53,6 @@ to the [Personal Data Protection Board](https://www.kvkk.gov.tr).
 
 ## Age limit and changes
 
-MIGA is for people aged 16 and over. If this text changes, the date at the top changes too.
+MIGA is for people aged 17 and over. If this text changes, the date at the top changes too.
 
 Prepared by an independent developer; legal review in progress.

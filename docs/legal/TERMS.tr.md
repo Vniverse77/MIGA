@@ -22,7 +22,7 @@ Vniverse77 (bağımsız bir geliştirici). Posta adresi: Yetkili makamlara ve il
 
 ## 2. Kimler kullanabilir
 
-En az 16 yaşında olmalısınız. <!-- pending legal review --> Gönderdiklerinizden, gizli anahtarınızı ve
+En az 17 yaşında olmalısınız. <!-- pending legal review --> Gönderdiklerinizden, gizli anahtarınızı ve
 cihazlarınızı korumaktan siz sorumlusunuz. Hesap ve şifre sıfırlama yoktur: anahtarınızı kaybederseniz geri
 getirilemez.
 

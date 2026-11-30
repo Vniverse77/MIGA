@@ -22,7 +22,7 @@ Vniverse77 (an independent developer). Postal address: Provided to authorities a
 
 ## 2. Who may use MIGA
 
-You must be at least 16 years old. <!-- pending legal review --> You are responsible for what you send
+You must be at least 17 years old. <!-- pending legal review --> You are responsible for what you send
 and for keeping your secret key and devices safe. There is no account and no password reset: if you lose your
 key, it cannot be recovered.
 

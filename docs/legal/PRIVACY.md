@@ -129,7 +129,7 @@ We do not add backdoors or weaken the encryption.
 
 ## 12. Children
 
-MIGA is for people aged 16 and over and is not directed at children. Do not use it if you are younger. If you
+MIGA is for people aged 17 and over and is not directed at children. Do not use it if you are younger. If you
 believe a child is using it, write to the contact above and we may remove queued data for the address you name.
 Our standards against child sexual abuse and exploitation, and how to report it, are on the
 [child safety page](/child-safety).
