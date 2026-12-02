@@ -46,17 +46,13 @@ The relay must list `tauri://localhost` in `MIGA_ORIGINS`, otherwise it answers 
 ### .deb
 `sudo apt install ./MIGA_<version>_amd64.deb` on Debian or Ubuntu.
 
-### AUR (`packaging/aur/PKGBUILD`, builds from the git tag)
-```sh
-cd packaging/aur && makepkg -si           # local test build and install
-namcap PKGBUILD *.pkg.tar.zst             # lint
-# publish (needs an AUR account with your SSH public key):
-git clone ssh://aur@aur.archlinux.org/miga-messenger.git aur-miga
-cp PKGBUILD aur-miga/ && cd aur-miga
-makepkg --printsrcinfo > .SRCINFO
-git add PKGBUILD .SRCINFO && git commit -m "miga-messenger <version>" && git push
-```
-Before publishing: the tag `v<version>` must exist on GitHub and `license=` must name the real licence.
+### AUR (`miga-messenger-bin`, prebuilt from the release .deb)
+Users install `yay -S miga-messenger-bin`: it unpacks the release `.deb`, so updates take seconds (no compiling).
+`scripts/release-build.sh` fills `packaging/aur-bin/PKGBUILD` (version + sha256 of the .deb and LICENSE) into
+`$OUT/aur/` and test-builds it with the local files; `scripts/release-deploy.sh` (stage `aur`, after `release`)
+pushes it to `ssh://aur@aur.archlinux.org/miga-messenger-bin.git` (local clone `~/Projects/aur-miga-messenger-bin`).
+The old source package `miga-messenger` (`packaging/aur/PKGBUILD`) is no longer updated; it is being merged into
+`miga-messenger-bin` through an AUR request.
 
 ### Flatpak (`packaging/flatpak/com.vniverse77.miga.yml`)
 ```sh

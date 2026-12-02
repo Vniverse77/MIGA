@@ -20,7 +20,7 @@ done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${MIGA_OUT_ROOT:-$HOME/Projects}/MIGA-release-$V"
-AUR="${MIGA_AUR_DIR:-$HOME/Projects/aur-miga-messenger}"
+AUR="${MIGA_AUR_DIR:-$HOME/Projects/aur-miga-messenger-bin}"
 HOST="root@100.99.84.76"
 RROOT="/root/Projects/MIGA"
 # MIGA_LAYOUT=hardened (after the migration in docs/OPS.md): relay binary in /opt/miga run by the
@@ -148,7 +148,7 @@ s_aur() {
   fi
   run cp "$OUT/aur/PKGBUILD" "$OUT/aur/.SRCINFO" "$AUR/"
   run git -C "$AUR" add PKGBUILD .SRCINFO
-  run git -C "$AUR" commit -m "miga-messenger $V-1"
+  run git -C "$AUR" commit -m "miga-messenger-bin $V-1"
   run git -C "$AUR" push origin master
 }
 
