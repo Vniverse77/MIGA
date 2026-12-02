@@ -121,18 +121,22 @@ f_android() {
 }
 
 f_aur() {
-  [[ "$V" != *-* ]] || { echo "pre-release: AUR test skipped"; return; }
+  # AUR package miga-messenger-bin: installs the prebuilt release .deb (no compiling on users' machines).
+  [[ "$V" != *-* ]] || { echo "pre-release: AUR skipped"; return; }
   command -v makepkg >/dev/null
-  local t head; t="$(mktemp -d "${TMPDIR:-/tmp}/miga-aur.XXXXXX")"
-  head="$(git -C "$ROOT" rev-parse HEAD)"
+  local deb="$OUT/MIGA_${V}_amd64.deb"
+  [[ -f "$deb" ]] || { echo "AUR needs the .deb ($deb): do not skip the deb step"; return 1; }
+  local t; t="$(mktemp -d "${TMPDIR:-/tmp}/miga-aur.XXXXXX")"
   mkdir -p "$OUT/aur"
-  cp "$ROOT/packaging/aur/PKGBUILD" "$t/PKGBUILD"
-  (cd "$t" && makepkg --printsrcinfo > "$OUT/aur/.SRCINFO")   # from the real PKGBUILD (tag source)
-  cp "$ROOT/packaging/aur/PKGBUILD" "$OUT/aur/PKGBUILD"
-  # test build against the local repo at the release commit (the tag does not exist yet)
-  perl -pi -e "s{^source=.*}{source=(\"miga::git+file://$ROOT#commit=$head\")}" "$t/PKGBUILD"
+  local sd sl; sd="$(sha256sum "$deb" | cut -d' ' -f1)"; sl="$(sha256sum "$ROOT/LICENSE" | cut -d' ' -f1)"
+  sed -e "s/@VERSION@/$V/" -e "s/@SHA_DEB@/$sd/" -e "s/@SHA_LICENSE@/$sl/" \
+    "$ROOT/packaging/aur-bin/PKGBUILD" > "$OUT/aur/PKGBUILD"
+  cp "$OUT/aur/PKGBUILD" "$t/PKGBUILD"
+  (cd "$t" && makepkg --printsrcinfo > "$OUT/aur/.SRCINFO")
+  # test build with the local files (the GitHub release does not exist yet; same file names as the source=() entries)
+  cp "$deb" "$t/"; cp "$ROOT/LICENSE" "$t/LICENSE-$V"
   local rc=0
-  (cd "$t" && makepkg -f --nodeps --skipinteg --noconfirm && ls -l ./*.pkg.tar.*) || rc=$?
+  (cd "$t" && makepkg -f --nodeps --noconfirm && ls -l ./*.pkg.tar.*) || rc=$?
   rm -rf "$t"
   return $rc
 }
@@ -158,7 +162,7 @@ step "relay vet+build"             900  f_relay
 skipped deb     || step "desktop .deb"          2400 f_deb
 skipped flatpak || step "flatpak bundle"        2400 f_flatpak
 skipped android || step "android APK"           3000 f_android
-skipped aur     || step "AUR makepkg test"      1800 f_aur
+skipped aur     || step "AUR -bin package"      300  f_aur
 step "collect + sha256"            60   f_collect
 
 echo "--- summary"
