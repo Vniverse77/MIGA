@@ -37,7 +37,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { onMount, tick, untrack } from 'svelte';
 
 	// Envelope v1 state (send counter, replay window, negotiation) lives in localStorage, one key per peer.
-	setWireStore(localWireStore());
+	// Only in the browser: the desktop/mobile build prerenders this component once at build time (no localStorage there).
+	if (typeof localStorage !== 'undefined') setWireStore(localWireStore());
 	import {
 		bytesToHex,
 		applyEdit,
@@ -1790,7 +1791,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			const all = [...set];
 			for (let i = 0; i < all.length; i += MAX_DELETE) {
 				const chunk = all.slice(i, i + MAX_DELETE);
-				if (!sendCtl(peer, (mid) => encryptReceipt(identity, peer, mid, 'ack', chunk))) return;
+				if (!sendCtl(peer, (mid) => encryptReceipt(identity!, peer, mid, 'ack', chunk))) return;
 				for (const id of chunk) set.delete(id);
 			}
 			if (!set.size) ackQueue.delete(peer);
@@ -1834,7 +1835,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (!identity || !relay) return;
 		for (let i = 0; i < todo.length; i += MAX_DELETE) {
 			const chunk = todo.slice(i, i + MAX_DELETE);
-			if (!sendCtl(peer, (mid) => encryptReceipt(identity, peer, mid, 'seen', chunk.map((m) => m.id)))) return;
+			if (!sendCtl(peer, (mid) => encryptReceipt(identity!, peer, mid, 'seen', chunk.map((m) => m.id)))) return;
 			for (const m of chunk) m.seen = true;
 			persist();
 		}
@@ -2423,7 +2424,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (text === message.text) return cancelEdit();
 		const ts = Math.max(Date.now(), (message.edited ?? 0) + 1);
 		// Like "delete for everyone": nothing changes anywhere unless the request could be sent.
-		if (!sendCtl(edit.peer, (mid) => encryptEdit(identity, edit.peer, mid, edit.id, text, ts))) {
+		if (!sendCtl(edit.peer, (mid) => encryptEdit(identity!, edit.peer, mid, edit.id, text, ts))) {
 			notice = t('n_edit_offline');
 			return;
 		}
@@ -3689,12 +3690,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const ok = await ask({ body: t('q_delete_all'), confirm: t('delete_msg_all'), danger: true });
 		if (!ok) return;
 		// The request goes first; without a relay connection nothing is deleted anywhere.
-		if (!sendCtl(peer, (mid) => encryptDelete(identity, peer, mid, [message.id]))) {
+		if (!sendCtl(peer, (mid) => encryptDelete(identity!, peer, mid, [message.id]))) {
 			notice = t('n_delete_offline');
 			return;
 		}
 		// Also pull the original back if it is still waiting on the relay (the peer is offline).
-		relay.unsend(peer, message.id);
+		relay?.unsend(peer, message.id);
 		// The attachment itself too: only the sender holds the delete token.
 		if (message.att) void deleteRemote($state.snapshot(message.att));
 		if (message.preview?.img) void deleteRemote($state.snapshot(message.preview.img));

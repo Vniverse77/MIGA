@@ -366,8 +366,12 @@ export function saveAutoBackup(config: AutoBackupConfig | null): void {
 
 /** When the person last chose "not now" on the protect step, or 0. */
 export function loadAutoBackupSkip(): number {
-	const n = Number(localStorage.getItem(KEY_AUTOBACKUP_SKIP));
-	return Number.isFinite(n) && n > 0 ? n : 0;
+	try {
+		const n = Number(localStorage.getItem(KEY_AUTOBACKUP_SKIP));
+		return Number.isFinite(n) && n > 0 ? n : 0;
+	} catch {
+		return 0; // no localStorage (build-time prerender) or blocked storage
+	}
 }
 
 export function saveAutoBackupSkip(ts: number): void {

@@ -6,9 +6,9 @@ import { info, target } from './build-info.js';
 // Content Security Policy (docs/PROTOCOL.md, "Platform hardening"). SvelteKit adds hashes for the few inline scripts
 // it generates (hash mode: the site is fully prerendered), so there is no 'unsafe-inline' and no 'unsafe-eval' for scripts.
 // Inline styles are only allowed as attributes (Svelte sets a few `style=` custom properties), never as <style> elements.
-const relay = ['wss://miga.vniverse77.com', 'https://miga.vniverse77.com'];
-const csp = {
-	mode: 'hash' as const,
+const relay = ['wss://miga.vniverse77.com', 'https://miga.vniverse77.com'] as const;
+const csp: NonNullable<NonNullable<Parameters<typeof sveltekit>[0]>['csp']> = {
+	mode: 'hash',
 	directives: {
 		'default-src': ['none'],
 		'script-src': ['self'],
