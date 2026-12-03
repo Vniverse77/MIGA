@@ -1,7 +1,7 @@
 // Current release, used by the landing page and /download. scripts/release-build.sh rewrites these
 // two constants on every version bump; every download link below is derived from them.
-export const RELEASE_VERSION = '0.10.1';
-export const RELEASE_DATE = '2026-11-30';
+export const RELEASE_VERSION = '0.10.2';
+export const RELEASE_DATE = '2026-12-03';
 
 const REPO = 'https://github.com/Vniverse77/MIGA';
 const BASE = `${REPO}/releases/download/v${RELEASE_VERSION}`;
