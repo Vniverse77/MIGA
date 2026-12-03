@@ -15,8 +15,8 @@ const att = {
 
 Deno.test('photo: control message round trip, no del token or thumb on the wire', () => {
 	const a = mk(), b = mk();
-	const body = encryptPhoto(a, b.address, { ...att, del: 'e'.repeat(32), thumb: 'data:image/webp;base64,AAAA' });
-	const plain = decrypt(b, a.address, body)!;
+	const body = encryptPhoto(a, b.address, 'p1', { ...att, del: 'e'.repeat(32), thumb: 'data:image/webp;base64,AAAA' });
+	const plain = decrypt(b, a.address, body, 'p1')!;
 	assert(plain && plain.text === '' && plain.photo && 'att' in plain.photo);
 	assertEquals((plain.photo as { att: typeof att & { del?: string } }).att.del, undefined);
 	assertEquals((plain.photo as { att: typeof att }).att.thumb, '');
@@ -24,7 +24,7 @@ Deno.test('photo: control message round trip, no del token or thumb on the wire'
 
 Deno.test('photo: removal message', () => {
 	const a = mk(), b = mk();
-	assertEquals(decrypt(b, a.address, encryptPhoto(a, b.address, null))!.photo, { off: true });
+	assertEquals(decrypt(b, a.address, encryptPhoto(a, b.address, 'p2', null), 'p2')!.photo, { off: true });
 });
 
 Deno.test('photo: rejects non-image and oversized attachments', () => {
@@ -37,7 +37,7 @@ Deno.test('photo: rejects non-image and oversized attachments', () => {
 
 Deno.test('photo: ordinary messages still decrypt', () => {
 	const a = mk(), b = mk();
-	assertEquals(decrypt(b, a.address, encrypt(a, b.address, 'hi'))!.text, 'hi');
+	assertEquals(decrypt(b, a.address, encrypt(a, b.address, 'p3', 'hi'), 'p3')!.text, 'hi');
 });
 
 Deno.test('photo: crop rectangle stays inside the image', () => {

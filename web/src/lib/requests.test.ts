@@ -82,10 +82,10 @@ Deno.test('the proof travels inside the ciphertext and old payloads without one 
 	const alice = newIdentity();
 	const bob = newIdentity();
 	const pow = solveSync(alice.address, bob.address, DAY, 10);
-	const withPow = decrypt(bob, alice.address, encrypt(alice, bob.address, 'hi', undefined, undefined, undefined, pow));
+	const withPow = decrypt(bob, alice.address, encrypt(alice, bob.address, 'm1', 'hi', undefined, undefined, undefined, pow), 'm1');
 	assertEquals(withPow?.pow, pow);
 	assert(verifyPow(withPow?.pow, alice.address, bob.address, NOW, 10));
-	const plain = decrypt(bob, alice.address, encrypt(alice, bob.address, 'hi'));
+	const plain = decrypt(bob, alice.address, encrypt(alice, bob.address, 'm2', 'hi'), 'm2');
 	assertEquals(plain?.text, 'hi');
 	assertEquals(plain?.pow, undefined);
 });

@@ -131,7 +131,7 @@ Deno.test({
 					onMessage: (m) => (seen.push('queued:' + m.id), true),
 					onSent: () => {},
 					onLive: (f) => {
-						const plain = decrypt(bob, f.from, f.body);
+						const plain = decrypt(bob, f.from, f.body, '');
 						if (plain?.typing !== undefined) seen.push(plain.typing ? 'typing' : 'stopped');
 						else if (plain?.live !== undefined) seen.push('live:' + plain.live);
 					},

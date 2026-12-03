@@ -3,7 +3,7 @@
 // runs in the app and in tests with real relay clients and no browser. See docs/PROTOCOL.md, "Groups (v1)".
 import type { Att } from './attach';
 import { cleanAtt } from './attach';
-import { cleanReply, encryptGroup, MAX_TEXT, randomId, type Identity, type Plain, type Reply } from './crypto';
+import { cleanReply, encryptGroup, EPHEMERAL, MAX_TEXT, randomId, type Identity, type Plain, type Reply } from './crypto';
 import { cleanGroupMessage, cleanGroupName, MAX_GONE, cleanMentions, cleanMsgIds, cleanRecord, GroupError, isGid, isMsgId, judgeState, newState, renamed, signState, sysId, systemLines, transferred, unbanned, wireId, withMember, withoutMember, type GroupMessage, type GroupRecord, type GroupState, type GroupSync } from './groups';
 import type { GroupStore, OutItem } from './group-store';
 import { afterSend, FAIL_AFTER_MS, nextStep, type Track } from './outbox';
@@ -152,7 +152,7 @@ export class GroupEngine {
 			return;
 		}
 		if (step !== 'send') return;
-		const body = encryptGroup(this.d.me, item.to, item.payload, item.pow);
+		const body = encryptGroup(this.d.me, item.to, item.wid, item.payload, item.pow);
 		if (this.d.transport.send(item.to, item.wid, body)) this.track.set(item.wid, afterSend(this.track.get(item.wid), now));
 	}
 
@@ -454,7 +454,7 @@ export class GroupEngine {
 		if (!rec || rec.status !== 'active') return 0;
 		let n = 0;
 		for (const to of this.recipients(gid)) {
-			const body = encryptGroup(this.d.me, to, { g: { gid, epoch: rec.state.epoch, t, ...fields } });
+			const body = encryptGroup(this.d.me, to, EPHEMERAL, { g: { gid, epoch: rec.state.epoch, t, ...fields } });
 			if (this.d.transport.sendLive(to, body)) n++;
 		}
 		return n;

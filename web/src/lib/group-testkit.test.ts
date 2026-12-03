@@ -99,7 +99,7 @@ export class Net {
 		const to = this.clients.get(w.to);
 		if (!to) return;
 		this.delivered.push(w);
-		const plain = decrypt(to.id, w.from, w.body) as Plain | null;
+		const plain = decrypt(to.id, w.from, w.body, w.wid) as Plain | null;
 		if (!plain) return;
 		if (w.eph) return to.engine.handleLive(w.from, plain);
 		if (plain.group || plain.g) await to.engine.handle(w.from, plain, Date.now());

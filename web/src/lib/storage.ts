@@ -11,6 +11,7 @@ import {
 import type { Att } from './attach';
 import type { Preview } from './preview';
 import { RECENT_EMOJI_KEY } from './emoji';
+import { eraseWireState } from './wire';
 import { deleteDb, openDb, req, tx, type MessageRecord } from './db';
 import { cleanPinState, type PinState } from './pins';
 import { resolveTypingMode, type TypingMode } from './typing';
@@ -304,6 +305,7 @@ export async function eraseAll(): Promise<void> {
 	} catch {
 		// nothing stored
 	}
+	eraseWireState();
 	for (const key of [
 		KEY_IDENTITY,
 		KEY_CONTACTS,

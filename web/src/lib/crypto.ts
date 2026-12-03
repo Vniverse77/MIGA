@@ -14,6 +14,7 @@ import { cleanAtt, type Att } from './attach.ts';
 import { cleanPreview, type Preview } from './preview.ts';
 import type { Message } from './storage';
 import { cleanPow, type Pow } from './pow';
+import { isFresh, nextSeq, remember, wireStore } from './wire.ts';
 
 export type Identity = { secret: Uint8Array; address: string };
 /** A quoted message. It travels inside the ciphertext only; `text` is a short preview. */
@@ -52,6 +53,12 @@ export type Plain = {
 	group?: Record<string, unknown>;
 	g?: Record<string, unknown>;
 };
+
+/** Capabilities advertised inside the plaintext. `e1` = understands envelope v1 (docs/PROTOCOL.md). */
+export const CAPS = ['e1'] as const;
+
+/** Result of `decryptResult`: the message, or `replay` when it authenticated but was already seen (v1 replay window). */
+export type Opened = { plain: Plain | null; replay?: boolean };
 
 /**
  * Shown by clients that predate attachments (v0.5.0 needs a string `text` or it drops the message).
@@ -127,7 +134,8 @@ export function signAuth(id: Identity, nonce: string): string {
 
 const keyCache = new Map<string, Uint8Array>();
 
-function sharedKey(id: Identity, peer: string): Uint8Array {
+/** Static pair key (unchanged since v0): HKDF-SHA256 over the X25519 secret, salt "miga-v0", info = both addresses sorted. */
+export function sharedKey(id: Identity, peer: string): Uint8Array {
 	const cacheId = id.address + peer;
 	let key = keyCache.get(cacheId);
 	if (!key) {
@@ -146,6 +154,7 @@ function sharedKey(id: Identity, peer: string): Uint8Array {
 export function encrypt(
 	id: Identity,
 	peer: string,
+	msgId: string,
 	text: string,
 	name?: string,
 	reply?: Reply,
@@ -157,24 +166,19 @@ export function encrypt(
 	const wire = att
 		? { text: text ? `${text}\n${ATT_PLACEHOLDER}` : ATT_PLACEHOLDER, cap: text, att: { ...att, del: undefined } }
 		: { text };
-	return seal(
-		id,
-		peer,
-		JSON.stringify({
-			v: 0,
-			...wire,
-			ts: Date.now(),
-			...(name ? { name } : {}),
-			...(reply ? { reply } : {}),
-			...(pow ? { pow } : {}),
-			...(prev && !att ? { prev: { ...prev, ...(prev.img ? { img: { ...prev.img, del: undefined } } : {}) } } : {})
-		})
-	);
+	return seal(id, peer, msgId, {
+		...wire,
+		ts: Date.now(),
+		...(name ? { name } : {}),
+		...(reply ? { reply } : {}),
+		...(pow ? { pow } : {}),
+		...(prev && !att ? { prev: { ...prev, ...(prev.img ? { img: { ...prev.img, del: undefined } } : {}) } } : {})
+	});
 }
 
 /** Control message: asks the peer to remove these messages that we sent. Shows no bubble. */
-export function encryptDelete(id: Identity, peer: string, ids: string[]): string {
-	return seal(id, peer, JSON.stringify({ v: 0, ts: Date.now(), del: cleanIds(ids) }));
+export function encryptDelete(id: Identity, peer: string, msgId: string, ids: string[]): string {
+	return seal(id, peer, msgId, { ts: Date.now(), del: cleanIds(ids) });
 }
 
 /** Clamp for an edit timestamp: a clock far in the future must not block later edits. */
@@ -212,11 +216,12 @@ export function applyEdit(
 export function encryptEdit(
 	id: Identity,
 	peer: string,
+	msgId: string,
 	messageId: string,
 	text: string,
 	ts = Date.now()
 ): string {
-	return seal(id, peer, JSON.stringify({ v: 0, ts, edit: { id: messageId, text } }));
+	return seal(id, peer, msgId, { ts, edit: { id: messageId, text } });
 }
 
 /**
@@ -226,10 +231,11 @@ export function encryptEdit(
 export function encryptReceipt(
 	id: Identity,
 	peer: string,
+	msgId: string,
 	kind: 'ack' | 'seen',
 	ids: string[]
 ): string {
-	return seal(id, peer, JSON.stringify({ v: 0, ts: Date.now(), [kind]: cleanIds(ids) }));
+	return seal(id, peer, msgId, { ts: Date.now(), [kind]: cleanIds(ids) });
 }
 
 /**
@@ -237,7 +243,7 @@ export function encryptReceipt(
  * ephemeral relay frame only. No top-level `text`, so v0.5.0 clients drop it.
  */
 export function encryptLive(id: Identity, peer: string, text: string): string {
-	return seal(id, peer, JSON.stringify({ v: 0, ts: Date.now(), live: { text: text.slice(0, MAX_TEXT) } }));
+	return seal(id, peer, EPHEMERAL, { ts: Date.now(), live: { text: text.slice(0, MAX_TEXT) } });
 }
 
 /**
@@ -245,16 +251,12 @@ export function encryptLive(id: Identity, peer: string, text: string): string {
  * Clients that predate it find no known key and drop it (decrypt returns null).
  */
 export function encryptTyping(id: Identity, peer: string, typing: boolean): string {
-	return seal(id, peer, JSON.stringify({ v: 0, ts: Date.now(), typing }));
+	return seal(id, peer, EPHEMERAL, { ts: Date.now(), typing });
 }
 
 /** Profile photo control message. `att` null = the photo was removed or is now hidden from this contact. */
-export function encryptPhoto(id: Identity, peer: string, att: Att | null): string {
-	return seal(
-		id,
-		peer,
-		JSON.stringify({ v: 0, ts: Date.now(), photo: att ? { att: { ...att, del: undefined, thumb: '' } } : { off: true } })
-	);
+export function encryptPhoto(id: Identity, peer: string, msgId: string, att: Att | null): string {
+	return seal(id, peer, msgId, { ts: Date.now(), photo: att ? { att: { ...att, del: undefined, thumb: '' } } : { off: true } });
 }
 
 /** Validates the `photo` field of a payload. Null when malformed. */
@@ -269,31 +271,141 @@ export function cleanPhoto(value: unknown): { att: Att } | { off: true } | null 
  * Group payload (control `group` or content `g`) sealed with the normal pairwise envelope. There is no
  * top-level `text`, so clients that predate groups cannot read it and drop it.
  */
-export function encryptGroup(id: Identity, peer: string, body: { group: object } | { g: object }, pow?: Pow): string {
-	return seal(id, peer, JSON.stringify({ v: 0, ts: Date.now(), ...body, ...(pow ? { pow } : {}) }));
+export function encryptGroup(
+	id: Identity,
+	peer: string,
+	msgId: string,
+	body: { group: object } | { g: object },
+	pow?: Pow
+): string {
+	return seal(id, peer, msgId, { ts: Date.now(), ...body, ...(pow ? { pow } : {}) });
 }
 
-function seal(id: Identity, peer: string, plaintext: string): string {
-	const json = utf8ToBytes(plaintext);
+/** Relay id of an ephemeral frame (live typing): it has none, so the envelope binds the empty string and has no `seq`. */
+export const EPHEMERAL = '';
+const E1_PREFIX = 'm1.';
+const E1_VERSION = 1;
+const E1_TYPE_MESSAGE = 1;
+const E1_LABEL = utf8ToBytes('miga-e1');
+const MSG_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+let rng: (n: number) => Uint8Array = randomBytes;
+/** Test hook: a fixed nonce source for known-answer tests. Pass null to restore the real RNG. */
+export function setRandomForTests(fn: ((n: number) => Uint8Array) | null): void {
+	rng = fn ?? randomBytes;
+}
+
+function pad(json: Uint8Array): Uint8Array {
 	const padded = new Uint8Array(Math.ceil(json.length / PAD) * PAD).fill(0x20);
 	padded.set(json);
-	const nonce = randomBytes(NONCE);
-	const sealed = xchacha20poly1305(sharedKey(id, peer), nonce).encrypt(padded);
+	return padded;
+}
+
+/** v0 seal: plain base64(nonce || ct), no AAD. Kept for peers that did not advertise `e1`. */
+export function sealV0(key: Uint8Array, plaintext: string): string {
+	const nonce = rng(NONCE);
+	const sealed = xchacha20poly1305(key, nonce).encrypt(pad(utf8ToBytes(plaintext)));
 	const out = new Uint8Array(NONCE + sealed.length);
 	out.set(nonce);
 	out.set(sealed, NONCE);
 	return toBase64(out);
 }
 
-/** Returns null when the body is not a valid message from `peer` to us. */
-export function decrypt(id: Identity, peer: string, body: string): Plain | null {
+/** AAD of envelope v1: "miga-e1" || from(32) || to(32) || utf8(msgId). Direction is kept (not sorted). */
+export function e1Aad(from: string, to: string, msgId: string): Uint8Array {
+	return Uint8Array.from([...E1_LABEL, ...hexToBytes(from), ...hexToBytes(to), ...utf8ToBytes(msgId)]);
+}
+
+/** v1 seal: "m1." + base64(version | type | nonce | ct), AAD = e1Aad(sender, recipient, msgId). */
+export function sealV1(key: Uint8Array, plaintext: string, from: string, to: string, msgId: string): string {
+	const nonce = rng(NONCE);
+	const sealed = xchacha20poly1305(key, nonce, e1Aad(from, to, msgId)).encrypt(pad(utf8ToBytes(plaintext)));
+	const out = new Uint8Array(2 + NONCE + sealed.length);
+	out[0] = E1_VERSION;
+	out[1] = E1_TYPE_MESSAGE;
+	out.set(nonce, 2);
+	out.set(sealed, 2 + NONCE);
+	return E1_PREFIX + toBase64(out);
+}
+
+/**
+ * Seals `fields` for `peer`. `msgId` is the relay id the message travels under (EPHEMERAL for live frames).
+ * Format by negotiation: v1 only when the peer advertised `e1`, otherwise v0, which advertises our own `e1`.
+ */
+function seal(id: Identity, peer: string, msgId: string, fields: object): string {
+	if (msgId !== EPHEMERAL && !MSG_ID.test(msgId)) throw new Error('bad message id');
+	const st = wireStore().get(id.address, peer);
+	if (!st.e1) return sealV0(sharedKey(id, peer), JSON.stringify({ v: 0, caps: CAPS, ...fields }));
+	const seq = msgId === EPHEMERAL ? undefined : nextSeq(st);
+	const body = sealV1(
+		sharedKey(id, peer),
+		JSON.stringify({ v: 1, id: msgId, ...(seq ? { seq } : {}), caps: CAPS, ...fields }),
+		id.address,
+		peer,
+		msgId
+	);
+	if (seq) wireStore().put(id.address, peer, st);
+	return body;
+}
+
+/** Returns null when the body is not a valid message from `peer` to us. See `decryptResult` for replays. */
+export function decrypt(id: Identity, peer: string, body: string, msgId: string): Plain | null {
+	return decryptResult(id, peer, body, msgId).plain;
+}
+
+/**
+ * Opens `body`, sent by `peer` under relay id `msgId`. Accepts both formats by prefix:
+ *  - `m1.` = v1: AAD-bound to (peer -> me, msgId), plaintext id must equal `msgId`, replay window applies.
+ *  - anything else = v0, refused once a v1 message of this peer was accepted (no downgrade).
+ * `replay: true` = authentic but already seen (the caller may still re-acknowledge it).
+ */
+export function decryptResult(id: Identity, peer: string, body: string, msgId: string): Opened {
 	try {
-		const raw = fromBase64(body);
-		const opened = xchacha20poly1305(sharedKey(id, peer), raw.subarray(0, NONCE)).decrypt(
-			raw.subarray(NONCE)
-		);
-		const parsed = JSON.parse(new TextDecoder().decode(opened));
-		if (parsed?.v !== 0) return null;
+		const wire = wireStore();
+		const st = wire.get(id.address, peer);
+		let parsed: Record<string, unknown>;
+		let v1 = false;
+		if (body.startsWith(E1_PREFIX)) {
+			if (msgId !== EPHEMERAL && !MSG_ID.test(msgId)) return { plain: null };
+			const raw = fromBase64(body.slice(E1_PREFIX.length));
+			if (raw[0] !== E1_VERSION || raw[1] !== E1_TYPE_MESSAGE) return { plain: null };
+			const opened = xchacha20poly1305(sharedKey(id, peer), raw.subarray(2, 2 + NONCE), e1Aad(peer, id.address, msgId)).decrypt(
+				raw.subarray(2 + NONCE)
+			);
+			parsed = JSON.parse(new TextDecoder().decode(opened));
+			if (parsed?.v !== 1 || parsed.id !== msgId) return { plain: null };
+			if (msgId !== EPHEMERAL) {
+				const seq = parsed.seq as number;
+				if (!Number.isSafeInteger(seq) || seq <= 0) return { plain: null };
+				if (!isFresh(st, msgId, seq)) return { plain: null, replay: true };
+			}
+			v1 = true;
+		} else {
+			if (st.min >= 1) return { plain: null };
+			const raw = fromBase64(body);
+			const opened = xchacha20poly1305(sharedKey(id, peer), raw.subarray(0, NONCE)).decrypt(raw.subarray(NONCE));
+			parsed = JSON.parse(new TextDecoder().decode(opened));
+			if (parsed?.v !== 0) return { plain: null };
+		}
+		const plain = parsePlain(parsed);
+		if (!plain) return { plain: null };
+		// Authentic and understood: commit the negotiation and replay state.
+		let changed = false;
+		if (Array.isArray(parsed.caps) && parsed.caps.includes('e1') && !st.e1) (st.e1 = true), (changed = true);
+		if (v1) {
+			if (st.min < 1) (st.min = 1), (changed = true);
+			if (msgId !== EPHEMERAL) (remember(st, msgId, parsed.seq as number), (changed = true));
+		}
+		if (changed) wire.put(id.address, peer, st);
+		return { plain };
+	} catch {
+		return { plain: null };
+	}
+}
+
+/** Shared by v0 and v1: turns an opened payload into a `Plain`, or null when it has nothing this client understands. */
+function parsePlain(parsed: Record<string, any>): Plain | null {
+	{
 		if (typeof parsed.text !== 'string') {
 			const ts = Number(parsed.ts) || Date.now();
 			const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -335,8 +447,6 @@ export function decrypt(id: Identity, peer: string, body: string): Plain | null 
 			reply: cleanReply(parsed.reply) ?? undefined,
 			pow: cleanPow(parsed.pow) ?? undefined
 		};
-	} catch {
-		return null;
 	}
 }
 

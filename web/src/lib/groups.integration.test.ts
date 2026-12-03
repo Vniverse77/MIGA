@@ -56,12 +56,12 @@ class Node {
 			onStatus: () => {},
 			onReady: () => this.engine.resendPending(),
 			onMessage: (m) => {
-				const plain = decrypt(id, m.from, m.body);
+				const plain = decrypt(id, m.from, m.body, m.id);
 				if (plain && (plain.group || plain.g)) void this.engine.handle(m.from, plain, m.ts);
 				return true;
 			},
 			onLive: (f) => {
-				const plain = decrypt(id, f.from, f.body);
+				const plain = decrypt(id, f.from, f.body, '');
 				if (plain) this.engine.handleLive(f.from, plain);
 			},
 			onSent: (wid) => void this.engine.onSent(wid),
