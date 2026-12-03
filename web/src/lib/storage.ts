@@ -293,6 +293,17 @@ export async function flushWrites(): Promise<void> {
 	await writeQueue.catch(() => {});
 }
 
+/**
+ * Like `flushWrites`, but says whether every write since the last call succeeded. Used before a message is acknowledged:
+ * if the store failed, the relay must deliver it again (and the replay window must not remember it).
+ */
+export async function flushWritesOk(): Promise<boolean> {
+	await writeQueue.catch(() => {});
+	const ok = !writeFailed;
+	writeFailed = false;
+	return ok;
+}
+
 /** Removes the account from this browser. The language choice is not personal and stays. */
 export async function eraseAll(): Promise<void> {
 	erased = true; // later saves become no-ops, so nothing is written back
@@ -367,9 +378,17 @@ let storedPins = '';
 let storedTombs = '';
 let storedHx = '';
 
+/** A queued write failed since the last `flushWritesOk()` (IndexedDB error, quota). */
+let writeFailed = false;
+
 function queue(job: () => Promise<unknown>): void {
-	writeQueue = writeQueue.then(job).catch(() => {});
+	writeQueue = writeQueue.then(job).catch(() => {
+		writeFailed = true;
+	});
 }
+
+/** Test hook: queue a job exactly like a save does. */
+export const queueWriteForTests = queue;
 
 function cleanBlocked(stored: unknown): string[] {
 	if (!Array.isArray(stored)) return [];

@@ -240,7 +240,9 @@ export class RelayClient {
 				const str = (v: unknown) => (typeof v === 'string' ? v : '');
 				const message: Incoming = { from: str(frame.from), id: str(frame.id), body: str(frame.body), ts: Number(frame.ts) };
 				// A promise = "acknowledge once it is stored" (wire state and the message itself are durable by then).
-				void Promise.resolve(this.events.onMessage(message)).then(
+				void Promise.resolve()
+					.then(() => this.events.onMessage(message)) // a synchronous throw becomes a rejection too: not acknowledged
+					.then(
 					(ok) => {
 						if (ok && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'ack', from: message.from, id: message.id }));
 					},

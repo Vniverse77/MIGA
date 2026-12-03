@@ -197,7 +197,7 @@ export function encrypt(
 		{ dupCaption: false, prev: 'none', thumb: true },
 		{ dupCaption: false, prev: 'none', thumb: false }
 	] as const;
-	let fields = build(ladder[0]);
+	let fields!: ReturnType<typeof build>;
 	for (const rung of ladder) {
 		fields = build(rung); // built one at a time, only as far as needed
 		if (fitsRelay(fields)) break;

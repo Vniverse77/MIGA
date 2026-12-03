@@ -756,3 +756,34 @@ Deno.test('LocalWireStore: erase and clear events from another tab are not resur
 		else delete (globalThis as { localStorage?: unknown }).localStorage;
 	}
 });
+
+// ── Review fixes, round 4 ────────────────────────────────────────────────────────────────
+
+Deno.test('recovery order: the resend after a capabilities ping goes out as v1 only once the ping is committed', () => {
+	fresh();
+	const { from: a, to: b } = negotiate();
+	const aStore = wireStore();
+	const bNew = new MemoryWireStore(); // b reinstalled
+	const pid = randomId();
+	const ping = on(aStore, () => encryptHello(a, b.address, pid));
+	const o = on(bNew, () => decryptDeferred(b, a.address, ping, pid));
+	assertEquals(o.plain?.hello, true);
+	// not committed yet: b still believes a is v0-only, so a resend now would be refused by a (min=1)
+	assert(!on(bNew, () => encrypt(b, a.address, randomId(), 'too early')).startsWith('m1.'));
+	on(bNew, () => o.commit?.());
+	const mid = randomId();
+	const resent = on(bNew, () => encrypt(b, a.address, mid, 'again'));
+	assert(resent.startsWith('m1.'));
+	assertEquals(on(aStore, () => decrypt(a, b.address, resent, mid))?.text, 'again');
+});
+
+Deno.test('a failed storage write is reported by flushWritesOk (so nothing is committed or acknowledged)', async () => {
+	const { flushWritesOk, queueWriteForTests } = await import('./storage.ts');
+	assertEquals(await flushWritesOk(), true);
+	queueWriteForTests(() => Promise.reject(new Error('quota')));
+	queueWriteForTests(() => Promise.resolve());
+	assertEquals(await flushWritesOk(), false);
+	assertEquals(await flushWritesOk(), true); // reported once, then clean again
+	queueWriteForTests(() => Promise.resolve());
+	assertEquals(await flushWritesOk(), true);
+});

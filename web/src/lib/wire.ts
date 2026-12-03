@@ -130,7 +130,7 @@ export function remember(st: PeerWire, dev: string, id: string, seq: number, now
 /** Merges another copy of the same peer's state into `into` (two tabs): union of seen, max of floor/sent/min/t, OR of e1. */
 export function mergeInto(into: PeerWire, other: PeerWire): void {
 	into.sent = Math.max(into.sent, other.sent);
-	into.evictedFloor = Math.max(into.evictedFloor, other.evictedFloor ?? 0);
+	into.evictedFloor = Math.max(into.evictedFloor ?? 0, other.evictedFloor ?? 0);
 	into.e1 ||= other.e1;
 	into.min = Math.max(into.min, other.min) as 0 | 1;
 	for (const [tag, o] of Object.entries(other.devs)) {

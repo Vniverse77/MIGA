@@ -121,6 +121,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		createIdentity,
 		eraseAll,
 		flushWrites,
+		flushWritesOk,
 		loadBackupInfo,
 		loadData,
 		loadTypingMode,
@@ -1026,7 +1027,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				if (!m.id) return true;
 				// Being stored right now (a redelivery while the first copy is still on its way to disk).
 				const key = m.from + ':' + m.id;
-				if (pendingIds.has(key)) return true;
+				// A redelivery while the first copy is still being stored follows the first copy's outcome (no early ack).
+				const inflight = pendingIds.get(key);
+				if (inflight) return inflight;
 				const opened = decryptDeferred(me, m.from, m.body, m.id);
 				const { plain, replay, downgrade } = opened;
 				const contact = contacts.find((c) => c.address === m.from);
@@ -1045,13 +1048,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				// message itself is on disk: `admitted` is set by each branch below, the commit and the relay acknowledgement
 				// follow `flushWrites()`. Strangers' rejected or control frames never leave state behind.
 				let admitted = false;
+				let resendAfterCommit = false;
 				const run = (): boolean | Promise<boolean> => {
 				if (plain.hello) {
 					// Capabilities ping from a peer: we now know it speaks e1. What it sent us before it learned that may have been
 					// refused, so offer our unreceipted messages to it again (same ids; it de-duplicates).
 					if (accepted || member) {
 						admitted = true;
-						resendUnreceipted(me, m.from);
+						resendAfterCommit = true;
 					}
 					return true;
 				}
@@ -1152,16 +1156,22 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				if (!asRequest) queueAck(m.from, m.id);
 				return true;
 				};
-				pendingIds.add(key);
-				return Promise.resolve(run())
+				// `run` may throw: that becomes a rejection (not acknowledged) and the pending entry is always cleared.
+				const job = Promise.resolve()
+					.then(run)
 					.then(async (ok) => {
 						if (ok && admitted) {
-							await flushWrites();
+							// Stored for good first, then remembered, then acknowledged; a failed write means none of it.
+							if (!(await flushWritesOk())) return false;
 							opened.commit?.();
+							// After the commit: the peer is now known to speak e1, so the resend goes out as v1.
+							if (resendAfterCommit) resendUnreceipted(me, m.from);
 						}
 						return ok;
 					})
 					.finally(() => pendingIds.delete(key));
+				pendingIds.set(key, job);
+				return job;
 			},
 			onSent: (id) => {
 				if (gc?.engine.owns(id)) return void gc.sent(id);
@@ -2237,7 +2247,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** Last capabilities ping per peer (memory only): at most one every 5 minutes. */
 	const helloAt = new Map<string, number>();
 	/** Messages being stored right now, `from:id` (memory only). */
-	const pendingIds = new Set<string>();
+	const pendingIds = new Map<string, Promise<boolean>>();
+	/** Last resend per peer after a capabilities ping (memory only). */
+	const resendAt = new Map<string, number>();
 	function sendHello(peer: string): void {
 		const me = identity;
 		const now = Date.now();
@@ -2250,8 +2262,15 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	/** After a capabilities ping: sends again our recent messages to `peer` that the relay took but that were never receipted. */
 	function resendUnreceipted(me: Identity, peer: string): void {
-		const cutoff = Date.now() - 7 * 86_400_000;
-		for (const m of (chats[peer] ?? []).filter((x) => x.mine && x.state === 'sent' && x.ts > cutoff).slice(-20)) transmit(me, peer, m);
+		const now = Date.now();
+		if (now - (resendAt.get(peer) ?? 0) < 5 * 60_000) return;
+		// Only what the relay took but the peer never confirmed (delivered / read messages are left alone).
+		const cutoff = now - 7 * 86_400_000;
+		const todo = (chats[peer] ?? []).filter((x) => x.mine && x.state === 'sent' && !x.delivery && x.ts > cutoff).slice(-20);
+		if (!todo.length) return;
+		resendAt.set(peer, now);
+		if (resendAt.size > 200) resendAt.delete(resendAt.keys().next().value as string);
+		for (const m of todo) transmit(me, peer, m);
 	}
 
 	/** Sends a control message under a fresh relay id; `make` seals it bound to that id (envelope v1). */
