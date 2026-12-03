@@ -91,11 +91,25 @@ below the floor is rejected, so the window is bounded in memory and nothing evic
 dropped and acknowledged to the relay (so the queue does not clog) and, when it is a message already stored, the
 receiver sends its delivery receipt again (the sender may have missed it). A retry of the same message is re-encrypted
 (new nonce, new `seq`, same id) and is therefore rejected as a replay by a receiver that already has it. Ephemeral frames
-are not tracked; their order is already decided by the sender's clock. Storage: one local-storage key per peer. When a v1 message is accepted the window is written **synchronously, before the
-message itself is stored** (the send counter and negotiation flags are batched); every write re-reads the key and merges
-(union of seen ids, maximum of floor / counter / `minVer`, OR of `e1`), and the `storage` event merges writes of a second
-tab into the cache. Wire state is written only for contacts and for strangers that pass admission (first-contact proof of work), and ephemeral frames from addresses that are neither contacts nor fellow group members are ignored, so a spammer cannot fill local storage. The key is per (account, peer), so a restored different account never inherits another's state. State is lost if the receiver loses its storage:
-then recorded old v1 messages could be accepted once more (the same is true of v0, which has no protection at all).
+are not tracked; their order is already decided by the sender's clock. **Eviction floor.** When a peer has used more than 16 device tags, the least recently used window is dropped and its highest
+`seq` is kept in a per-peer `evictedFloor`; an unknown device tag must beat it. A recorded message of an evicted device
+therefore stays rejected, while a fresh install (its counter follows the clock) passes. A message that arrives late, with
+a `seq` at or below its device's floor (more than 256 newer messages were accepted first), is dropped as a replay: it was
+delivered by the relay far out of order and cannot be told apart from an old recording.
+
+Storage: one local-storage key per (account, peer), so a different account restored into the same browser never inherits
+another's state. The window is committed **after the message itself is durably stored**: the client keeps an in-memory
+"being stored" entry for the id meanwhile (a redelivery is a no-op), waits for its storage queue to flush, writes the
+window synchronously, and only then acknowledges the message to the relay. Frames that are not admitted never write wire
+state (strangers' control frames, filtered first contacts, group frames of non-members); group frames commit for contacts
+and for senders that are (pending) members after the group engine handled them, which also holds in strict mode; ephemeral
+frames from addresses that are neither contacts nor fellow group members are ignored. So a spammer cannot fill local
+storage. The storage layer does not report a failed write, so "store failed, do not commit" relies on its own error
+handling. The send counter is batched. Every write re-reads the key and merges (union of seen ids, maximum of floor /
+counter / `minVer` / evicted floor, OR of `e1`); the `storage` event merges another tab's writes into the cache, and an
+erase or clear in another tab drops the cached entries instead of writing them back. The device tag is kept per account.
+State is lost if the receiver loses its storage: then recorded old v1 messages could be accepted once more (the same is
+true of v0, which has no protection at all).
 
 **Negotiation (old clients silently drop what they cannot read, so v1 is never sent blindly).**
 1. Every v0 plaintext now carries `"caps":["e1"]` and `"f":"<sender address>"` (old clients ignore unknown keys). Every
@@ -106,10 +120,16 @@ then recorded old v1 messages could be accepted once more (the same is true of v
 2. A client sends v1 to a contact only after it has opened a message from that contact that advertised `e1`; otherwise
    it sends v0. So the first message to someone new is v0; the answer is v1.
 3. Once a v1 message from a peer has been accepted, `minVer = 1` is stored for that peer and **v0 from it is refused**
-   from then on (no downgrade). A peer that lost its state (reinstall, restore) starts again in v0: when we refuse such a
-   message we send it at most one **capabilities ping** per 5 minutes, a v1 control message (`{"ts":..,"hello":true}`,
-   no bubble; clients that do not know it drop it). It teaches the peer `e1`, and its next retry (same relay id) goes out
-   as v1 and is accepted. Wire state is not in the backup file; it should be added to backups later so a restore keeps
+   from then on (no downgrade). A peer that lost its state (reinstall, restore) starts again in v0. Only a v0 body that **authenticates with the pair
+   key and names the peer in `f`** counts as "the peer sent v0" (nothing unauthenticated can trigger anything). When
+   such a message is refused (we hold `minVer = 1`), and the peer is an accepted contact or a fellow group member (never a
+   stranger, a message request or a blocked contact), we send it at most one **capabilities ping** per 5 minutes (counted
+   only when it really went out), a v1 control message (`{"ts":..,"hello":true}`, no bubble; clients that do not know it
+   drop it). The refused message itself is acknowledged and gone (keeping it queued would block the sender's retry of the
+   same id), so the ping receiver, now knowing `e1`, immediately sends its recent messages to us that were relayed but never
+   receipted again (same ids, at most 20 of the last 7 days; receivers de-duplicate), and everything after goes out as v1.
+   Wire state is not in the backup file; it should be added to backups later so a restore keeps
+   `minVer` and the windows (not done here: the backup format is unchanged in this branch). Wire state is not in the backup file; it should be added to backups later so a restore keeps
    `minVer` and the windows (not done here: the backup format is unchanged in this branch).
 4. Decrypt accepts both formats by prefix until `minVer` says otherwise. Mixed groups work per recipient: each
    fan-out copy is v1 or v0 according to that member.
@@ -144,8 +164,8 @@ mixed v0/v1 group fan-out.
   plus the non-script directives for HTML pages; `script-src` is left to the page's own policy because its hash differs per
   page and per build (a browser enforces header and meta together, so the stricter result applies). Non-HTML responses
   (scripts, workers, the service worker) have no meta, so the header is their whole policy: `default-src 'none';
-  script-src 'self'; connect-src 'self'`, and `script-src 'none'` for SVG. `connect-src` names `ws://` or `wss://` by how
-  the request arrived (IPv6 literals allowed); directory listings are off. Desktop and Android:
+  script-src 'self'; connect-src 'self'`, and `script-src 'none'` for SVG; stylesheets get their own (Firefox applies a response's policy to the stylesheet); a `304` gets no CSP header at all so the stored page policy is kept. The policy is chosen when the status line is written, from the status and `Content-Type`, so 404s and redirects are strict too. `connect-src` names `ws://` or `wss://` by how
+  the request arrived (`X-Forwarded-Proto` only with `MIGA_TRUST_PROXY=1`; IPv6 literals allowed); directory listings are off. Desktop and Android:
   `desktop/src-tauri/tauri.conf.json`. Policy: `default-src 'none'`; `script-src 'self'` (+ page hash; no
   `unsafe-inline`, no `unsafe-eval`, no wasm); `style-src 'self'` and `style-src-attr 'unsafe-inline'` (a few Svelte
   `style=` custom properties); `img-src`/`media-src 'self' blob: data:`; `font-src 'self' data:`;
