@@ -28,18 +28,18 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { cleanPreview, firstLink, type Preview } from '../preview';
 	import { fetchLinkPreview, previewsAvailable, type Fetched } from '../previewfetch';
 	import LinkCard from './LinkCard.svelte';
-	import { LocalWireStore, setWireStore } from '../wire';
+	import { localWireStore, setWireStore } from '../wire';
 	import { VERSION_LABEL, VERSION_TITLE } from '../version';
 	import { onMount, tick, untrack } from 'svelte';
 
 	// Envelope v1 state (send counter, replay window, negotiation) lives in localStorage, one key per peer.
-	setWireStore(new LocalWireStore());
+	setWireStore(localWireStore());
 	import {
 		bytesToHex,
 		applyEdit,
 		cleanReply,
 		decrypt,
-		decryptResult,
+		decryptDeferred,
 		decryptLive,
 		encryptHello,
 		editTime,
@@ -991,6 +991,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			onLive: (f) => {
 				// Receiving does not depend on my own setting: the sender chooses.
 				if (blocked.includes(f.from) || contacts.find((c) => c.address === f.from)?.request) return;
+				// Strangers cannot make us decrypt (or store wire state for) anything: only contacts and fellow group members.
+				if (!contacts.some((c) => c.address === f.from) && !gc?.engine.knows(f.from)) return;
 				const plain = decryptLive(me, f.from, f.body);
 				if (!plain) return; // also what an old client does with a `typing` frame
 				if (plain.g) return gc?.handleLive(f.from, plain);
@@ -1021,13 +1023,18 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				if (blocked.includes(m.from)) return true;
 				// A persistent message always has a relay id; an empty one must never be taken for an ephemeral frame.
 				if (!m.id) return true;
-				const { plain, replay, downgrade } = decryptResult(me, m.from, m.body, m.id);
+				const opened = decryptDeferred(me, m.from, m.body, m.id);
+				const { plain, replay, downgrade } = opened;
 				// A v0 message from a peer that must speak v1 (it lost its state): tell it, rarely, that we speak e1.
 				if (downgrade) sendHello(m.from);
 				// A replayed v1 envelope of a message we already stored: the sender may be waiting for our receipt, so say it again.
-				if (replay && chats[m.from]?.some((x) => x.id === m.id && !x.mine)) queueAck(m.from, m.id);
+				// Never for a message request: requests get no receipt until accepted.
+				if (replay && !contacts.find((c) => c.address === m.from)?.request && chats[m.from]?.some((x) => x.id === m.id && !x.mine)) queueAck(m.from, m.id);
 				// Anything we cannot open is acknowledged too, so it does not clog the queue.
 				if (!plain) return true;
+				// Wire state is written (durably, before the message is stored) only for contacts and for strangers that pass
+				// admission: a spammer's rejected frames must not fill our storage.
+				if (contacts.some((c) => c.address === m.from) || classify({ contact: undefined, pow: plain.pow, from: m.from, me: me.address, ts: m.ts, strict }) !== 'filtered') opened.commit?.();
 				if (plain.hello) return true; // capabilities ping: already applied inside decrypt
 				// Live typing is ephemeral; one that still came as a normal message (old relay) is dropped.
 				if (plain.live !== undefined || plain.typing !== undefined) return true;
@@ -2201,8 +2208,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	/** Sends a control message under a fresh relay id; `make` seals it bound to that id (envelope v1). */
 	function sendCtl(to: string, make: (mid: string) => string): boolean {
+		// Offline: seal nothing (sealing advances the send counter and writes state).
+		if (!relay?.isReady) return false;
 		const mid = randomId();
-		return relay?.send(to, mid, make(mid)) ?? false;
+		return relay.send(to, mid, make(mid));
 	}
 
 	/** Puts one own message on the wire (same id every time, so nobody gets it twice). */

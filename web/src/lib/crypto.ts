@@ -60,7 +60,7 @@ export type Plain = {
 export const CAPS = ['e1'] as const;
 
 /** Result of `decryptResult`: the message, or `replay` when it authenticated but was already seen (v1 replay window). */
-export type Opened = { plain: Plain | null; replay?: boolean; downgrade?: boolean };
+export type Opened = { plain: Plain | null; replay?: boolean; downgrade?: boolean; /** Commits negotiation + replay state (see `decryptDeferred`). */ commit?: () => void };
 
 /**
  * Shown by clients that predate attachments (v0.5.0 needs a string `text` or it drops the message).
@@ -326,15 +326,12 @@ export function encryptGroup(
 
 const E1_PREFIX = 'm1.';
 const E1_VERSION = 1;
+/** Type byte of a stored/forwarded message (has a relay id, `seq`, `dev`, replay window). */
 const E1_TYPE_MESSAGE = 1;
+/** Type byte of an ephemeral frame (live typing): no relay id, no replay window, only ephemeral payload kinds. */
+const E1_TYPE_EPHEMERAL = 2;
 const E1_LABEL = utf8ToBytes('miga-e1');
 const MSG_ID = /^[A-Za-z0-9_-]{1,64}$/;
-
-let rng: (n: number) => Uint8Array = randomBytes;
-/** Test hook: a fixed nonce source for known-answer tests. Pass null to restore the real RNG. */
-export function setRandomForTests(fn: ((n: number) => Uint8Array) | null): void {
-	rng = fn ?? randomBytes;
-}
 
 function pad(json: Uint8Array): Uint8Array {
 	const padded = new Uint8Array(Math.ceil(json.length / PAD) * PAD).fill(0x20);
@@ -342,9 +339,8 @@ function pad(json: Uint8Array): Uint8Array {
 	return padded;
 }
 
-/** v0 seal: plain base64(nonce || ct), no AAD. Kept for peers that did not advertise `e1`. */
-export function sealV0(key: Uint8Array, plaintext: string): string {
-	const nonce = rng(NONCE);
+/** v0 seal: plain base64(nonce || ct), no AAD. Kept for peers that did not advertise `e1`. `nonce` is for known-answer tests. */
+export function sealV0(key: Uint8Array, plaintext: string, nonce: Uint8Array = randomBytes(NONCE)): string {
 	const sealed = xchacha20poly1305(key, nonce).encrypt(pad(utf8ToBytes(plaintext)));
 	const out = new Uint8Array(NONCE + sealed.length);
 	out.set(nonce);
@@ -352,19 +348,29 @@ export function sealV0(key: Uint8Array, plaintext: string): string {
 	return toBase64(out);
 }
 
-/** AAD of envelope v1: "miga-e1" || from(32) || to(32) || utf8(msgId). Direction is kept (not sorted). */
-export function e1Aad(from: string, to: string, msgId: string): Uint8Array {
+/**
+ * AAD of envelope v1: "miga-e1" || version(1) || type(1) || from(32) || to(32) || utf8(msgId). Direction is kept (not
+ * sorted); the two header bytes are authenticated too, so a body cannot be passed off as another type.
+ */
+export function e1Aad(from: string, to: string, msgId: string, type = E1_TYPE_MESSAGE): Uint8Array {
 	if (from.length !== 64 || to.length !== 64) throw new Error('bad address');
-	return Uint8Array.from([...E1_LABEL, ...hexToBytes(from), ...hexToBytes(to), ...utf8ToBytes(msgId)]);
+	return Uint8Array.from([...E1_LABEL, E1_VERSION, type, ...hexToBytes(from), ...hexToBytes(to), ...utf8ToBytes(msgId)]);
 }
 
-/** v1 seal: "m1." + base64(version | type | nonce | ct), AAD = e1Aad(sender, recipient, msgId). */
-export function sealV1(key: Uint8Array, plaintext: string, from: string, to: string, msgId: string): string {
-	const nonce = rng(NONCE);
-	const sealed = xchacha20poly1305(key, nonce, e1Aad(from, to, msgId)).encrypt(pad(utf8ToBytes(plaintext)));
+/** v1 seal: "m1." + base64(version | type | nonce | ct), AAD = e1Aad(sender, recipient, msgId, type). */
+export function sealV1(
+	key: Uint8Array,
+	plaintext: string,
+	from: string,
+	to: string,
+	msgId: string,
+	type = E1_TYPE_MESSAGE,
+	nonce: Uint8Array = randomBytes(NONCE)
+): string {
+	const sealed = xchacha20poly1305(key, nonce, e1Aad(from, to, msgId, type)).encrypt(pad(utf8ToBytes(plaintext)));
 	const out = new Uint8Array(2 + NONCE + sealed.length);
 	out[0] = E1_VERSION;
-	out[1] = E1_TYPE_MESSAGE;
+	out[1] = type;
 	out.set(nonce, 2);
 	out.set(sealed, 2 + NONCE);
 	return E1_PREFIX + toBase64(out);
@@ -372,8 +378,8 @@ export function sealV1(key: Uint8Array, plaintext: string, from: string, to: str
 
 /**
  * Seals `fields` for `peer`. `msgId` is the relay id the message travels under; `null` = an ephemeral frame (live typing),
- * which has no relay id (the envelope then binds the empty string). Format by negotiation: v1 only when the peer advertised
- * `e1`, otherwise v0, which advertises our own `e1` and names its sender (`f`, so a bounced copy is recognised).
+ * which has no relay id and its own type byte. Format by negotiation: v1 only when the peer advertised `e1`, otherwise v0,
+ * which advertises our own `e1` and names its sender (`f`, so a bounced copy is recognised).
  */
 function seal(id: Identity, peer: string, msgId: string | null, fields: object): string {
 	if (msgId !== null && !MSG_ID.test(msgId)) throw new Error('bad message id');
@@ -386,7 +392,8 @@ function seal(id: Identity, peer: string, msgId: string | null, fields: object):
 		JSON.stringify({ v: 1, id: msgId ?? '', ...(seq ? { seq, dev: wire.devTag() } : {}), caps: CAPS, ...fields }),
 		id.address,
 		peer,
-		msgId ?? ''
+		msgId ?? '',
+		msgId === null ? E1_TYPE_EPHEMERAL : E1_TYPE_MESSAGE
 	);
 	if (seq) wire.put(id.address, peer, st);
 	return body;
@@ -397,10 +404,19 @@ export function decrypt(id: Identity, peer: string, body: string, msgId: string)
 	return decryptResult(id, peer, body, msgId).plain;
 }
 
-/** Opens an ephemeral frame (live typing). Never takes an id: a persistent message cannot be passed off as one (the AAD differs). */
+/**
+ * Opens an ephemeral frame (live typing). Never takes an id, expects the ephemeral type byte (a stored message cannot be
+ * passed off as one: the AAD differs) and only returns ephemeral payload kinds (`live`, `typing`, group typing / live text).
+ */
 export function decryptLive(id: Identity, peer: string, body: string): Plain | null {
-	return open(id, peer, body, null).plain;
+	const o = open(id, peer, body, null);
+	const ok = o.plain && (o.plain.live !== undefined || o.plain.typing !== undefined || isLiveGroup(o.plain.g));
+	if (!ok) return null;
+	o.commit?.();
+	return o.plain;
 }
+
+const isLiveGroup = (g: Record<string, unknown> | undefined): boolean => !!g && (g.t === 'typing' || g.t === 'live');
 
 /**
  * Opens `body`, sent by `peer` under relay id `msgId` (which must follow the relay id rules; an empty or malformed id is
@@ -408,9 +424,20 @@ export function decryptLive(id: Identity, peer: string, body: string): Plain | n
  *  - `m1.` = v1: AAD-bound to (peer -> me, msgId), plaintext id must equal `msgId`, replay window of the sender device applies.
  *  - anything else = v0, refused once a v1 message of this peer was accepted (no downgrade; `downgrade: true` tells the
  *    caller to send a capabilities ping), and refused when it names another sender than `peer` (a bounced copy of ours).
- * `replay: true` = authentic but already seen (the caller may still re-acknowledge it).
+ * `replay: true` = authentic but already seen (the caller may still re-acknowledge it). The wire state is committed (and
+ * written durably) before this returns; use `decryptDeferred` to commit only after admission checks.
  */
 export function decryptResult(id: Identity, peer: string, body: string, msgId: string): Opened {
+	const o = decryptDeferred(id, peer, body, msgId);
+	o.commit?.();
+	return o;
+}
+
+/**
+ * Like `decryptResult` but changes nothing yet: call `commit()` once the sender passed admission (a contact, or a valid
+ * first-contact proof). A stranger's rejected frames then never create wire state on disk.
+ */
+export function decryptDeferred(id: Identity, peer: string, body: string, msgId: string): Opened {
 	if (!MSG_ID.test(msgId)) return { plain: null };
 	return open(id, peer, body, msgId);
 }
@@ -424,8 +451,9 @@ function open(id: Identity, peer: string, body: string, msgId: string | null): O
 		const aadId = msgId ?? '';
 		if (body.startsWith(E1_PREFIX)) {
 			const raw = fromBase64(body.slice(E1_PREFIX.length));
-			if (raw[0] !== E1_VERSION || raw[1] !== E1_TYPE_MESSAGE) return { plain: null };
-			const opened = xchacha20poly1305(sharedKey(id, peer), raw.subarray(2, 2 + NONCE), e1Aad(peer, id.address, aadId)).decrypt(
+			const type = msgId === null ? E1_TYPE_EPHEMERAL : E1_TYPE_MESSAGE;
+			if (raw[0] !== E1_VERSION || raw[1] !== type) return { plain: null };
+			const opened = xchacha20poly1305(sharedKey(id, peer), raw.subarray(2, 2 + NONCE), e1Aad(peer, id.address, aadId, type)).decrypt(
 				raw.subarray(2 + NONCE)
 			);
 			parsed = JSON.parse(new TextDecoder().decode(opened));
@@ -446,16 +474,18 @@ function open(id: Identity, peer: string, body: string, msgId: string | null): O
 		}
 		const plain = parsePlain(parsed);
 		if (!plain) return { plain: null };
-		// Authentic and understood: commit the negotiation and replay state. In v0 `caps` count only with a matching `f`.
-		let changed = false;
-		const advertised = Array.isArray(parsed.caps) && parsed.caps.includes('e1') && (v1 || parsed.f === peer);
-		if ((advertised || v1) && !st.e1) (st.e1 = true), (changed = true);
-		if (v1 && st.min < 1) (st.min = 1), (changed = true);
-		if (v1 && msgId !== null) {
-			remember(st, parsed.dev as string, msgId, parsed.seq as number);
-			wire.putNow(id.address, peer, st); // durable before the caller stores the message
-		} else if (changed) wire.put(id.address, peer, st);
-		return { plain };
+		// Authentic and understood. Nothing changes until `commit()`: in v0 `caps` count only with a matching `f`; any
+		// authenticated v1 message means the peer speaks e1, whether or not it says so.
+		const advertised = v1 || (Array.isArray(parsed.caps) && parsed.caps.includes('e1') && parsed.f === peer);
+		const commit = () => {
+			let changed = false;
+			if (advertised && !st.e1) (st.e1 = true), (changed = true);
+			if (v1 && st.min < 1) (st.min = 1), (changed = true);
+			if (v1 && msgId !== null) remember(st, parsed.dev as string, msgId, parsed.seq as number), (changed = true);
+			// Durable at once: the caller acknowledges the message to the relay right after.
+			if (changed) wire.putNow(id.address, peer, st);
+		};
+		return { plain, commit };
 	} catch {
 		return { plain: null };
 	}

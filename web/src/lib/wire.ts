@@ -89,11 +89,16 @@ export function isFresh(st: PeerWire, dev: string, id: string, seq: number): boo
 	return !w.seen.some(([i]) => i === id);
 }
 
+/** Keeps `seen` ordered by seq and evicts the LOWEST seq first, so the floor only ever rises to the lowest evicted number
+ * (evicting by arrival order would let one early high seq lift the floor above every message still to come). */
 function trim(w: DevWindow): void {
+	w.seen.sort((a, b) => a[1] - b[1]);
 	while (w.seen.length > SEEN_MAX) {
 		const [, old] = w.seen.shift()!;
 		if (old > w.floor) w.floor = old;
 	}
+	// entries at or below the floor can never be accepted again
+	while (w.seen.length && w.seen[0][1] <= w.floor) w.seen.shift();
 }
 
 function evict(st: PeerWire): void {
@@ -123,7 +128,6 @@ export function mergeInto(into: PeerWire, other: PeerWire): void {
 		w.t = Math.max(w.t, o.t);
 		const known = new Set(w.seen.map(([i]) => i));
 		for (const e of o.seen) if (!known.has(e[0])) w.seen.push(e);
-		w.seen.sort((a, b) => a[1] - b[1]);
 		trim(w);
 	}
 	evict(into);
@@ -132,6 +136,8 @@ export function mergeInto(into: PeerWire, other: PeerWire): void {
 // ── localStorage-backed store for the app ─────────────────────────────────────────────────
 
 const PREFIX = 'miga.wire.';
+// One key per (account, peer): a different account restored into the same browser never inherits another's state.
+
 const KEY_DEV = 'miga.wiredev';
 
 export function cleanPeerWire(value: unknown): PeerWire {
@@ -141,9 +147,11 @@ export function cleanPeerWire(value: unknown): PeerWire {
 	for (const [tag, raw] of Object.entries((v.devs ?? {}) as Record<string, Partial<DevWindow>>).slice(0, DEVS_MAX)) {
 		if (!DEV_TAG.test(tag) || !raw) continue;
 		const seen = Array.isArray(raw.seen)
-			? raw.seen.filter((e): e is [string, number] => Array.isArray(e) && typeof e[0] === 'string' && Number.isSafeInteger(e[1])).slice(-SEEN_MAX)
+			? raw.seen.filter((e): e is [string, number] => Array.isArray(e) && typeof e[0] === 'string' && Number.isSafeInteger(e[1]))
 			: [];
-		devs[tag] = { floor: n(raw.floor), seen, t: n(raw.t) };
+		const w = { floor: n(raw.floor), seen, t: n(raw.t) };
+		trim(w); // an oversized stored list evicts its lowest seqs into the floor
+		devs[tag] = w;
 	}
 	return { sent: n(v.sent), devs, e1: v.e1 === true, min: v.min === 1 ? 1 : 0 };
 }
@@ -180,46 +188,52 @@ export class LocalWireStore implements WireStore {
 		}
 	}
 
-	private read(peer: string): PeerWire | null {
+	private read(k: string): PeerWire | null {
 		try {
-			const raw = localStorage.getItem(PREFIX + peer);
+			const raw = localStorage.getItem(PREFIX + k);
 			return raw ? cleanPeerWire(JSON.parse(raw)) : null;
 		} catch {
 			return null;
 		}
 	}
 
-	get(_me: string, peer: string): PeerWire {
-		let s = this.cache.get(peer);
+	/** Unknown peers are not cached (and nothing is written) until a state is `put`: strangers cost no memory or quota. */
+	get(me: string, peer: string): PeerWire {
+		const k = `${me}.${peer}`;
+		let s = this.cache.get(k);
 		if (!s) {
-			s = this.read(peer) ?? freshPeerWire();
-			this.cache.set(peer, s);
+			const stored = this.read(k);
+			if (!stored) return freshPeerWire();
+			s = stored;
+			this.cache.set(k, s);
 		}
 		return s;
 	}
 
-	put(_me: string, peer: string, state: PeerWire): void {
-		this.cache.set(peer, state);
-		this.dirty.add(peer);
+	put(me: string, peer: string, state: PeerWire): void {
+		const k = `${me}.${peer}`;
+		this.cache.set(k, state);
+		this.dirty.add(k);
 		this.timer ??= setTimeout(() => this.flush(), 200);
 	}
 
-	putNow(_me: string, peer: string, state: PeerWire): void {
-		this.cache.set(peer, state);
-		this.write(peer);
+	putNow(me: string, peer: string, state: PeerWire): void {
+		const k = `${me}.${peer}`;
+		this.cache.set(k, state);
+		this.write(k);
 	}
 
-	private write(peer: string): void {
-		const mine = this.cache.get(peer);
+	private write(k: string): void {
+		const mine = this.cache.get(k);
 		if (!mine) return;
-		const stored = this.read(peer);
+		const stored = this.read(k);
 		if (stored) mergeInto(mine, stored);
 		try {
-			localStorage.setItem(PREFIX + peer, JSON.stringify(mine));
+			localStorage.setItem(PREFIX + k, JSON.stringify(mine));
 		} catch {
 			// storage full or blocked: the in-memory state still protects this session
 		}
-		this.dirty.delete(peer);
+		this.dirty.delete(k);
 	}
 
 	devTag(): string {
@@ -251,13 +265,19 @@ export class LocalWireStore implements WireStore {
 	flush(): void {
 		clearTimeout(this.timer);
 		this.timer = undefined;
-		for (const peer of [...this.dirty]) this.write(peer);
+		for (const k of [...this.dirty]) this.write(k);
 	}
+}
+
+let local: LocalWireStore | undefined;
+/** The app's one store (created once: its window listeners must not pile up when the UI remounts). */
+export function localWireStore(): LocalWireStore {
+	return (local ??= new LocalWireStore());
 }
 
 /** Removes all wire state (used when the account is erased). */
 export function eraseWireState(): void {
-	if (store instanceof LocalWireStore) store.discard();
+	local?.discard();
 	try {
 		for (const key of Object.keys(localStorage)) if (key.startsWith(PREFIX) || key === KEY_DEV) localStorage.removeItem(key);
 	} catch {

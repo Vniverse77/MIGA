@@ -11,6 +11,7 @@ import {
 	encryptGroup,
 	encryptLive,
 	encryptReceipt,
+	decryptDeferred,
 	decryptLive,
 	encryptHello,
 	encryptTyping,
@@ -22,11 +23,10 @@ import {
 	safetyNumber,
 	sealV0,
 	sealV1,
-	setRandomForTests,
 	sharedKey,
 	toBase64
 } from './crypto.ts';
-import { DEVS_MAX, LocalWireStore, MemoryWireStore, mergeInto, SEEN_MAX, setWireStore, wireStore, type WireStore } from './wire.ts';
+import { cleanPeerWire, DEVS_MAX, LocalWireStore, localWireStore, MemoryWireStore, mergeInto, SEEN_MAX, setWireStore, wireStore, type WireStore } from './wire.ts';
 
 const A = identityFromSecret(new Uint8Array(32).fill(1));
 const B = identityFromSecret(new Uint8Array(32).fill(2));
@@ -34,7 +34,6 @@ const FIXED_NONCE = (n: number) => new Uint8Array(n).map((_, i) => i);
 
 function fresh() {
 	setWireStore(new MemoryWireStore());
-	setRandomForTests(null);
 }
 
 /** `from` writes once to `to` in v0 (so `to` learns `e1`), and `to` answers once: both now speak v1 and `min` is 1 on `from`'s side. */
@@ -66,33 +65,30 @@ Deno.test('KAT: addresses, static pair key (both directions), safety number', ()
 const V0_BODY =
 	'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXfBjWd/rhkNZHTXlxZJQNycHvBR/g0U9FMNJOS2HoNDPofCVt+gwkZoi23VzRQlxkq+cbSQn6aGB8ErHQJwW0A+xkxoISvXPVw7BOioFJM1D1HlUycOfbB4e92JqDSesfT32oh1RjmPKdkCK6cq/jXHzbZGR4QUfBkGpNmi+DbBdKg6ilH9PoI41j4Ri2B+LYN1Tp8rEOGH1JT1mLPWWOiV7UGhZvSnKDVBXMBJmsZPVncueSIpfzIZzTsPP4074xN1lYvM+Hjs7SGk9+topk8+9nlt9h7kf7RUsswnHSxs+hqoBqR9jUbEPKt5QzYdt/vz/QzGy+rAw9vqs8Fh31bsd1cjxZln2qxpWnh7slFQs=';
 const V1_BODY =
-	'm1.AQEAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhd8GNZ3+uCQ1lpMIz9kwx6DhO8LWrHTVVA80BoOObw2Keo0bG+nDCRmiLbdXNFCXGSr5xtJCfpoYHwSsdAnBbQD7GTGghK9c9XDsE6KgUkzUPUeVTJw59sHh73YmoNJ6x9PfaiHVGOY8p2QIrpyr+NcfNtkZHhBR8GQak2aL4NsF0qDqKUf0+gjjWPhGLYH4tg3VOnysQ4YfUlPWYs9ZY6JXtQaFm9KcoNUFcwEmaxk9Wdy55Iil/MhnNOw8/jTvjE3WVi8z4eOztIaT362imTz72eW32HuR/tFSyzCcdLGz6GqgGpH2NRsQ8q3lDNh23+/P9DMbL6sDD2+qzwWHfVuQDXc2rSCCCJ8kGTObvTyOQ==';
+	'm1.AQEAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhd8GNZ3+uCQ1lpMIz9kwx6DhO8LWrHTVVA80BoOObw2Keo0bG+nDCRmiLbdXNFCXGSr5xtJCfpoYHwSsdAnBbQD7GTGghK9c9XDsE6KgUkzUPUeVTJw59sHh73YmoNJ6x9PfaiHVGOY8p2QIrpyr+NcfNtkZHhBR8GQak2aL4NsF0qDqKUf0+gjjWPhGLYH4tg3VOnysQ4YfUlPWYs9ZY6JXtQaFm9KcoNUFcwEmaxk9Wdy55Iil/MhnNOw8/jTvjE3WVi8z4eOztIaT362imTz72eW32HuR/tFSyzCcdLGz6GqgGpH2NRsQ8q3lDNh23+/P9DMbL6sDD2+qzwWHfVulZWMk/D8qkpeo9hn8m5pcw==';
 
 Deno.test('KAT: v0 seal with a fixed nonce, and opening the vector', () => {
 	fresh();
-	setRandomForTests(FIXED_NONCE);
 	const key = sharedKey(A, B.address);
-	assertEquals(sealV0(key, '{"v":0,"text":"hi"}'), V0_BODY);
-	setRandomForTests(null);
+	assertEquals(sealV0(key, '{"v":0,"text":"hi"}', FIXED_NONCE(24)), V0_BODY);
 	// B reads what A sealed.
 	const plain = decrypt(B, A.address, V0_BODY, 'any-id');
 	assertEquals(plain?.text, 'hi');
 });
 
-Deno.test('KAT: v1 seal with a fixed nonce; header bytes 01 01; AAD = "miga-e1" || from || to || id', () => {
+Deno.test('KAT: v1 seal with a fixed nonce; header bytes 01 01; AAD = "miga-e1" || version || type || from || to || id', () => {
 	fresh();
-	setRandomForTests(FIXED_NONCE);
 	const key = sharedKey(A, B.address);
 	const plaintext = '{"v":1,"id":"m1","seq":5,"text":"hi"}';
-	assertEquals(sealV1(key, plaintext, A.address, B.address, 'msg1'), V1_BODY);
-	setRandomForTests(null);
+	assertEquals(sealV1(key, plaintext, A.address, B.address, 'msg1', 1, FIXED_NONCE(24)), V1_BODY);
 	const raw = fromBase64(V1_BODY.slice(3));
 	assertEquals([raw[0], raw[1]], [1, 1]);
 	const aad = e1Aad(A.address, B.address, 'msg1');
 	assertEquals(bytesToHex(aad.subarray(0, 7)), bytesToHex(new TextEncoder().encode('miga-e1')));
-	assertEquals(bytesToHex(aad.subarray(7, 39)), A.address);
-	assertEquals(bytesToHex(aad.subarray(39, 71)), B.address);
-	assertEquals(new TextDecoder().decode(aad.subarray(71)), 'msg1');
+	assertEquals([aad[7], aad[8]], [1, 1]); // version and type are authenticated too
+	assertEquals(bytesToHex(aad.subarray(9, 41)), A.address);
+	assertEquals(bytesToHex(aad.subarray(41, 73)), B.address);
+	assertEquals(new TextDecoder().decode(aad.subarray(73)), 'msg1');
 	const opened = xchacha20poly1305(key, raw.subarray(2, 26), aad).decrypt(raw.subarray(26));
 	assert(new TextDecoder().decode(opened).startsWith(plaintext));
 	// Any change of AAD (direction, id, label) fails authentication.
@@ -456,7 +452,7 @@ Deno.test('persistence: accepting a v1 message writes the replay window synchron
 		const rid = randomId();
 		const sealed = (() => { setWireStore(tab1); return encrypt(b, a.address, rid, 'reply'); })();
 		assertEquals(decrypt(a, b.address, sealed, rid)?.text, 'reply');
-		const key = 'miga.wire.' + b.address;
+		const key = `miga.wire.${a.address}.${b.address}`;
 		const stored = JSON.parse(ls.getItem(key)!);
 		assertEquals(Object.values(stored.devs as Record<string, { seen: unknown[] }>)[0].seen.length, 1);
 		assertEquals(stored.min, 1);
@@ -489,7 +485,7 @@ Deno.test('mergeInto: union of seen, max floor / sent / min, OR of e1', () => {
 Deno.test('e1Aad insists on two 32-byte addresses', () => {
 	assertThrows(() => e1Aad('ab', B.address, 'x'));
 	assertThrows(() => e1Aad(A.address, B.address.slice(2), 'x'));
-	assertEquals(e1Aad(A.address, B.address, 'x').length, 7 + 64 + 1);
+	assertEquals(e1Aad(A.address, B.address, 'x').length, 7 + 2 + 64 + 1);
 });
 
 Deno.test('worst-case message stays under the relay body limit (24000 chars)', () => {
@@ -512,4 +508,123 @@ Deno.test('worst-case message stays under the relay body limit (24000 chars)', (
 	// An attachment caption travels twice (placeholder text and `cap`): 2000 euro signs is the most that fits.
 	const captioned = encrypt(a, b.address, randomId(), '\u20ac'.repeat(3000), 'n'.repeat(40), reply, undefined, { ...att, thumb });
 	assert(captioned.length <= 24000, 'caption + thumb: ' + captioned.length);
+});
+
+// ── Review fixes, round 2 ────────────────────────────────────────────────────────────────
+
+Deno.test('ephemeral frames have their own type byte and only carry ephemeral kinds', () => {
+	fresh();
+	const { from: a, to: b } = negotiate();
+	const live = encryptTyping(a, b.address, true);
+	assertEquals(fromBase64(live.slice(3))[1], 2);
+	assertEquals(decryptLive(b, a.address, live)?.typing, true);
+	// a stored message is type 1: not accepted as ephemeral, and the ephemeral type is not accepted as a stored message
+	const id = randomId();
+	const stored = encrypt(a, b.address, id, 'text');
+	assertEquals(fromBase64(stored.slice(3))[1], 1);
+	assertEquals(decryptLive(b, a.address, stored), null);
+	assertEquals(decrypt(b, a.address, live, id), null);
+	// an ephemeral frame that carries a stored kind (text, delete, ack ...) is refused
+	const key = sharedKey(a, b.address);
+	for (const payload of [{ text: 'sneaky' }, { del: ['abc'] }, { ack: ['abc'] }, { group: { op: 'accept' } }]) {
+		const body = sealV1(key, JSON.stringify({ v: 1, id: '', caps: ['e1'], ts: 1, ...payload }), a.address, b.address, '', 2);
+		assertEquals(decryptLive(b, a.address, body), null);
+	}
+	assertEquals(decryptLive(b, a.address, sealV0(key, JSON.stringify({ v: 0, text: 'v0 text', ts: 1 }))), null);
+});
+
+Deno.test('seq boundaries and malformed envelopes are rejected', () => {
+	fresh();
+	const { from: a, to: b } = negotiate();
+	const key = sharedKey(a, b.address);
+	const dev = wireStore().devTag();
+	const mk = (seq: unknown, id: string) => sealV1(key, JSON.stringify({ v: 1, id, seq, dev, text: 'x', ts: 1 }), a.address, b.address, id);
+	for (const [i, seq] of [0, -5, 1.5, '7', null, Number.MAX_SAFE_INTEGER + 2].entries()) {
+		assertEquals(decrypt(b, a.address, mk(seq, 'bad' + i), 'bad' + i), null);
+	}
+	assertEquals(decrypt(b, a.address, mk(Date.now() + 100, 'good1'), 'good1')?.text, 'x');
+	const ok = encrypt(a, b.address, 'tr1', 'x');
+	assertEquals(decrypt(b, a.address, ok.slice(0, ok.length - 12), 'tr1'), null); // truncated
+	assertEquals(decrypt(b, a.address, 'm1.', 'tr1'), null);
+	const raw = fromBase64(ok.slice(3));
+	raw[0] = 2;
+	assertEquals(decrypt(b, a.address, 'm1.' + toBase64(raw), 'tr1'), null); // unknown version
+	// after min=1 an old-format body is refused, with no id tricks
+	assertEquals(decrypt(b, a.address, sealV0(key, JSON.stringify({ v: 0, text: 'old', ts: 1 })), 'v0again'), null);
+});
+
+Deno.test('floor eviction: an early high seq does not lift the floor above messages still to come', () => {
+	fresh();
+	const { from: a, to: b } = negotiate();
+	// the sender produces N+3 messages in order, the relay delivers the newest first, then the rest
+	const n = SEEN_MAX + 3;
+	const msgs = Array.from({ length: n }, () => {
+		const id = randomId();
+		return { id, body: encrypt(a, b.address, id, 'm') };
+	});
+	const order = [msgs[n - 1], ...msgs.slice(0, n - 1)];
+	for (const m of order) assertEquals(decrypt(b, a.address, m.body, m.id)?.text, 'm');
+	const win = Object.values(wireStore().get(b.address, a.address).devs)[0];
+	assertEquals(win.seen.length, SEEN_MAX);
+	// the floor is the highest EVICTED seq, i.e. one of the oldest numbers, not the newest
+	const newest = Math.max(...win.seen.map(([, s]) => s));
+	assert(win.floor < newest && win.floor > 0);
+	// and a late straggler above the floor is still fine
+	const late = randomId();
+	assertEquals(decrypt(b, a.address, encrypt(a, b.address, late, 'late'), late)?.text, 'late');
+});
+
+Deno.test('an oversized stored window evicts its lowest seqs into the floor when loaded', () => {
+	const dev = 'a'.repeat(16);
+	const seen = Array.from({ length: SEEN_MAX + 10 }, (_, i) => [`id${i}`, 1000 + i]);
+	const w = cleanPeerWire({ sent: 1, devs: { [dev]: { floor: 0, seen, t: 1 } } }).devs[dev];
+	assertEquals(w.seen.length, SEEN_MAX);
+	assertEquals(w.floor, 1000 + 9);
+});
+
+Deno.test('an authenticated v1 message without caps still marks the peer as e1', () => {
+	fresh();
+	const a = newIdentity();
+	const b = newIdentity();
+	const key = sharedKey(a, b.address);
+	const body = sealV1(key, JSON.stringify({ v: 1, id: 'nc1', seq: Date.now(), dev: 'b'.repeat(16), text: 'no caps', ts: 1 }), a.address, b.address, 'nc1');
+	assertEquals(decrypt(b, a.address, body, 'nc1')?.text, 'no caps');
+	const st = wireStore().get(b.address, a.address);
+	assertEquals([st.e1, st.min], [true, 1]);
+	assert(encrypt(b, a.address, 'nc2', 'reply').startsWith('m1.'));
+});
+
+Deno.test('deferred commit: nothing is stored until admission, and a stranger leaves no key behind', () => {
+	fresh();
+	const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+	const ls = fakeStorage();
+	Object.defineProperty(globalThis, 'localStorage', { value: ls, configurable: true });
+	try {
+		const a = newIdentity();
+		const b = newIdentity();
+		const store = new LocalWireStore();
+		setWireStore(store);
+		const id = randomId();
+		const hello = on(new MemoryWireStore(), () => encrypt(a, b.address, id, 'spam'));
+		const o = decryptDeferred(b, a.address, hello, id);
+		assertEquals(o.plain?.text, 'spam');
+		assertEquals([...ls.raw.keys()].filter((k) => k.startsWith('miga.wire.')), []);
+		assertEquals(wireStore().get(b.address, a.address).e1, false);
+		o.commit?.();
+		assertEquals(wireStore().get(b.address, a.address).e1, true);
+		// keyed by account AND peer; another account in the same browser sees nothing
+		assert([...ls.raw.keys()].includes(`miga.wire.${b.address}.${a.address}`));
+		assertEquals(store.get(newIdentity().address, a.address).e1, false);
+		// unknown peers are not cached
+		store.get(b.address, newIdentity().address);
+		assertEquals([...ls.raw.keys()].filter((k) => k.startsWith('miga.wire.')).length, 1);
+		store.discard();
+	} finally {
+		if (had) Object.defineProperty(globalThis, 'localStorage', had);
+		else delete (globalThis as { localStorage?: unknown }).localStorage;
+	}
+});
+
+Deno.test('the app store is a singleton', () => {
+	assert(localWireStore() === localWireStore());
 });

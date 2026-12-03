@@ -474,6 +474,12 @@ export class GroupEngine {
 		});
 	}
 
+	/** True when `addr` is an active member of one of my active groups (it may send me ephemeral frames). */
+	knows(addr: string): boolean {
+		for (const rec of this.groups.values()) if (rec.status === 'active' && this.fromMember(rec, addr)) return true;
+		return false;
+	}
+
 	/** An ephemeral frame (typing / live). Order is by the sender's clock, like 1:1 typing. */
 	handleLive(from: string, plain: Plain): void {
 		const g = plain.g;
