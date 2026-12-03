@@ -94,16 +94,24 @@ class MainActivity : TauriActivity() {
     web?.evaluateJavascript("window.__migaBackupPicked && window.__migaBackupPicked($quoted)", null)
   }
 
+  private val maxBackupBytes = 64 * 1024 * 1024
+
+  /** Only `content:` documents, and only with a persisted grant for exactly this URI (write for writing, read for reading). */
+  private fun backupGrant(uri: Uri, write: Boolean): Boolean {
+    if (uri.scheme != "content") return false
+    return contentResolver.persistedUriPermissions.any { it.uri == uri && (if (write) it.isWritePermission else it.isReadPermission) }
+  }
+
   /** True while the grant for this document is still held and the document exists. */
   private fun backupUriOk(uri: Uri): Boolean {
-    val held = contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission }
-    if (!held) return false
+    if (!backupGrant(uri, true)) return false
     return try {
       contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
     } catch (e: Exception) {
       false
     }
   }
+
 
   // Notification permission (Android 13+): asked only when the page asks, from a click.
   private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -320,13 +328,16 @@ class MainActivity : TauriActivity() {
       }
     }
 
-    // Replaces the picked document with the bytes ("wt" truncates). Returns "ok", "lost" (grant revoked or document gone) or "io".
+    // Replaces the picked document with the bytes ("wt" truncates, so a write cut short leaves a damaged file; the page notices
+    // by reading it back, see docs/BACKUP.md). Returns "ok", "lost" (grant revoked or document gone) or "io".
     // JavascriptInterface methods run on a background thread, so the write does not block the UI.
     @JavascriptInterface
     fun writeBackup(uri: String, base64: String): String {
       return try {
         val u = Uri.parse(uri)
         if (!backupUriOk(u)) return "lost"
+        // 64 MiB of file is 86 million base64 characters; anything longer is not a backup.
+        if (base64.length > maxBackupBytes / 3 * 4 + 8) return "io"
         val bytes = Base64.decode(base64, Base64.DEFAULT)
         contentResolver.openOutputStream(u, "wt")?.use { it.write(bytes); it.flush() } ?: return "lost"
         "ok"
@@ -339,12 +350,24 @@ class MainActivity : TauriActivity() {
       }
     }
 
-    // The document as stored (base64), or "" when it cannot be read; the page opens it again to verify the write.
+    // The document as stored (base64), or "" when it cannot be read, is over 64 MiB, or has no persisted read grant for exactly
+    // this content: URI. The page opens it again to verify the write (after each write and at every start).
     @JavascriptInterface
     fun readBackup(uri: String): String {
       return try {
-        val bytes = contentResolver.openInputStream(Uri.parse(uri))?.use { it.readBytes() } ?: return ""
-        Base64.encodeToString(bytes, Base64.NO_WRAP)
+        val u = Uri.parse(uri)
+        if (!backupGrant(u, false)) return ""
+        val out = java.io.ByteArrayOutputStream()
+        contentResolver.openInputStream(u)?.use { input ->
+          val chunk = ByteArray(65536)
+          while (true) {
+            val n = input.read(chunk)
+            if (n < 0) break
+            if (out.size() + n > maxBackupBytes) return ""
+            out.write(chunk, 0, n)
+          }
+        } ?: return ""
+        Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
       } catch (e: Exception) {
         ""
       }

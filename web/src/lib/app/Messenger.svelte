@@ -1403,7 +1403,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					// Another device removed this one: leave no trace here. The short delay lets the
 					// acknowledgement reach the relay, so the notice is not kept there.
 					setTimeout(() => {
-						void eraseAll().then(() => location.reload());
+						void auto.engine
+							.disable() // lets go of the remembered backup place (handle, path, grant)
+							.catch(() => {})
+							.then(() => eraseAll())
+							.then(() => location.reload());
 					}, 300);
 					return true;
 				}
@@ -2734,6 +2738,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	/** Puts a restored account in place and reloads. What the backup brings is merged into what is here. */
 	async function applyRestored({ secret, content }: Restored): Promise<void> {
+		// A different account must not inherit the automatic backup of the old one (it would overwrite that file): turn it off
+		// and let the protect step ask again for the restored account after the reload.
+		if (identity && bytesToHex(identity.secret) !== bytesToHex(secret)) {
+			await auto.engine.disable().catch(() => {});
+			saveAutoBackupSkip(0);
+		}
 		saveIdentity(identityFromSecret(secret));
 		// The device list belongs to the account that is being replaced.
 		saveDevices([]);

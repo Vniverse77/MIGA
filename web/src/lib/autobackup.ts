@@ -100,6 +100,7 @@ export class AutoBackup {
 	private debounce: unknown = null;
 	private tick: unknown = null;
 	private retryAt = 0;
+	private retryTimer: unknown = null;
 	private running: Promise<boolean> | null = null;
 	private started = false;
 	private readonly now: () => number;
@@ -157,8 +158,18 @@ export class AutoBackup {
 	 * what the person typed. Returns false when they cancelled the picker.
 	 */
 	async setup(password: string, chats: boolean, existing?: BackupPlace): Promise<boolean> {
+		// The place is chosen outside the lock (a dialog can stay open for a long time), the rest runs alone.
 		const place = existing ?? (await this.deps.target.pick(backupFileName(new Date(this.now()))));
 		if (!place) return false;
+		while (this.running) await this.running.catch(() => {});
+		const job = this.doSetup(password, chats, place, !existing);
+		this.running = job.finally(() => {
+			this.running = null;
+		});
+		return this.running;
+	}
+
+	private async doSetup(password: string, chats: boolean, place: BackupPlace, fresh: boolean): Promise<boolean> {
 		const identity = this.deps.identity();
 		if (!identity) throw new Error('no identity');
 		const salt = randomBytes(SALT);
@@ -187,6 +198,10 @@ export class AutoBackup {
 			this.emit();
 			if (this.started) this.arm();
 			return true;
+		} catch (e) {
+			// A place that never got a verified file must not stay remembered (desktop path, browser handle, Android grant).
+			if (fresh) await this.deps.target.forget(place.ref).catch(() => {});
+			throw e;
 		} finally {
 			key.fill(0);
 		}
@@ -240,7 +255,8 @@ export class AutoBackup {
 		this.started = false;
 		if (this.debounce !== null) this.timers.clear(this.debounce);
 		if (this.tick !== null) this.timers.clear(this.tick);
-		this.debounce = this.tick = null;
+		if (this.retryTimer !== null) this.timers.clear(this.retryTimer);
+		this.debounce = this.tick = this.retryTimer = null;
 	}
 
 	private arm(): void {
@@ -251,7 +267,42 @@ export class AutoBackup {
 		};
 		this.tick = this.timers.set(loop, TICK_MS);
 		// An overdue backup is made a little after start, not in the middle of loading.
-		if (this.cfg && this.overdue()) this.touch('data', 10_000);
+		if (this.cfg && (this.overdue() || this.cfg.dirty)) this.touch('data', 10_000);
+		void this.verifyStored();
+	}
+
+	/**
+	 * At start the file is opened again with the stored key. A place that is gone, a permission that needs a tap, or a file
+	 * that is truncated or damaged (an Android "wt" write cut short, a half-synced file) shows as an error at once and a
+	 * rewrite is tried, instead of the person finding out when they need the backup.
+	 */
+	private async verifyStored(): Promise<void> {
+		const c = this.cfg;
+		const identity = this.deps.identity();
+		if (!c || !identity || c.mode === 'download' || !c.lastOk || this.running) return;
+		const state = await this.deps.target.check(c.ref).catch(() => 'ok' as const);
+		if (state !== 'ok') {
+			this.update({ error: state === 'lost' ? 'lost' : 'permission' });
+			return this.emit();
+		}
+		const bytes = await this.deps.target.read(c.ref).catch(() => null);
+		if (!bytes) return;
+		try {
+			await verifyFile(bytes, identity, c);
+		} catch {
+			this.update({ error: 'io', dirty: true });
+			this.emit();
+			void this.run(false);
+		}
+	}
+
+	/** The page is being hidden or closed: write what is waiting now, best effort. */
+	flush(): void {
+		const c = this.cfg;
+		if (!c || c.mode === 'download' || !this.dirty || this.running || c.error) return;
+		if (this.debounce !== null) this.timers.clear(this.debounce);
+		this.debounce = null;
+		void this.run(false);
 	}
 
 	/** Account data changed. `chats` changes only count when history is included. */
@@ -262,6 +313,8 @@ export class AutoBackup {
 		const t = this.now();
 		if (!this.dirty) this.firstDirty = t;
 		this.dirty = true;
+		// Remembered on disk, so a change that was not written before the app closed is written at the next start.
+		if (!c.dirty) this.update({ dirty: true });
 		if (c.mode === 'download') return void this.emit(); // waits for a tap
 		if (this.debounce !== null) this.timers.clear(this.debounce);
 		// Wait for quiet, but never longer than MAX_WAIT_MS since the first unsaved change.
@@ -315,14 +368,22 @@ export class AutoBackup {
 			await this.deps.target.write(c.ref, backupFileName(new Date(this.now())), bytes);
 			await this.check(bytes, identity, c);
 			this.retryAt = 0;
-			this.update({ lastOk: this.now(), lastSize: bytes.length, error: undefined });
+			this.update({ lastOk: this.now(), lastSize: bytes.length, error: undefined, dirty: this.dirty ? true : undefined });
 			return true;
 		} catch (e) {
 			this.dirty = true;
 			const code = e instanceof BackupWriteError ? e.code : 'io';
 			// A missing permission is not retried by itself: it needs a tap. Other failures try again later.
 			this.retryAt = code === 'permission' ? Number.POSITIVE_INFINITY : this.now() + RETRY_MS;
-			this.update({ error: code });
+			this.update({ error: code, dirty: true });
+			if (code !== 'permission' && this.started) {
+				// One-shot retry, so a failure does not wait for the next change or the daily rule.
+				if (this.retryTimer !== null) this.timers.clear(this.retryTimer);
+				this.retryTimer = this.timers.set(() => {
+					this.retryTimer = null;
+					this.due();
+				}, RETRY_MS);
+			}
 			return false;
 		} finally {
 			this.phase = 'idle';
@@ -330,19 +391,33 @@ export class AutoBackup {
 		}
 	}
 
-	/** Reads the written file back and opens it. Targets that cannot read back (download) are skipped. */
+	/**
+	 * Opens what was just made, then (where the target can) reads the stored file back and opens that too. The first part
+	 * proves the bytes are a valid backup of this account; the second that they reached the place. Targets that cannot read
+	 * back (the download fallback) only get the first, and the interface says so.
+	 */
 	private async check(written: Uint8Array, identity: Identity, config: AutoBackupConfig, password?: string): Promise<void> {
+		const verify = async (bytes: Uint8Array): Promise<void> => {
+			if (password !== undefined) {
+				// First write: the same way a restore will open it, with the password.
+				const content = await decodeBackup(bytes, password);
+				if (content.secret !== toHex(identity.secret)) throw new BackupWriteError('io');
+			} else {
+				await verifyFile(bytes, identity, config);
+			}
+		};
+		try {
+			await verify(written);
+		} catch {
+			throw new BackupWriteError('io');
+		}
 		const back = await this.deps.target.read(config.ref).catch(() => null);
 		if (!back) return;
 		if (back.length !== written.length) throw new BackupWriteError('io');
-		if (password !== undefined) {
-			// First write: the same way a restore will open it, with the password.
-			const content = await decodeBackup(back, password);
-			if (content.secret !== toHex(identity.secret)) throw new BackupWriteError('io');
-		} else {
-			await verifyFile(back, identity, config).catch(() => {
-				throw new BackupWriteError('io');
-			});
+		try {
+			await verify(back);
+		} catch {
+			throw new BackupWriteError('io');
 		}
 	}
 

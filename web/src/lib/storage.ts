@@ -321,6 +321,8 @@ export type AutoBackupConfig = {
 	lastSize?: number;
 	/** Why the last write failed: `lost` (location gone), `permission` (needs a tap), `io` (anything else). */
 	error?: 'lost' | 'permission' | 'io';
+	/** A change was made after the last successful write (survives a restart). */
+	dirty?: boolean;
 };
 
 const hexOf = (n: number) => new RegExp(`^[0-9a-f]{${n * 2}}$`);
@@ -347,7 +349,8 @@ export function loadAutoBackup(): AutoBackupConfig | null {
 		mode: s.mode === 'download' ? 'download' : 'silent',
 		lastOk: time(s.lastOk),
 		lastSize: time(s.lastSize),
-		error: s.error === 'lost' || s.error === 'permission' || s.error === 'io' ? s.error : undefined
+		error: s.error === 'lost' || s.error === 'permission' || s.error === 'io' ? s.error : undefined,
+		dirty: s.dirty === true ? true : undefined
 	};
 }
 
@@ -381,6 +384,8 @@ export function onDataSaved(listener: SavedListener): () => void {
 	savedListeners.add(listener);
 	return () => savedListeners.delete(listener);
 }
+/** Other stores (photo.ts) call this after they saved something a backup holds. */
+export const notifyDataSaved = (): void => changed();
 function changed(what: 'data' | 'chats' = 'data'): void {
 	for (const l of savedListeners) {
 		try {
@@ -403,6 +408,11 @@ export async function eraseAll(): Promise<void> {
 	db?.close();
 	db = null;
 	await deleteDb();
+	try {
+		indexedDB.deleteDatabase('miga-autobackup'); // the remembered backup file handle (platform/backup-web.ts)
+	} catch {
+		// nothing stored
+	}
 	try {
 		localStorage.removeItem('miga.gunread');
 	} catch {

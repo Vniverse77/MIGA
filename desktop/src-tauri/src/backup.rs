@@ -69,12 +69,28 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut tmp_name = path.file_name().ok_or("io")?.to_os_string();
     tmp_name.push(".tmp");
     let tmp = dir.join(tmp_name);
+    // A stale temp file (an earlier crash) is removed first; `create_new` then refuses to open anything that appears in its
+    // place, including a symlink, and the file is private to the owner on unix.
+    let _ = fs::remove_file(&tmp);
     let attempt = (|| -> std::io::Result<()> {
-        let mut file = fs::File::create(&tmp)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&tmp, path)
+        fs::rename(&tmp, path)?;
+        // Best effort: make the rename itself durable.
+        #[cfg(unix)]
+        if let Ok(d) = fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+        Ok(())
     })();
     match attempt {
         Ok(()) => Ok(()),

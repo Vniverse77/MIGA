@@ -40,11 +40,15 @@
 			if (await auto.engine.setup(pass, chats)) {
 				pass = pass2 = '';
 				step = 'done';
-			} else step = 'form';
+			} else {
+				step = 'form';
+				onbusy(false);
+			}
 		} catch (e) {
 			const code = (e as { code?: string })?.code;
 			error = t(code === 'lost' ? 'prot_err_lost' : 'prot_err_io');
 			step = 'form';
+			onbusy(false);
 		}
 	}
 </script>

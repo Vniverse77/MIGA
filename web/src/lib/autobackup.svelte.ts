@@ -22,11 +22,15 @@ export function createAutoBackup(identity: () => Identity | null, snapshot: () =
 		const off = onDataSaved((what) => engine.touch(what));
 		const visible = (): void => {
 			if (document.visibilityState === 'visible') engine.resumeNow();
+			else engine.flush();
 		};
+		const leaving = (): void => engine.flush();
 		document.addEventListener('visibilitychange', visible);
+		addEventListener('pagehide', leaving);
 		return () => {
 			off();
 			document.removeEventListener('visibilitychange', visible);
+			removeEventListener('pagehide', leaving);
 			engine.stop();
 		};
 	});

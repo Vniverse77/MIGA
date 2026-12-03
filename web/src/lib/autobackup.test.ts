@@ -276,3 +276,93 @@ Deno.test('a damaged read-back is an error, not a success', async () => {
 Deno.test('passphrase minimum is the same as for manual backups', () => {
 	assert.equal(MIN_PASSPHRASE, 10);
 });
+
+Deno.test('a failed first setup forgets the place it picked; a cancelled picker forgets nothing', async () => {
+	const { state, auto } = make();
+	state.failWith = 'io';
+	await assert.rejects(auto.setup(PASS, true));
+	assert.deepEqual(state.forgotten, ['ref-1']);
+});
+
+Deno.test('a target that cannot read back still gets the in-memory file verified, and setup works', async () => {
+	const { state, auto } = make({ silent: false });
+	(auto as unknown as { deps: { target: { read(): Promise<null> } } }).deps.target.read = async () => null;
+	assert.equal(await auto.setup(PASS, true), true);
+	assert.equal((await decodeBackup(state.file!, PASS)).secret, '11'.repeat(32));
+});
+
+Deno.test('setup and changePassword wait for a running write instead of racing it', async () => {
+	const { state, auto } = make();
+	await auto.setup(PASS, true);
+	auto.start();
+	const slow = auto.run(false);
+	const change = auto.changePassword('another long passphrase');
+	await Promise.all([slow, change]);
+	assert.equal((await decodeBackup(state.file!, 'another long passphrase')).secret, '11'.repeat(32));
+	await assert.rejects(decodeBackup(state.file!, PASS));
+});
+
+Deno.test('after an io failure the retry runs by itself after the pause', async () => {
+	const { state, auto, c } = make();
+	await auto.setup(PASS, true);
+	auto.start();
+	state.failWith = 'io';
+	assert.equal(await auto.run(false), false);
+	state.failWith = null;
+	const writes = state.writes;
+	await c.advance(RETRY_MS + 1000);
+	assert.equal(state.writes, writes + 1);
+	assert.equal(auto.status().error, undefined);
+});
+
+Deno.test('a change that was not written is remembered and written at the next start', async () => {
+	const { state, auto, saved, c } = make();
+	await auto.setup(PASS, true);
+	auto.start();
+	auto.touch('data');
+	assert.equal(saved()!.dirty, true);
+	auto.stop();
+	// A new engine with the stored configuration (the app was closed before the debounce ended).
+	const fresh = new AutoBackup({
+		target: (auto as unknown as { deps: { target: never } }).deps.target,
+		identity: () => id,
+		snapshot: () => snap(),
+		load: () => saved() as never,
+		save: () => {},
+		now: c.now,
+		timers: c.timers
+	});
+	const writes = state.writes;
+	fresh.start();
+	await c.advance(11_000);
+	assert.equal(state.writes, writes + 1);
+});
+
+Deno.test('flush writes pending changes at once when the page is hidden', async () => {
+	const { state, auto } = make();
+	await auto.setup(PASS, true);
+	auto.start();
+	const writes = state.writes;
+	auto.touch('data');
+	auto.flush();
+	await new Promise((r) => setTimeout(r, 1500));
+	assert.equal(state.writes, writes + 1);
+});
+
+Deno.test('at start a truncated file is an error and is rewritten; a vanished place is an error', async () => {
+	const { state, auto, c } = make();
+	await auto.setup(PASS, true);
+	state.file = state.file!.slice(0, 60); // a write that was cut short
+	auto.start();
+	await c.advance(1000);
+	await new Promise((r) => setTimeout(r, 1500));
+	assert.equal((await decodeBackup(state.file!, PASS)).secret, '11'.repeat(32), 'rewritten at start');
+	assert.equal(auto.status().error, undefined);
+
+	const other = make();
+	await other.auto.setup(PASS, true);
+	(other.auto as unknown as { deps: { target: { check(): Promise<string> } } }).deps.target.check = async () => 'lost';
+	other.auto.start();
+	await new Promise((r) => setTimeout(r, 50));
+	assert.equal(other.auto.status().error, 'lost');
+});

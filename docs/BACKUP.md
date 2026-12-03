@@ -114,6 +114,24 @@ Instead the shell has its own small commands (`backup_pick`, `backup_write`, `ba
 and keeps the path itself; the page can never name a path. The most a compromised page can do is rewrite the remembered
 file with a backup it made, or open the save dialog again.
 
+### Limits to know
+
+- **The stored key opens every older copy made with the same salt.** Old versions of the file in a synced folder, a USB
+  drive or a cloud history are opened by the same key, and they may still contain chats that were deleted on this device
+  later. Changing the passphrase makes a new salt and key, so the copies made before the change no longer open with the
+  new passphrase (they still open with the old one: delete old copies yourself if that matters).
+- **Android writes are not atomic.** The document is truncated and rewritten in place (`"wt"`), because the Storage Access
+  Framework has no rename. A write cut short (battery, app killed) leaves a damaged file. The app reads the file back after
+  every write and again at every start; a damaged, missing or no longer permitted file shows the red state, and a damaged one is
+  rewritten at once. The older copy is not kept. A second `...-prev.miga` document was considered and left out: each
+  would need its own picker and grant. If that matters, keep the file in a folder with version history.
+- **Download mode** (Firefox, Safari) verifies the bytes it hands to the browser, but cannot see whether the browser
+  saved them. The screen says "created and checked, then handed to your browser".
+- A restore of a *different* account turns automatic backup off and asks again, so the old account's file is never
+  overwritten with the new account's data.
+- Changes that were not written yet when the app closed are remembered (a flag in the configuration) and written at the
+  next start; the page also tries to write on hide or close, best effort.
+
 ### Settings > Key backup
 
 Last successful backup time, location, size, "Include chat history" (with its size), "Back up now", "Change location",
