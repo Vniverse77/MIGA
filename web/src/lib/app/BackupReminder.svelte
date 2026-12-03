@@ -57,6 +57,7 @@
 	.rem {
 		display: flex;
 		align-items: center;
+		flex-wrap: wrap;
 		gap: 0.65rem;
 		margin: 0 0 0.6rem;
 		padding: 0.6rem 0.6rem 0.6rem 0.75rem;
@@ -81,7 +82,7 @@
 		background: color-mix(in srgb, var(--danger) 12%, var(--panel));
 	}
 	.txt {
-		flex: 1;
+		flex: 1 1 11rem;
 		min-width: 0;
 	}
 	strong {
@@ -97,6 +98,7 @@
 	}
 	button {
 		flex: none;
+		margin-left: auto;
 		min-height: 2.25rem;
 		padding: 0 0.75rem;
 		border: 0.5px solid var(--line-strong);
@@ -116,16 +118,5 @@
 	button:disabled {
 		opacity: 0.5;
 		cursor: default;
-	}
-	@media (max-width: 480px) {
-		.rem {
-			flex-wrap: wrap;
-		}
-		.txt {
-			flex-basis: calc(100% - 3rem);
-		}
-		button {
-			margin-left: auto;
-		}
 	}
 </style>

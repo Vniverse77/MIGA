@@ -38,7 +38,7 @@ export type AutoStatus = {
 	chats: boolean;
 	mode: 'silent' | 'download';
 	error?: 'lost' | 'permission' | 'io';
-	/** Download fallback only: a fresh file is due and waits for a tap. */
+	/** Download fallback only: the last file is a day old and a fresh one waits for a tap. */
 	due: boolean;
 };
 
@@ -127,7 +127,8 @@ export class AutoBackup {
 			chats: c?.chats ?? true,
 			mode: c?.mode ?? 'silent',
 			error: c?.error,
-			due: !!c && !silent && (this.dirty || this.overdue())
+			// Only the daily rule asks for a tap: a banner after every change would just be noise.
+			due: !!c && !silent && this.overdue()
 		};
 	}
 

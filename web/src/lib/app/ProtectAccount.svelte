@@ -9,7 +9,7 @@
 	import Icon from './Icon.svelte';
 	import PassphraseField from './PassphraseField.svelte';
 
-	let { auto, onskip, ondone }: { auto: AutoBackupController; onskip: () => void; ondone: () => void } = $props();
+	let { auto, onskip, ondone, onbusy }: { auto: AutoBackupController; onskip: () => void; ondone: () => void; onbusy: (on: boolean) => void } = $props();
 
 	let step = $state<'form' | 'skip' | 'working' | 'done'>('form');
 	let pass = $state('');
@@ -33,6 +33,8 @@
 		if (!ready) return;
 		error = '';
 		step = 'working';
+		// Once the first backup is kept, automatic backup counts as on and the page would close this step; hold it for the result.
+		onbusy(true);
 		try {
 			// The picker opens first (it needs this tap); then the key is derived, the file written and opened again.
 			if (await auto.engine.setup(pass, chats)) {
@@ -76,7 +78,7 @@
 				<input type="checkbox" bind:checked={chats} disabled={step !== 'form'} />
 				<span>
 					{t('prot_chats')}
-					<small>{history === null ? '' : t('prot_chats_sub', { size: sizeOf(history) })}</small>
+					<small>{history === null ? '' : history < 1024 ? t('prot_chats_none') : t('prot_chats_sub', { size: sizeOf(history) })}</small>
 				</span>
 			</label>
 			<p class="where" class:note={!silent}>

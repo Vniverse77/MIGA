@@ -239,6 +239,9 @@ Deno.test('download fallback never writes by itself: it reports a due backup ins
 	auto.touch('data');
 	await c.advance(DEBOUNCE_MS * 3);
 	assert.equal(state.writes, base);
+	assert.equal(auto.status().due, false, 'no banner after every change');
+	await c.advance(DAILY_MS + 60_000);
+	assert.equal(state.writes, base);
 	assert.equal(auto.status().due, true);
 	await auto.run(true);
 	assert.equal(state.writes, base + 1);

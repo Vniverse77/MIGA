@@ -89,7 +89,7 @@
 		<input type="checkbox" checked={s.chats} onchange={(e) => auto.engine.setChats(e.currentTarget.checked)} />
 		<span>
 			{t('prot_chats')}
-			<small>{history === null ? '' : t('prot_chats_sub', { size: sizeOf(history) })}</small>
+			<small>{history === null ? '' : history < 1024 ? t('prot_chats_none') : t('prot_chats_sub', { size: sizeOf(history) })}</small>
 		</span>
 	</label>
 	<div class="row stack">

@@ -765,12 +765,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	const auto = createAutoBackup(() => identity, backupSnapshot);
 	let protectSkipped = $state(loadAutoBackupSkip() > 0);
 	/** The full-screen "Protect your account" step: after an address was created, restored or linked, and once for existing users. */
-	const protectOpen = $derived(!!identity && ready && !auto.status.on && !protectSkipped);
+	let protectHold = $state(false);
+	const protectOpen = $derived(!!identity && ready && (protectHold || (!auto.status.on && !protectSkipped)));
 	$effect(() => {
 		if (identity && ready) auto.engine.start();
 	});
 	/** No backup and no second device: losing this device would lose the account. */
-	const needsBackup = $derived(!!identity && !backupInfo && devices.length === 0);
+	const needsBackup = $derived(!!identity && !backupInfo && !auto.status.on && devices.length === 0);
 
 	// First-run screen
 	let onboard = $state<'create' | 'link'>('create');
@@ -5206,8 +5207,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 {#if protectOpen}
 	<ProtectAccount
 		{auto}
-		onskip={() => ((protectSkipped = true), saveAutoBackupSkip(Date.now()))}
+		onbusy={(on) => (protectHold = on)}
+		onskip={() => ((protectSkipped = true), (protectHold = false), saveAutoBackupSkip(Date.now()))}
 		ondone={() => {
+			protectHold = false;
 			protectSkipped = true;
 			saveAutoBackupSkip(Date.now());
 			backedUp('file');
