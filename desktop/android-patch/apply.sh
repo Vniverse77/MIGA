@@ -32,12 +32,12 @@ if grep -q 'android:allowBackup=' "$manifest"; then
 else
   sed -i '0,/<application/s//<application android:allowBackup="false"/' "$manifest"
 fi
-for attr in 'dataExtractionRules=@xml\/miga_data_extraction_rules' 'fullBackupContent=@xml\/miga_backup_rules'; do
+for attr in 'dataExtractionRules=@xml/miga_data_extraction_rules' 'fullBackupContent=@xml/miga_backup_rules'; do
   name="${attr%%=*}"
   if grep -q "android:$name=" "$manifest"; then
-    sed -i "s/android:$name=\"[^\"]*\"/android:$name=\"${attr#*=}\"/" "$manifest"
+    sed -i "s|android:$name=\"[^\"]*\"|android:$name=\"${attr#*=}\"|" "$manifest"
   else
-    sed -i "0,/<application/s//<application android:$name=\"${attr#*=}\"/" "$manifest"
+    sed -i "0,\\|<application|s||<application android:$name=\"${attr#*=}\"|" "$manifest"
   fi
 done
 echo "patched $manifest"
