@@ -60,6 +60,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		cleanIds,
 		hexToBytes,
 		identityFromSecret,
+		newIdentity,
 		groupSafety,
 		isAddress,
 		randomId,
@@ -1669,7 +1670,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (!agreed) return;
 		saveProfile($state.snapshot(profile));
 		notice = '';
-		start(createIdentity());
+		start(createIdentity(prepared ?? undefined));
+		prepared = null;
 	}
 
 	/** On the new device: fetch the bundle that the code points to and adopt the account. */
@@ -2085,7 +2087,18 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	/** Source of the picture for an address: the shared photo when there is one, else the pixel figure. */
 	const avSrc = (address: string): string => photoUrls[address] ?? avatarUrl(address);
-	const mySrc = $derived(ownPhotoUrl || (identity ? avatarUrl(identity.address) : ''));
+	/**
+	 * First run: the key is made in memory as soon as the screen shows, so the pixel figure the person sees is the one they
+	 * get. Nothing is stored until "Create" (a new one can be rolled until then).
+	 */
+	let prepared = $state<Identity | null>(null);
+	$effect(() => {
+		if (!identity && !prepared) prepared = newIdentity();
+	});
+	function rollFigure(): void {
+		if (!identity) prepared = newIdentity();
+	}
+	const mySrc = $derived(ownPhotoUrl || avatarUrl((identity ?? prepared)?.address ?? '') || '');
 
 	function setPeerUrl(address: string, blob: Blob | null): void {
 		if (photoUrls[address]) URL.revokeObjectURL(photoUrls[address]);
@@ -4095,9 +4108,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		<input bind:value={profile.name} placeholder={t('name_unknown')} autocomplete="off" maxlength="40" />
 	</label>
 	<div class="photo-edit">
-		<span class="avatar big" aria-hidden="true"><img src={mySrc} alt="" class:px={!ownPhotoUrl} /></span>
+		<span class="avatar big" aria-hidden="true">{#if mySrc}<img src={mySrc} alt="" class:px={!ownPhotoUrl} />{/if}</span>
 		<div class="photo-actions">
 			<button type="button" class="ibtn" title={t('photo_change')} aria-label={t('photo_change')} onclick={() => photoInput?.click()}><Icon name="camera" size={18} /></button>
+			{#if !identity && !ownPhoto}
+				<button type="button" class="ibtn" title={t('figure_roll')} aria-label={t('figure_roll')} onclick={rollFigure}><Icon name="refresh" size={18} /></button>
+			{/if}
 			<input bind:this={photoInput} class="photo-file" type="file" accept="image/*" tabindex="-1" aria-hidden="true" onchange={choosePhoto} />
 			{#if ownPhoto}
 				<button type="button" class="ibtn" title={t('photo_remove')} aria-label={t('photo_remove')} onclick={removePhoto}><Icon name="trash" size={18} /></button>

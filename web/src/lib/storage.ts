@@ -99,8 +99,9 @@ export function loadIdentity(): Identity | null {
 	return null;
 }
 
-export function createIdentity(): Identity {
-	const identity = newIdentity();
+/** Saves a new identity. `prepared` is the one already shown on the first-run screen (its pixel figure), if any. */
+export function createIdentity(prepared?: Identity): Identity {
+	const identity = prepared ?? newIdentity();
 	saveIdentity(identity);
 	return identity;
 }
