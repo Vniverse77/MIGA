@@ -6,6 +6,7 @@ import { bytesToHex } from '@noble/hashes/utils';
 import type { Att } from './attach';
 import { openDb, req, tx } from './db';
 import { sniffMime } from './attach';
+import { notifyDataSaved } from './storage';
 
 /** Side of the stored and shared picture. */
 export const PHOTO_SIZE = 256;
@@ -52,7 +53,10 @@ async function del(key: string): Promise<void> {
 export const hashBytes = (bytes: Uint8Array) => bytesToHex(sha256(bytes));
 
 export const loadOwnPhoto = () => get<OwnPhoto>('photo:own');
-export const saveOwnPhoto = (p: OwnPhoto) => put('photo:own', p);
+export const saveOwnPhoto = async (p: OwnPhoto): Promise<void> => {
+	await put('photo:own', p);
+	notifyDataSaved();
+};
 export const clearOwnPhoto = () => del('photo:own');
 export const loadPeerPhoto = (address: string) => get<PeerPhoto>('photo:' + address);
 export const savePeerPhoto = (address: string, p: PeerPhoto) => put('photo:' + address, p);

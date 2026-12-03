@@ -52,7 +52,42 @@ export interface LinkPreviewFetcher {
 	image(url: string): Promise<Uint8Array>;
 }
 
+/** Why writing the automatic backup failed. `lost`: the place is gone or no longer allowed. `permission`: needs a tap. `io`: anything else. */
+export type BackupWriteCode = 'lost' | 'permission' | 'io';
+export class BackupWriteError extends Error {
+	constructor(readonly code: BackupWriteCode) {
+		super(code);
+	}
+}
+
+/** Where the backup file lives: `place` is what the person sees, `ref` what the platform needs to find it again. */
+export type BackupPlace = { place: string; ref: string };
+
+/**
+ * The file that automatic backup rewrites. The person picks it once (`pick`, from a tap); after that `write` replaces its
+ * content without asking. Nothing is uploaded: the place is on this device or on storage the person chose.
+ */
+export interface BackupTarget {
+	/** `native`: desktop shell or Android document; `handle`: browser file handle; `download`: the browser cannot write silently. */
+	readonly kind: 'native' | 'handle' | 'download';
+	/** False when every write needs a tap (download fallback). */
+	readonly silent: boolean;
+	/** Lets the person choose where the file goes. Null when they cancelled. Must be called straight from a tap. */
+	pick(name: string): Promise<BackupPlace | null>;
+	/** Replaces the file. Throws BackupWriteError. */
+	write(ref: string, name: string, bytes: Uint8Array): Promise<void>;
+	/** The file as stored, to check it after writing. Null when this target cannot read it back. */
+	read(ref: string): Promise<Uint8Array | null>;
+	check(ref: string): Promise<'ok' | 'permission' | 'lost'>;
+	/** From a tap: asks the system for the access again. */
+	resume(ref: string): Promise<boolean>;
+	/** Drops what the platform remembered (handle, permission). */
+	forget(ref: string): Promise<void>;
+}
+
 export interface Platform {
+	/** Where automatic backup writes. Absent only if a build has no way at all (it always has the download fallback). */
+	readonly backupTarget: BackupTarget;
 	/**
 	 * Android: decodes a picture the web view cannot (HEIC/HEIF, huge photos) with the system decoder and returns it as a
 	 * JPEG of at most `maxEdge` px (rotation applied, metadata dropped). Null when it cannot. Absent elsewhere.

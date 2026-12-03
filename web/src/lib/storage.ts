@@ -82,6 +82,8 @@ const KEY_NOTIFY_BANNER = 'miga.notify-banner';
 const KEY_TOMBS = 'miga.tombs';
 const KEY_HX = 'miga.hx';
 const KEY_BACKUP = 'miga.backup';
+const KEY_AUTOBACKUP = 'miga.autobackup';
+const KEY_AUTOBACKUP_SKIP = 'miga.autobackup-skip';
 
 /** What a notification shows: sender and text, sender only (default), or nothing but "New message". */
 export type NotifyMode = 'full' | 'name' | 'generic';
@@ -131,6 +133,7 @@ export function loadTypingMode(): TypingMode {
 }
 
 export function saveTypingMode(mode: TypingMode): void {
+	changed();
 	try {
 		localStorage.setItem(KEY_TYPING, mode);
 	} catch {
@@ -183,6 +186,7 @@ export function loadNotifyMode(): NotifyMode {
 }
 
 export function saveNotifyMode(mode: NotifyMode): void {
+	changed();
 	try {
 		localStorage.setItem(KEY_NOTIFY, mode);
 	} catch {
@@ -225,10 +229,12 @@ export function saveLinkPreviews(on: boolean): void {
 }
 
 export function saveReceipts(on: boolean): void {
+	changed();
 	localStorage.setItem(KEY_RECEIPTS, on ? '1' : '0');
 }
 
 export function saveProfile(profile: Profile): void {
+	changed();
 	localStorage.setItem(KEY_PROFILE, JSON.stringify(profile));
 }
 
@@ -288,6 +294,109 @@ export function saveBackupInfo(info: BackupInfo): void {
 	}
 }
 
+// ── Automatic backup (docs/BACKUP.md, autobackup.ts) ──────────────────────────────────────────
+
+/**
+ * What the device keeps so the backup file can be rewritten without asking for the password: the key derived from it
+ * (scrypt, same parameters and salt as the file header) and where the file lives. NEVER the password. The key sits next
+ * to the identity secret in the same storage, so it opens nothing that this storage does not already open.
+ */
+export type AutoBackupConfig = {
+	v: 1;
+	/** 32-byte backup key, hex. */
+	key: string;
+	/** Salt of the backup file header (16 bytes), hex. */
+	salt: string;
+	logN: number;
+	r: number;
+	p: number;
+	/** Message history goes into the file. */
+	chats: boolean;
+	/** Where the file is, as the person sees it (path, document name). */
+	place: string;
+	/** What the platform needs to find it again (Android document URI); desktop and browser keep theirs elsewhere. */
+	ref: string;
+	/** `silent`: rewritten in the background. `download`: the browser cannot, so the person is reminded to download. */
+	mode: 'silent' | 'download';
+	lastOk?: number;
+	lastSize?: number;
+	/** Why the last write failed: `lost` (location gone), `permission` (needs a tap), `io` (anything else). */
+	error?: 'lost' | 'permission' | 'io';
+	/** A change was made after the last successful write (survives a restart). */
+	dirty?: boolean;
+};
+
+const hexOf = (n: number) => new RegExp(`^[0-9a-f]{${n * 2}}$`);
+
+export function loadAutoBackup(): AutoBackupConfig | null {
+	const s = readJson<Partial<AutoBackupConfig> | null>(KEY_AUTOBACKUP, null);
+	if (!s || s.v !== 1 || typeof s.key !== 'string' || !hexOf(32).test(s.key) || typeof s.salt !== 'string' || !hexOf(16).test(s.salt)) return null;
+	const num = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi ? v : null);
+	const logN = num(s.logN, 12, 18);
+	const r = num(s.r, 1, 16);
+	const p = num(s.p, 1, 4);
+	if (logN === null || r === null || p === null) return null;
+	const time = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined);
+	return {
+		v: 1,
+		key: s.key,
+		salt: s.salt,
+		logN,
+		r,
+		p,
+		chats: s.chats !== false,
+		place: typeof s.place === 'string' ? s.place.slice(0, 500) : '',
+		ref: typeof s.ref === 'string' ? s.ref.slice(0, 2000) : '',
+		mode: s.mode === 'download' ? 'download' : 'silent',
+		lastOk: time(s.lastOk),
+		lastSize: time(s.lastSize),
+		error: s.error === 'lost' || s.error === 'permission' || s.error === 'io' ? s.error : undefined,
+		dirty: s.dirty === true ? true : undefined
+	};
+}
+
+export function saveAutoBackup(config: AutoBackupConfig | null): void {
+	try {
+		if (config) localStorage.setItem(KEY_AUTOBACKUP, JSON.stringify(config));
+		else localStorage.removeItem(KEY_AUTOBACKUP);
+	} catch {
+		// Storage can be blocked; automatic backup then stays off and the reminder shows.
+	}
+}
+
+/** When the person last chose "not now" on the protect step, or 0. */
+export function loadAutoBackupSkip(): number {
+	const n = Number(localStorage.getItem(KEY_AUTOBACKUP_SKIP));
+	return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+export function saveAutoBackupSkip(ts: number): void {
+	try {
+		localStorage.setItem(KEY_AUTOBACKUP_SKIP, String(ts));
+	} catch {
+		// The step then shows again at the next start; harmless.
+	}
+}
+
+type SavedListener = (what: 'data' | 'chats') => void;
+const savedListeners = new Set<SavedListener>();
+/** Called after any save of account data (contacts, chats, lists, settings), so automatic backup knows to run. */
+export function onDataSaved(listener: SavedListener): () => void {
+	savedListeners.add(listener);
+	return () => savedListeners.delete(listener);
+}
+/** Other stores (photo.ts) call this after they saved something a backup holds. */
+export const notifyDataSaved = (): void => changed();
+function changed(what: 'data' | 'chats' = 'data'): void {
+	for (const l of savedListeners) {
+		try {
+			l(what);
+		} catch {
+			// A listener must never break saving.
+		}
+	}
+}
+
 /** Resolves when every queued database write has been committed (before a page reload). */
 export async function flushWrites(): Promise<void> {
 	await writeQueue.catch(() => {});
@@ -319,6 +428,11 @@ export async function eraseAll(): Promise<void> {
 	db = null;
 	await deleteDb();
 	try {
+		indexedDB.deleteDatabase('miga-autobackup'); // the remembered backup file handle (platform/backup-web.ts)
+	} catch {
+		// nothing stored
+	}
+	try {
 		localStorage.removeItem('miga.gunread');
 	} catch {
 		// nothing stored
@@ -346,6 +460,8 @@ export async function eraseAll(): Promise<void> {
 		KEY_TOMBS,
 		KEY_HX,
 		KEY_BACKUP,
+		KEY_AUTOBACKUP,
+		KEY_AUTOBACKUP_SKIP,
 		RECENT_EMOJI_KEY
 	]) {
 		localStorage.removeItem(key);
@@ -509,7 +625,7 @@ export async function loadData(): Promise<AppData> {
 
 export function saveContacts(contacts: Contact[]): void {
 	if (erased) return;
-	if (!db) return void localStorage.setItem(KEY_CONTACTS, JSON.stringify(contacts));
+	if (!db) return void (localStorage.setItem(KEY_CONTACTS, JSON.stringify(contacts)), changed());
 	const next = new Map(contacts.map((c, i) => [c.address, JSON.stringify({ ...c, i })]));
 	queue(() => {
 		const puts = [...next].filter(([k, v]) => storedContacts.get(k) !== v);
@@ -519,13 +635,13 @@ export function saveContacts(contacts: Contact[]): void {
 			const s = t.objectStore('contacts');
 			for (const [, v] of puts) s.put(JSON.parse(v));
 			for (const k of dels) s.delete(k);
-		}).then(() => (storedContacts = next));
+		}).then(() => ((storedContacts = next), changed()));
 	});
 }
 
 export function saveChats(chats: Chats): void {
 	if (erased) return;
-	if (!db) return void localStorage.setItem(KEY_CHATS, JSON.stringify(chats));
+	if (!db) return void (localStorage.setItem(KEY_CHATS, JSON.stringify(chats)), changed('chats'));
 	const records = messageRecords(chats);
 	const next = new Map([...records].map(([k, r]) => [k, JSON.stringify(r)]));
 	queue(() => {
@@ -536,19 +652,20 @@ export function saveChats(chats: Chats): void {
 			const s = t.objectStore('messages');
 			for (const [k] of puts) s.put(records.get(k)!);
 			for (const k of dels) s.delete(JSON.parse(k));
-		}).then(() => (storedMessages = next));
+		}).then(() => ((storedMessages = next), changed('chats')));
 	});
 }
 
 /** Addresses whose messages are dropped on arrival. A deleted contact stays blocked. */
 export function saveBlocked(blocked: string[]): void {
 	if (erased) return;
-	if (!db) return void localStorage.setItem(KEY_BLOCKED, JSON.stringify(blocked));
+	if (!db) return void (localStorage.setItem(KEY_BLOCKED, JSON.stringify(blocked)), changed());
 	const json = JSON.stringify(blocked);
 	queue(async () => {
 		if (json === storedBlocked) return;
 		await tx(db!, ['meta'], 'readwrite', (t) => void t.objectStore('meta').put(blocked, 'blocked'));
 		storedBlocked = json;
+		changed();
 	});
 }
 
@@ -567,24 +684,26 @@ export function saveUnread(unread: Unread): void {
 /** Muted chats (addresses). */
 export function saveMuted(muted: string[]): void {
 	if (erased) return;
-	if (!db) return void localStorage.setItem(KEY_MUTED, JSON.stringify(muted));
+	if (!db) return void (localStorage.setItem(KEY_MUTED, JSON.stringify(muted)), changed());
 	const json = JSON.stringify(muted);
 	queue(async () => {
 		if (json === storedMuted) return;
 		await tx(db!, ['meta'], 'readwrite', (t) => void t.objectStore('meta').put(muted, 'muted'));
 		storedMuted = json;
+		changed();
 	});
 }
 
 /** Pinned messages and chats. */
 export function savePins(pins: PinState): void {
 	if (erased) return;
-	if (!db) return void localStorage.setItem(KEY_PINS, JSON.stringify(pins));
+	if (!db) return void (localStorage.setItem(KEY_PINS, JSON.stringify(pins)), changed());
 	const json = JSON.stringify(pins);
 	queue(async () => {
 		if (json === storedPins) return;
 		await tx(db!, ['meta'], 'readwrite', (t) => void t.objectStore('meta').put(pins, 'pins'));
 		storedPins = json;
+		changed();
 	});
 }
 

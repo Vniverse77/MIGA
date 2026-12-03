@@ -3,6 +3,7 @@
 import type { Platform } from './types';
 import { browserDownload } from './download';
 import { webNotifier } from './webnotify';
+import { browserBackupTarget } from './backup-web';
 
 export const platform: Platform = {
 	target: 'web',
@@ -15,6 +16,7 @@ export const platform: Platform = {
 	openExternal: (url) => void window.open(url, '_blank', 'noopener,noreferrer'),
 	setupWindow: () => {},
 	saveFile: browserDownload,
+	backupTarget: browserBackupTarget,
 	// Chrome on Android only; other browsers have no vibration API and ignore the call.
 	haptic: () => void navigator.vibrate?.(12)
 };

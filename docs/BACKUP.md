@@ -47,6 +47,97 @@ offset  size  field
   carries the compact form.
 - Files are named `miga-backup-YYYY-MM-DD.miga`.
 
+## Automatic backup
+
+A backup that has to be remembered gets forgotten, so MIGA makes the first one as part of getting an account, and keeps
+it up to date afterwards. This is a **scheduling and storage layer only**: the file is the normal backup container above
+(same format, same scrypt parameters, same kind of salt), and the normal Restore dialog opens it with the passphrase.
+Nothing in the container, the key derivation or the encrypt/decrypt paths changed.
+
+### The "Protect your account" step
+
+- Shown right after an address is created, and once as a full-screen dialog for every existing account that has no
+  automatic backup (this also covers an account that was just restored or linked: the page reloads or starts and finds no
+  automatic backup yet).
+- The person sets a passphrase (same rules as manual backups: at least 10 characters, a repeat field, a strength hint),
+  decides whether the chat history is included (default on, the size is shown) and **picks where the file goes**. The first
+  backup is written at once and read back: it is opened again exactly the way Restore would, with the passphrase typed a
+  moment ago, and must hold this account's key. Only then is anything remembered. A failed first write leaves nothing half set up.
+- "Skip for now" is secondary and ends in a warning screen. Skipping keeps a persistent reminder card at the top of the chat
+  list until a backup exists. When automatic backup is on but failing, the card turns into a red error banner.
+
+### What is stored, and why that does not lower security
+
+The passphrase is never stored. When it is set, scrypt runs once and the **derived 32-byte key plus the file's salt and the
+KDF parameters** are kept in the device storage next to the identity secret (`miga.autobackup`, removed by "Erase this
+device"). Each rewrite builds the same container with that key and a **fresh random 24-byte nonce**, so no nonce is ever
+reused; the salt stays the same (it is only an input to the KDF).
+
+Why this is not weaker than before:
+
+- The identity secret, the thing the file protects, is already in the same storage in the clear. Anyone who can read the
+  stored key can read the identity itself, so the key gives them nothing new on this device.
+- The file stored somewhere else (USB drive, synced folder, another machine) is still protected by the passphrase: the key
+  cannot be recomputed from the file, and an attacker who has only the file has to guess the passphrase through scrypt as before.
+- What the stored key does allow is writing a valid backup file, which is exactly what this feature does on purpose.
+- The one real difference to a passphrase typed each time is on a compromised or unlocked device: malware that can read this
+  storage already has the identity, the chats and the keys of every conversation. Nothing the backup key adds is out of its reach.
+
+Changing the passphrase derives a new key with a new salt, rewrites the file at once and drops the old key (the buffer is
+zeroed when it is replaced). Older copies of the file still open with the old passphrase; that is inherent to files that
+were already handed out. Keys are never logged. The backup never includes ratchet or session state: there is none today,
+and if message encryption ever gets some, it must stay out of the backup (a backup restored on a second device would
+reuse it).
+
+### When it runs
+
+- A change to contacts, groups and lists, profile, settings, verification flags or (if included) chats starts a timer. The
+  file is rewritten after **30 s without further changes**, and never later than **5 minutes** after the first unsaved change
+  even in a busy chat.
+- At least once every **24 hours** while the app runs, and a little after start if the last backup is older than that.
+- After a failure it tries again after 5 minutes; a missing browser permission is not retried in a loop, it waits for a tap.
+- One write at a time; changes during a write cause one more write afterwards. After each write the file is read back and opened
+  with the stored key. If that fails, the state is an error, not a success.
+
+### Platforms
+
+| Platform | Where the file goes | Silent rewrite | If the place is gone |
+| --- | --- | --- | --- |
+| Desktop app (Tauri) | native save dialog; the shell remembers the path (`backup-target.json` in the app config folder) and writes only there, temp file + rename in the same folder | yes, also after restarts | folder missing (drive pulled): red state, "Choose location" |
+| Android app | system "create document" screen (Storage Access Framework); persisted read/write grant; `openOutputStream(uri, "wt")` | yes | grant revoked or document deleted: red state, "Choose location" |
+| Chrome, Edge, other Chromium | File System Access API; the file handle is kept in IndexedDB | yes while the permission holds. After a browser restart the permission is usually `prompt`: a one-tap "Resume automatic backup" appears (the browser only allows asking from a tap) | handle gone or not found: red state, "Choose location" |
+| Firefox, Safari | no way to write to a chosen file | no. The same passphrase-derived key makes the file; the page says so plainly and shows a "Download backup" reminder once a day | not applicable |
+
+The desktop shell does not use the dialog and fs plugins from the page for this: the dialog adds the picked path to the fs
+scope for the running session only, so a page could not write again after a restart without opening the dialog again.
+Instead the shell has its own small commands (`backup_pick`, `backup_write`, `backup_read`, `backup_check`, `backup_forget`)
+and keeps the path itself; the page can never name a path. The most a compromised page can do is rewrite the remembered
+file with a backup it made, or open the save dialog again.
+
+### Limits to know
+
+- **The stored key opens every older copy made with the same salt.** Old versions of the file in a synced folder, a USB
+  drive or a cloud history are opened by the same key, and they may still contain chats that were deleted on this device
+  later. Changing the passphrase makes a new salt and key, so the copies made before the change no longer open with the
+  new passphrase (they still open with the old one: delete old copies yourself if that matters).
+- **Android writes are not atomic.** The document is truncated and rewritten in place (`"wt"`), because the Storage Access
+  Framework has no rename. A write cut short (battery, app killed) leaves a damaged file. The app reads the file back after
+  every write and again at every start; a damaged, missing or no longer permitted file shows the red state, and a damaged one is
+  rewritten at once. The older copy is not kept. A second `...-prev.miga` document was considered and left out: each
+  would need its own picker and grant. If that matters, keep the file in a folder with version history.
+- **Download mode** (Firefox, Safari) verifies the bytes it hands to the browser, but cannot see whether the browser
+  saved them. The screen says "created and checked, then handed to your browser".
+- A restore of a *different* account turns automatic backup off and asks again, so the old account's file is never
+  overwritten with the new account's data.
+- Changes that were not written yet when the app closed are remembered (a flag in the configuration) and written at the
+  next start; the page also tries to write on hide or close, best effort.
+
+### Settings > Key backup
+
+Last successful backup time, location, size, "Include chat history" (with its size), "Back up now", "Change location",
+"Change passphrase", "Turn off automatic backup" (the file stays where it is, the stored key is removed) and a red error
+state when the last write failed. Manual "Create backup" and "Restore from backup" are unchanged.
+
 ## Versioning
 
 The version byte is checked first. A file with a newer version, or an unknown KDF id, is refused with an
