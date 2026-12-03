@@ -135,12 +135,31 @@ func env(key, fallback string) string {
 	return fallback
 }
 
+// staticCSP is the Content Security Policy header for the static site and web app. It carries what a <meta> policy
+// cannot (frame-ancestors) and repeats the rest of the policy that SvelteKit already embeds in every prerendered page
+// (web/vite.config.ts). script-src is deliberately NOT here: SvelteKit pins the one inline bootstrap script of each page by
+// hash inside that page's <meta> policy, the hash differs per page and per build, and a browser enforces header and meta
+// together, so the page's own policy supplies the strict script-src (no unsafe-inline, no unsafe-eval).
+// host is the request host: the web app talks to the relay on its own origin (wss://host/ws).
+var hostOK = regexp.MustCompile(`^[A-Za-z0-9.-]+(:[0-9]{1,5})?$`)
+
+func staticCSP(host string) string {
+	connect := "'self'"
+	if hostOK.MatchString(host) {
+		connect += " wss://" + host
+	}
+	return "frame-ancestors 'none'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; " +
+		"connect-src " + connect + "; img-src 'self' blob: data:; media-src 'self' blob: data:; font-src 'self' data:; " +
+		"worker-src 'self' blob:; manifest-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'"
+}
+
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
+		h.Set("Content-Security-Policy", staticCSP(r.Host))
 		next.ServeHTTP(w, r)
 	})
 }

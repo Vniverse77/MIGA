@@ -24,6 +24,22 @@ if ! grep -q MigaService "$manifest"; then
   sed -i "0,\\|<uses-permission|s||${perms}    <uses-permission|" "$manifest"
   sed -i 's#</application>#    <service android:name=".MigaService" android:exported="false" android:foregroundServiceType="remoteMessaging" />\n    </application>#' "$manifest"
 fi
+# No Android backup of app data (adb backup, Auto Backup to Google, device transfer): the account key and the chats
+# live in the app's storage and the owner's own encrypted backup file is the only supported copy (docs/BACKUP.md).
+# The two rule files come from res/xml (copied below); they exclude everything for API levels that ignore allowBackup.
+if grep -q 'android:allowBackup=' "$manifest"; then
+  sed -i 's/android:allowBackup="[^"]*"/android:allowBackup="false"/' "$manifest"
+else
+  sed -i '0,/<application/s//<application android:allowBackup="false"/' "$manifest"
+fi
+for attr in 'dataExtractionRules=@xml\/miga_data_extraction_rules' 'fullBackupContent=@xml\/miga_backup_rules'; do
+  name="${attr%%=*}"
+  if grep -q "android:$name=" "$manifest"; then
+    sed -i "s/android:$name=\"[^\"]*\"/android:$name=\"${attr#*=}\"/" "$manifest"
+  else
+    sed -i "0,/<application/s//<application android:$name=\"${attr#*=}\"/" "$manifest"
+  fi
+done
 echo "patched $manifest"
 # Launcher icon: adaptive icon (background + foreground + monochrome for themed icons) and legacy PNG fallbacks.
 resdir="$here/../src-tauri/gen/android/app/src/main/res"

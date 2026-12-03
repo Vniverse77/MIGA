@@ -174,3 +174,28 @@ func TestEphemeralSeparateRateLimit(t *testing.T) {
 		t.Fatalf("queued %d", n)
 	}
 }
+
+func TestSecurityHeadersCSP(t *testing.T) {
+	h := securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	for _, c := range []struct{ host, want, not string }{
+		{"miga.vniverse77.com", "connect-src 'self' wss://miga.vniverse77.com;", ""},
+		{"127.0.0.1:8787", "wss://127.0.0.1:8787;", ""},
+		{"evil.example; script-src *", "connect-src 'self';", "script-src *"},
+	} {
+		req := httptest.NewRequest("GET", "/", nil)
+		req.Host = c.host
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		csp := rec.Header().Get("Content-Security-Policy")
+		if !strings.Contains(csp, "frame-ancestors 'none'") || !strings.Contains(csp, c.want) {
+			t.Fatalf("host %q: csp %q", c.host, csp)
+		}
+		// default-src and script-src must stay out of the header: the per-page <meta> policy carries the script hash.
+		if strings.Contains(csp, "default-src") || strings.Contains(csp, "script-src") || strings.Contains(csp, "unsafe-eval") || (c.not != "" && strings.Contains(csp, c.not)) {
+			t.Fatalf("host %q: unexpected directive in %q", c.host, csp)
+		}
+		if rec.Header().Get("X-Frame-Options") != "DENY" {
+			t.Fatal("X-Frame-Options missing")
+		}
+	}
+}
