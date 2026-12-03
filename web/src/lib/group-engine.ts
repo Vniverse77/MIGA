@@ -16,6 +16,8 @@ export type GroupTransport = {
 	send(to: string, id: string, body: string): boolean;
 	/** Ephemeral frame, online members only, never queued. */
 	sendLive(to: string, body: string): boolean;
+	/** Optional: false while the relay connection is down, so nothing is sealed (sealing advances the send counter). */
+	ready?(): boolean;
 	/** Copy to my other devices (the host seals it with the account sync key). */
 	syncAll(message: GroupSync): void;
 };
@@ -152,6 +154,7 @@ export class GroupEngine {
 			return;
 		}
 		if (step !== 'send') return;
+		if (this.d.transport.ready && !this.d.transport.ready()) return;
 		const body = encryptGroup(this.d.me, item.to, item.wid, item.payload, item.pow);
 		if (this.d.transport.send(item.to, item.wid, body)) this.track.set(item.wid, afterSend(this.track.get(item.wid), now));
 	}
@@ -453,6 +456,7 @@ export class GroupEngine {
 		const rec = this.groups.get(gid);
 		if (!rec || rec.status !== 'active') return 0;
 		let n = 0;
+		if (this.d.transport.ready && !this.d.transport.ready()) return 0;
 		for (const to of this.recipients(gid)) {
 			const body = encryptGroupLive(this.d.me, to, { g: { gid, epoch: rec.state.epoch, t, ...fields } });
 			if (this.d.transport.sendLive(to, body)) n++;
@@ -475,8 +479,10 @@ export class GroupEngine {
 	}
 
 	/** True when `addr` is an active member of one of my active groups (it may send me ephemeral frames). */
-	knows(addr: string): boolean {
-		for (const rec of this.groups.values()) if (rec.status === 'active' && this.fromMember(rec, addr)) return true;
+	knows(addr: string, invited = false): boolean {
+		for (const rec of this.groups.values()) {
+			if ((rec.status === 'active' || (invited && rec.status === 'invited')) && this.fromMember(rec, addr)) return true;
+		}
 		return false;
 	}
 

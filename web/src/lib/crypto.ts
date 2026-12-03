@@ -164,13 +164,13 @@ export function encrypt(
 	pow?: Pow,
 	prev?: Preview
 ): string {
-	const build = (opts: { dupCaption: boolean; prev: 'full' | 'noimg' | 'none' }) => {
+	const build = (opts: { dupCaption: boolean; prev: 'full' | 'noimg' | 'none'; thumb: boolean }) => {
 		// With an attachment, `text` is the old-client fallback and `cap` the real caption.
 		const wire = att
 			? {
 					text: text && opts.dupCaption ? `${text}\n${ATT_PLACEHOLDER}` : ATT_PLACEHOLDER,
 					cap: text,
-					att: { ...att, del: undefined }
+					att: { ...att, del: undefined, ...(opts.thumb ? {} : { thumb: '' }) }
 				}
 			: { text };
 		const p =
@@ -189,14 +189,19 @@ export function encrypt(
 		};
 	};
 	// The relay refuses bodies over MAX_BODY. Optional extras go first when a message would not fit: the old-client copy of an
-	// attachment caption (it travels twice), then the preview image, then the preview.
+	// attachment caption (it travels twice), then the preview image, then the preview, then the attachment thumbnail.
 	const ladder = [
-		{ dupCaption: true, prev: 'full' },
-		{ dupCaption: false, prev: 'full' },
-		{ dupCaption: false, prev: 'noimg' },
-		{ dupCaption: false, prev: 'none' }
+		{ dupCaption: true, prev: 'full', thumb: true },
+		{ dupCaption: false, prev: 'full', thumb: true },
+		{ dupCaption: false, prev: 'noimg', thumb: true },
+		{ dupCaption: false, prev: 'none', thumb: true },
+		{ dupCaption: false, prev: 'none', thumb: false }
 	] as const;
-	const fields = ladder.map(build).find((f) => fitsRelay(f)) ?? build(ladder[ladder.length - 1]);
+	let fields = build(ladder[0]);
+	for (const rung of ladder) {
+		fields = build(rung); // built one at a time, only as far as needed
+		if (fitsRelay(fields)) break;
+	}
 	return seal(id, peer, msgId, fields);
 }
 
@@ -389,7 +394,7 @@ function seal(id: Identity, peer: string, msgId: string | null, fields: object):
 	const seq = msgId === null ? undefined : nextSeq(st);
 	const body = sealV1(
 		sharedKey(id, peer),
-		JSON.stringify({ v: 1, id: msgId ?? '', ...(seq ? { seq, dev: wire.devTag() } : {}), caps: CAPS, ...fields }),
+		JSON.stringify({ v: 1, id: msgId ?? '', ...(seq ? { seq, dev: wire.devTag(id.address) } : {}), caps: CAPS, ...fields }),
 		id.address,
 		peer,
 		msgId ?? '',
@@ -460,17 +465,21 @@ function open(id: Identity, peer: string, body: string, msgId: string | null): O
 			if (parsed?.v !== 1 || parsed.id !== aadId) return { plain: null };
 			if (msgId !== null) {
 				if (typeof parsed.dev !== 'string' || !DEV_TAG.test(parsed.dev)) return { plain: null };
+				// A malformed counter is garbage, not a replay: no replay flag, so nobody acknowledges it.
+				if (!Number.isSafeInteger(parsed.seq) || (parsed.seq as number) <= 0) return { plain: null };
 				if (!isFresh(st, parsed.dev, msgId, parsed.seq as number)) return { plain: null, replay: true };
 			}
 			v1 = true;
 		} else {
-			if (st.min >= 1) return { plain: null, downgrade: true };
 			const raw = fromBase64(body);
 			const opened = xchacha20poly1305(sharedKey(id, peer), raw.subarray(0, NONCE)).decrypt(raw.subarray(NONCE));
 			parsed = JSON.parse(new TextDecoder().decode(opened));
 			if (parsed?.v !== 0) return { plain: null };
 			// v0 has no direction binding: a relay can bounce our own message back. New clients name the sender inside.
 			if (parsed.f !== undefined && parsed.f !== peer) return { plain: null };
+			// No downgrade. Only a body that authenticated AND names the peer counts as "the peer sent v0": this is the one
+			// signal that may make us send a capabilities ping, so nothing unauthenticated can trigger it.
+			if (st.min >= 1) return { plain: null, downgrade: parsed.f === peer };
 		}
 		const plain = parsePlain(parsed);
 		if (!plain) return { plain: null };

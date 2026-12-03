@@ -25,13 +25,19 @@ export type PeerWire = {
 	sent: number;
 	/** Replay windows by the peer's device tag. */
 	devs: Record<string, DevWindow>;
+	/**
+	 * Highest seq of any device window that was dropped (least recently used beyond DEVS_MAX). A device tag we do not know
+	 * must beat it: recorded messages of an evicted device can then never come back, while a fresh install (its seqs follow
+	 * the clock) passes.
+	 */
+	evictedFloor: number;
 	/** The peer advertised `caps: ["e1"]`, so we may send v1 to it. */
 	e1: boolean;
 	/** 1 once a v1 message of this peer was accepted: v0 from it is refused from then on (no downgrade). */
 	min: 0 | 1;
 };
 
-export const freshPeerWire = (): PeerWire => ({ sent: 0, devs: {}, e1: false, min: 0 });
+export const freshPeerWire = (): PeerWire => ({ sent: 0, devs: {}, evictedFloor: 0, e1: false, min: 0 });
 
 /** Store keyed by (my account address, peer address). */
 export interface WireStore {
@@ -41,7 +47,7 @@ export interface WireStore {
 	/** Synchronous write: used when a v1 message is accepted, so the replay window is durable before the message is stored. */
 	putNow(me: string, peer: string, state: PeerWire): void;
 	/** This install's random tag (8 bytes as 16 hex characters), stable across restarts. */
-	devTag(): string;
+	devTag(me: string): string;
 }
 
 export const DEV_TAG = /^[0-9a-f]{16}$/;
@@ -59,7 +65,7 @@ export class MemoryWireStore implements WireStore {
 		this.map.set(me + peer, state);
 	}
 	putNow = this.put;
-	devTag(): string {
+	devTag(_me: string): string {
 		return this.tag;
 	}
 }
@@ -84,7 +90,7 @@ export function nextSeq(st: PeerWire, now = Date.now()): number {
 export function isFresh(st: PeerWire, dev: string, id: string, seq: number): boolean {
 	if (!Number.isSafeInteger(seq) || seq <= 0) return false;
 	const w = st.devs[dev];
-	if (!w) return true;
+	if (!w) return seq > st.evictedFloor;
 	if (seq <= w.floor) return false;
 	return !w.seen.some(([i]) => i === id);
 }
@@ -105,7 +111,11 @@ function evict(st: PeerWire): void {
 	const tags = Object.keys(st.devs);
 	if (tags.length <= DEVS_MAX) return;
 	tags.sort((a, b) => st.devs[a].t - st.devs[b].t);
-	for (const tag of tags.slice(0, tags.length - DEVS_MAX)) delete st.devs[tag];
+	for (const tag of tags.slice(0, tags.length - DEVS_MAX)) {
+		const w = st.devs[tag];
+		st.evictedFloor = Math.max(st.evictedFloor, w.floor, ...w.seen.map(([, q]) => q));
+		delete st.devs[tag];
+	}
 }
 
 /** Records an accepted message; the oldest entries leave the window and raise that device's floor. */
@@ -120,6 +130,7 @@ export function remember(st: PeerWire, dev: string, id: string, seq: number, now
 /** Merges another copy of the same peer's state into `into` (two tabs): union of seen, max of floor/sent/min/t, OR of e1. */
 export function mergeInto(into: PeerWire, other: PeerWire): void {
 	into.sent = Math.max(into.sent, other.sent);
+	into.evictedFloor = Math.max(into.evictedFloor, other.evictedFloor ?? 0);
 	into.e1 ||= other.e1;
 	into.min = Math.max(into.min, other.min) as 0 | 1;
 	for (const [tag, o] of Object.entries(other.devs)) {
@@ -138,22 +149,32 @@ export function mergeInto(into: PeerWire, other: PeerWire): void {
 const PREFIX = 'miga.wire.';
 // One key per (account, peer): a different account restored into the same browser never inherits another's state.
 
-const KEY_DEV = 'miga.wiredev';
+/** The device tag is per account: `miga.wiredev.<me>`. */
+const KEY_DEV = 'miga.wiredev.';
 
 export function cleanPeerWire(value: unknown): PeerWire {
 	const v = (value ?? {}) as Partial<PeerWire>;
 	const n = (x: unknown) => (Number.isSafeInteger(x) && (x as number) > 0 ? (x as number) : 0);
-	const devs: Record<string, DevWindow> = {};
-	for (const [tag, raw] of Object.entries((v.devs ?? {}) as Record<string, Partial<DevWindow>>).slice(0, DEVS_MAX)) {
-		if (!DEV_TAG.test(tag) || !raw) continue;
+	const out: PeerWire = {
+		sent: n(v.sent),
+		devs: {},
+		evictedFloor: n(v.evictedFloor),
+		min: v.min === 1 ? 1 : 0,
+		e1: v.e1 === true || v.min === 1 // a peer whose v1 we accepted speaks e1
+	};
+	const raws = typeof v.devs === 'object' && v.devs ? Object.entries(v.devs as Record<string, Partial<DevWindow>>) : [];
+	// Validate every entry (bounded), most recently used first, then let the normal eviction drop the surplus into evictedFloor.
+	for (const [tag, raw] of raws.slice(0, 256)) {
+		if (!DEV_TAG.test(tag) || !raw || typeof raw !== 'object') continue;
 		const seen = Array.isArray(raw.seen)
 			? raw.seen.filter((e): e is [string, number] => Array.isArray(e) && typeof e[0] === 'string' && Number.isSafeInteger(e[1]))
 			: [];
 		const w = { floor: n(raw.floor), seen, t: n(raw.t) };
 		trim(w); // an oversized stored list evicts its lowest seqs into the floor
-		devs[tag] = w;
+		out.devs[tag] = w;
 	}
-	return { sent: n(v.sent), devs, e1: v.e1 === true, min: v.min === 1 ? 1 : 0 };
+	evict(out);
+	return out;
 }
 
 /**
@@ -165,7 +186,7 @@ export class LocalWireStore implements WireStore {
 	private cache = new Map<string, PeerWire>();
 	private dirty = new Set<string>();
 	private timer: ReturnType<typeof setTimeout> | undefined;
-	private tag = '';
+	private tags = new Map<string, string>();
 
 	constructor() {
 		try {
@@ -175,8 +196,16 @@ export class LocalWireStore implements WireStore {
 			});
 			globalThis.addEventListener?.('storage', (e) => {
 				const ev = e as StorageEvent;
-				if (!ev.key?.startsWith(PREFIX) || !ev.newValue) return;
-				const cached = this.cache.get(ev.key.slice(PREFIX.length));
+				if (ev.key === null) return this.discard(); // another tab cleared all storage: never write our cache back
+				if (ev.key.startsWith(KEY_DEV)) return void (ev.newValue === null && (this.tags.clear()));
+				if (!ev.key.startsWith(PREFIX)) return;
+				const k = ev.key.slice(PREFIX.length);
+				if (ev.newValue === null) {
+					this.cache.delete(k); // erased elsewhere (account erase): drop, do not resurrect
+					this.dirty.delete(k);
+					return;
+				}
+				const cached = this.cache.get(k);
 				try {
 					if (cached) mergeInto(cached, cleanPeerWire(JSON.parse(ev.newValue)));
 				} catch {
@@ -210,16 +239,23 @@ export class LocalWireStore implements WireStore {
 		return s;
 	}
 
+	/** Adopts `state`, merged with what is already cached (never replaces newer in-memory knowledge). */
+	private adopt(k: string, state: PeerWire): void {
+		const old = this.cache.get(k);
+		if (old && old !== state) mergeInto(state, old);
+		this.cache.set(k, state);
+	}
+
 	put(me: string, peer: string, state: PeerWire): void {
 		const k = `${me}.${peer}`;
-		this.cache.set(k, state);
+		this.adopt(k, state);
 		this.dirty.add(k);
 		this.timer ??= setTimeout(() => this.flush(), 200);
 	}
 
 	putNow(me: string, peer: string, state: PeerWire): void {
 		const k = `${me}.${peer}`;
-		this.cache.set(k, state);
+		this.adopt(k, state);
 		this.write(k);
 	}
 
@@ -236,21 +272,26 @@ export class LocalWireStore implements WireStore {
 		this.dirty.delete(k);
 	}
 
-	devTag(): string {
-		if (this.tag) return this.tag;
+	devTag(me: string): string {
+		const have = this.tags.get(me);
+		if (have) return have;
+		let tag = '';
 		try {
-			const stored = localStorage.getItem(KEY_DEV);
-			if (stored && DEV_TAG.test(stored)) return (this.tag = stored);
+			const stored = localStorage.getItem(KEY_DEV + me);
+			if (stored && DEV_TAG.test(stored)) tag = stored;
 		} catch {
 			// fall through to a fresh tag
 		}
-		this.tag = randomTag();
-		try {
-			localStorage.setItem(KEY_DEV, this.tag);
-		} catch {
-			// a tag that is not persisted only costs a new window next start
+		if (!tag) {
+			tag = randomTag();
+			try {
+				localStorage.setItem(KEY_DEV + me, tag);
+			} catch {
+				// a tag that is not persisted only costs a new window next start
+			}
 		}
-		return this.tag;
+		this.tags.set(me, tag);
+		return tag;
 	}
 
 	/** Drops pending writes and the cache (account erase). */
@@ -259,7 +300,7 @@ export class LocalWireStore implements WireStore {
 		this.timer = undefined;
 		this.dirty.clear();
 		this.cache.clear();
-		this.tag = '';
+		this.tags.clear();
 	}
 
 	flush(): void {
@@ -279,7 +320,7 @@ export function localWireStore(): LocalWireStore {
 export function eraseWireState(): void {
 	local?.discard();
 	try {
-		for (const key of Object.keys(localStorage)) if (key.startsWith(PREFIX) || key === KEY_DEV) localStorage.removeItem(key);
+		for (const key of Object.keys(localStorage)) if (key.startsWith(PREFIX) || key.startsWith(KEY_DEV)) localStorage.removeItem(key);
 	} catch {
 		// nothing stored
 	}

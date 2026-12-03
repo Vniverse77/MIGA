@@ -650,3 +650,28 @@ Deno.test('Ed25519 sanity: the admin address is the verification key', () => {
 	assert(ed25519.verify(sig, utf8ToBytes('x'), hexToBytes(a.address)));
 	assertEquals(bytesToHex(sig).length, 128);
 });
+
+Deno.test('knows(): a pending invite counts only when asked for; active members always', async () => {
+	const net = new Net();
+	const [a, b] = ['Test Alpha', 'Test Bravo'].map((n) => net.client(n));
+	const pow = solveSync(a.address, b.address, powDay());
+	await a.engine.create('Test Group', [b.address], { [b.address]: pow });
+	await net.pump();
+	assertEquals(a.engine.knows(b.address), true); // a member of my active group (listed, whether or not accepted yet)
+	assertEquals(b.engine.knows(a.address), false); // invited, not active
+	assertEquals(b.engine.knows(a.address, true), true);
+	assertEquals(b.engine.knows(net.client('Test Stranger').address, true), false);
+});
+
+Deno.test('nothing is sealed while the relay is down (the send counter does not move)', async () => {
+	const net = new Net();
+	const [a, b] = ['Test Alpha', 'Test Bravo'].map((n) => net.client(n));
+	const pow = solveSync(a.address, b.address, powDay());
+	await a.engine.create('Test Group', [b.address], { [b.address]: pow });
+	await net.pump();
+	(a.engine as unknown as { d: { transport: { ready?: () => boolean } } }).d.transport.ready = () => false;
+	const before = net.queue.length;
+	a.engine.resendPending(Date.now() + 5000);
+	assertEquals(net.queue.length, before);
+	assertEquals(a.engine.sendTyping([...a.engine.list()][0].state.id, true), 0);
+});

@@ -506,8 +506,19 @@ Deno.test('worst-case message stays under the relay body limit (24000 chars)', (
 	const worst = encrypt(a, b.address, id, euro, 'n'.repeat(40), reply, undefined, undefined, prev);
 	assert(worst.length <= 24000, 'text + reply + preview: ' + worst.length);
 	// An attachment caption travels twice (placeholder text and `cap`): 2000 euro signs is the most that fits.
-	const captioned = encrypt(a, b.address, randomId(), '\u20ac'.repeat(3000), 'n'.repeat(40), reply, undefined, { ...att, thumb });
+	const cid = randomId();
+	const caption = '\u20ac'.repeat(3000);
+	const captioned = encrypt(a, b.address, cid, caption, 'n'.repeat(40), reply, { ...att, thumb });
 	assert(captioned.length <= 24000, 'caption + thumb: ' + captioned.length);
+	// What is dropped to fit is only the old-client copy; caption, attachment and thumbnail arrive intact.
+	const got = decrypt(b, a.address, captioned, cid)!;
+	assertEquals(got.text, caption);
+	assertEquals(got.att?.blob, att.blob);
+	assertEquals(got.att?.thumb, thumb);
+	// A normal captioned photo keeps the old-client placeholder text.
+	const small = randomId();
+	const raw = encrypt(a, b.address, small, 'hi', undefined, undefined, { ...att, thumb });
+	assertEquals(decrypt(b, a.address, raw, small)?.text, 'hi');
 });
 
 // ── Review fixes, round 2 ────────────────────────────────────────────────────────────────
@@ -537,7 +548,7 @@ Deno.test('seq boundaries and malformed envelopes are rejected', () => {
 	fresh();
 	const { from: a, to: b } = negotiate();
 	const key = sharedKey(a, b.address);
-	const dev = wireStore().devTag();
+	const dev = wireStore().devTag(a.address);
 	const mk = (seq: unknown, id: string) => sealV1(key, JSON.stringify({ v: 1, id, seq, dev, text: 'x', ts: 1 }), a.address, b.address, id);
 	for (const [i, seq] of [0, -5, 1.5, '7', null, Number.MAX_SAFE_INTEGER + 2].entries()) {
 		assertEquals(decrypt(b, a.address, mk(seq, 'bad' + i), 'bad' + i), null);
@@ -627,4 +638,121 @@ Deno.test('deferred commit: nothing is stored until admission, and a stranger le
 
 Deno.test('the app store is a singleton', () => {
 	assert(localWireStore() === localWireStore());
+});
+
+// ── Review fixes, round 3 ────────────────────────────────────────────────────────────────
+
+Deno.test('downgrade is only reported for a v0 body that authenticates as the peer (no pre-AEAD signal)', () => {
+	fresh();
+	const { from: a, to: b } = negotiate();
+	// a holds min=1 for b. Garbage, a body for someone else, and a v0 without the sender field: no signal.
+	assertEquals(decryptResult(a, b.address, 'x', 'g1'), { plain: null });
+	assertEquals(decryptResult(a, b.address, toBase64(new Uint8Array(80)), 'g2'), { plain: null });
+	const key = sharedKey(b, a.address);
+	assertEquals(decryptResult(a, b.address, sealV0(key, JSON.stringify({ v: 0, text: 'x', ts: 1 })), 'g3').downgrade, false);
+	assertEquals(decryptResult(a, b.address, sealV0(key, JSON.stringify({ v: 0, text: 'x', ts: 1, f: a.address })), 'g4'), { plain: null });
+	// the real thing: authenticated and naming the peer
+	assertEquals(decryptResult(a, b.address, sealV0(key, JSON.stringify({ v: 0, text: 'x', ts: 1, f: b.address })), 'g5').downgrade, true);
+});
+
+Deno.test('malformed seq is garbage, not a replay (no replay flag, so nothing is acknowledged)', () => {
+	fresh();
+	const { from: a, to: b } = negotiate();
+	const key = sharedKey(a, b.address);
+	const dev = wireStore().devTag(a.address);
+	for (const [i, seq] of [0, -1, 2.5, '9', null, Number.MAX_SAFE_INTEGER + 2].entries()) {
+		const id = 'sq' + i;
+		const body = sealV1(key, JSON.stringify({ v: 1, id, seq, dev, text: 'x', ts: 1 }), a.address, b.address, id);
+		assertEquals(decryptResult(b, a.address, body, id), { plain: null });
+	}
+});
+
+Deno.test('device eviction keeps a floor: recorded messages of an evicted device stay rejected, a fresh install passes', () => {
+	fresh();
+	const { from: a, to: b } = negotiate();
+	const key = sharedKey(a, b.address);
+	const tag = (i: number) => (i + 0x2000).toString(16).padStart(16, '0');
+	const old: { id: string; body: string }[] = [];
+	// DEVS_MAX + 3 different installs write one message each, oldest first, with strictly increasing "last use".
+	const realNow = Date.now;
+	try {
+		for (let i = 0; i < DEVS_MAX + 3; i++) {
+			Date.now = () => realNow() + i * 1000;
+			const id = 'dv' + i;
+			const body = sealV1(key, JSON.stringify({ v: 1, id, seq: realNow() + i * 1000, dev: tag(i), text: 'x', ts: 1 }), a.address, b.address, id);
+			old.push({ id, body });
+			assertEquals(decrypt(b, a.address, body, id)?.text, 'x');
+		}
+		Date.now = realNow;
+		const st = wireStore().get(b.address, a.address);
+		assertEquals(Object.keys(st.devs).length, DEVS_MAX);
+		assert(st.evictedFloor > 0);
+		// the first device's window is gone, yet its recorded message is still a replay
+		assertEquals(decryptResult(b, a.address, old[0].body, old[0].id), { plain: null, replay: true });
+		// a brand-new install (seq follows the clock, far above the evicted ones) is accepted
+		const fresh2 = sealV1(key, JSON.stringify({ v: 1, id: 'newdev', seq: realNow() + 10 * DEVS_MAX * 1000, dev: tag(99), text: 'hello', ts: 1 }), a.address, b.address, 'newdev');
+		assertEquals(decrypt(b, a.address, fresh2, 'newdev')?.text, 'hello');
+	} finally {
+		Date.now = realNow;
+	}
+});
+
+Deno.test('cleanPeerWire validates every device entry and derives e1 from min', () => {
+	const good = 'c'.repeat(16);
+	const w = cleanPeerWire({
+		min: 1,
+		e1: false,
+		devs: { nope: { floor: 1, seen: [], t: 1 }, [good]: { floor: 5, seen: [['a', 9]], t: 3 }, ['d'.repeat(16)]: null, ['e'.repeat(16)]: 'x' }
+	});
+	assertEquals(Object.keys(w.devs), [good]);
+	assertEquals([w.e1, w.min], [true, 1]);
+	// more than DEVS_MAX valid devices: the least recently used go, into the evicted floor
+	const devs: Record<string, unknown> = {};
+	for (let i = 0; i < DEVS_MAX + 5; i++) devs[(i + 0x3000).toString(16).padStart(16, '0')] = { floor: 100 + i, seen: [], t: 10 + i };
+	const big = cleanPeerWire({ devs });
+	assertEquals(Object.keys(big.devs).length, DEVS_MAX);
+	assertEquals(big.evictedFloor, 100 + 4);
+	assert(Object.values(big.devs).every((d) => d.t >= 15));
+});
+
+Deno.test('LocalWireStore: erase and clear events from another tab are not resurrected; per-account device tags', () => {
+	fresh();
+	const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+	const ls = fakeStorage();
+	Object.defineProperty(globalThis, 'localStorage', { value: ls, configurable: true });
+	try {
+		const store = new LocalWireStore();
+		const me = newIdentity().address, peer = newIdentity().address, other = newIdentity().address;
+		assertNotEquals(store.devTag(me), store.devTag(other));
+		assertEquals(store.devTag(me), store.devTag(me));
+		const st = store.get(me, peer);
+		st.e1 = true;
+		store.putNow(me, peer, st);
+		const key = `miga.wire.${me}.${peer}`;
+		assert(ls.getItem(key));
+		// another tab erased this entry: our cache must not write it back
+		ls.removeItem(key);
+		globalThis.dispatchEvent(Object.assign(new Event('storage'), { key, newValue: null }));
+		store.flush();
+		assertEquals(ls.getItem(key), null);
+		assertEquals(store.get(me, peer).e1, false);
+		// another tab cleared everything
+		const st2 = store.get(me, peer);
+		st2.e1 = true;
+		store.put(me, peer, st2);
+		globalThis.dispatchEvent(Object.assign(new Event('storage'), { key: null, newValue: null }));
+		store.flush();
+		assertEquals(ls.getItem(key), null);
+		// a put with a different object merges the cached knowledge instead of replacing it
+		const a1 = store.get(me, peer);
+		a1.min = 1;
+		store.put(me, peer, a1);
+		const a2 = { sent: 0, devs: {}, evictedFloor: 0, e1: false, min: 0 as const };
+		store.put(me, peer, a2);
+		assertEquals(a2.min, 1);
+		store.discard();
+	} finally {
+		if (had) Object.defineProperty(globalThis, 'localStorage', had);
+		else delete (globalThis as { localStorage?: unknown }).localStorage;
+	}
 });
