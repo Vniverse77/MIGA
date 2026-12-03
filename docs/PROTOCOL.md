@@ -104,8 +104,7 @@ window synchronously, and only then acknowledges the message to the relay. Frame
 state (strangers' control frames, filtered first contacts, group frames of non-members); group frames commit for contacts
 and for senders that are (pending) members after the group engine handled them, which also holds in strict mode; ephemeral
 frames from addresses that are neither contacts nor fellow group members are ignored. So a spammer cannot fill local
-storage. The storage layer does not report a failed write, so "store failed, do not commit" relies on its own error
-handling. The send counter is batched. Every write re-reads the key and merges (union of seen ids, maximum of floor /
+storage. If a write failed (IndexedDB error), the message is not committed and not acknowledged, so the relay delivers it again. The send counter is batched. Every write re-reads the key and merges (union of seen ids, maximum of floor /
 counter / `minVer` / evicted floor, OR of `e1`); the `storage` event merges another tab's writes into the cache, and an
 erase or clear in another tab drops the cached entries instead of writing them back. The device tag is kept per account.
 State is lost if the receiver loses its storage: then recorded old v1 messages could be accepted once more (the same is
@@ -126,10 +125,10 @@ true of v0, which has no protection at all).
    stranger, a message request or a blocked contact), we send it at most one **capabilities ping** per 5 minutes (counted
    only when it really went out), a v1 control message (`{"ts":..,"hello":true}`, no bubble; clients that do not know it
    drop it). The refused message itself is acknowledged and gone (keeping it queued would block the sender's retry of the
-   same id), so the ping receiver, now knowing `e1`, immediately sends its recent messages to us that were relayed but never
-   receipted again (same ids, at most 20 of the last 7 days; receivers de-duplicate), and everything after goes out as v1.
+   same id), so the ping receiver, once it has committed `e1` (the resend runs after the commit, so it goes out as v1), sends its
+   recent messages to us that were relayed but not yet delivered/read again (same ids, at most 20 of the last 7 days, at
+   most once per 5 minutes per peer; receivers de-duplicate), and everything after goes out as v1.
    Wire state is not in the backup file; it should be added to backups later so a restore keeps
-   `minVer` and the windows (not done here: the backup format is unchanged in this branch). Wire state is not in the backup file; it should be added to backups later so a restore keeps
    `minVer` and the windows (not done here: the backup format is unchanged in this branch).
 4. Decrypt accepts both formats by prefix until `minVer` says otherwise. Mixed groups work per recipient: each
    fan-out copy is v1 or v0 according to that member.
