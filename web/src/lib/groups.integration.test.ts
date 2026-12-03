@@ -2,7 +2,7 @@
 // the real blob store and the real linked-device sync envelope. Run: deno test --no-check --allow-all src/lib/groups.integration.test.ts
 import { assert, assertEquals, assertFalse } from 'jsr:@std/assert@1';
 import { decryptFile, encryptFile, type Att } from './attach.ts';
-import { decrypt, newIdentity, type Identity } from './crypto.ts';
+import { decrypt, decryptLive, newIdentity, type Identity } from './crypto.ts';
 import { GroupEngine, type GroupEvent } from './group-engine.ts';
 import { MemoryGroupStore } from './group-store.ts';
 import type { GroupSync } from './groups.ts';
@@ -56,12 +56,12 @@ class Node {
 			onStatus: () => {},
 			onReady: () => this.engine.resendPending(),
 			onMessage: (m) => {
-				const plain = decrypt(id, m.from, m.body);
+				const plain = decrypt(id, m.from, m.body, m.id);
 				if (plain && (plain.group || plain.g)) void this.engine.handle(m.from, plain, m.ts);
 				return true;
 			},
 			onLive: (f) => {
-				const plain = decrypt(id, f.from, f.body);
+				const plain = decryptLive(id, f.from, f.body);
 				if (plain) this.engine.handleLive(f.from, plain);
 			},
 			onSent: (wid) => void this.engine.onSent(wid),

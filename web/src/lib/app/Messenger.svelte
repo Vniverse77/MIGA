@@ -28,13 +28,20 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { cleanPreview, firstLink, type Preview } from '../preview';
 	import { fetchLinkPreview, previewsAvailable, type Fetched } from '../previewfetch';
 	import LinkCard from './LinkCard.svelte';
+	import { eraseWireState, localWireStore, setWireStore } from '../wire';
 	import { VERSION_LABEL, VERSION_TITLE } from '../version';
 	import { onMount, tick, untrack } from 'svelte';
+
+	// Envelope v1 state (send counter, replay window, negotiation) lives in localStorage, one key per peer.
+	setWireStore(localWireStore());
 	import {
 		bytesToHex,
 		applyEdit,
 		cleanReply,
 		decrypt,
+		decryptDeferred,
+		decryptLive,
+		encryptHello,
 		editTime,
 		encrypt,
 		encryptDelete,
@@ -114,6 +121,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		createIdentity,
 		eraseAll,
 		flushWrites,
+		flushWritesOk,
+		writeMark,
 		loadBackupInfo,
 		loadData,
 		loadTypingMode,
@@ -963,6 +972,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			me,
 			send: (to, id, body) => relay?.send(to, id, body) ?? false,
 			sendLive: (to, body) => relay?.sendLive(to, body) ?? false,
+			ready: () => relay?.isReady ?? false,
 			syncAll: (m) => syncAll(m),
 			contactOf: (a) => contacts.find((c) => c.address === a),
 			isBlocked: (a) => blocked.includes(a),
@@ -984,7 +994,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			onLive: (f) => {
 				// Receiving does not depend on my own setting: the sender chooses.
 				if (blocked.includes(f.from) || contacts.find((c) => c.address === f.from)?.request) return;
-				const plain = decrypt(me, f.from, f.body);
+				// Strangers cannot make us decrypt (or store wire state for) anything: only contacts and fellow group members.
+				if (!contacts.some((c) => c.address === f.from) && !gc?.engine.knows(f.from)) return;
+				const plain = decryptLive(me, f.from, f.body);
 				if (!plain) return; // also what an old client does with a `typing` frame
 				if (plain.g) return gc?.handleLive(f.from, plain);
 				// The relay forwards ephemeral frames concurrently, so two can swap places: the sender's clock decides.
@@ -1012,18 +1024,59 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			onMessage: (m) => {
 				// Blocked: acknowledged (the relay deletes it) and dropped without a trace.
 				if (blocked.includes(m.from)) return true;
-				const plain = decrypt(me, m.from, m.body);
+				// A persistent message always has a relay id; an empty one must never be taken for an ephemeral frame.
+				if (!m.id) return true;
+				// Being stored right now (a redelivery while the first copy is still on its way to disk).
+				const key = m.from + ':' + m.id;
+				// A redelivery while the first copy is still being stored follows the first copy's outcome (no early ack).
+				const inflight = pendingIds.get(key);
+				if (inflight) return inflight;
+				const opened = decryptDeferred(me, m.from, m.body, m.id);
+				const { plain, replay, downgrade } = opened;
+				const contact = contacts.find((c) => c.address === m.from);
+				const isContact = !!contact;
+				const accepted = isContact && !contact.request;
+				const member = !!gc?.engine.knows(m.from);
+				// A v0 message that authenticated as the peer's, from a peer that must speak v1 (it lost its state): tell it,
+				// rarely, that we speak e1. Never to strangers, message requests or blocked/deleted contacts.
+				if (downgrade && (accepted || member)) sendHello(m.from);
+				// A replayed v1 envelope of a message we already stored: the sender may be waiting for our receipt, so say it again.
+				// Never for a message request: requests get no receipt until accepted.
+				if (replay && !contact?.request && chats[m.from]?.some((x) => x.id === m.id && !x.mine)) queueAck(m.from, m.id);
 				// Anything we cannot open is acknowledged too, so it does not clog the queue.
 				if (!plain) return true;
+				// Wire state (replay window, negotiation) is committed only where the frame is admitted, and only once the
+				// message itself is on disk: `admitted` is set by each branch below, the commit and the relay acknowledgement
+				// follow `flushWrites()`. Strangers' rejected or control frames never leave state behind.
+				let admitted = false;
+				let resendAfterCommit = false;
+				// The delivery receipt to the sender goes out only once the message is durably stored.
+				let receiptAfterStore = false;
+				// Writes queued after this point belong to (at least) this message; their failure means "not stored".
+				const mark = writeMark();
+				const run = (): boolean | Promise<boolean> => {
+				if (plain.hello) {
+					// Capabilities ping from a peer: we now know it speaks e1. What it sent us before it learned that may have been
+					// refused, so offer our unreceipted messages to it again (same ids; it de-duplicates).
+					if (accepted || member) {
+						admitted = true;
+						resendAfterCommit = true;
+					}
+					return true;
+				}
 				// Live typing is ephemeral; one that still came as a normal message (old relay) is dropped.
 				if (plain.live !== undefined || plain.typing !== undefined) return true;
 				// Group payloads (`group` / `g`) belong to the GroupEngine (docs/PROTOCOL.md, "Groups (v1)"), never to 1:1 chats.
 				if (plain.group || plain.g) {
-					void gc?.handle(m.from, plain, m.ts);
-					return true;
+					// Admitted when the sender is a contact, or became a (pending) member through a valid invite handled just now.
+					return (gc?.handle(m.from, plain, m.ts) ?? Promise.resolve()).then(() => {
+						admitted = isContact || !!gc?.engine.knows(m.from, true);
+						return true;
+					});
 				}
 				// A delete request: only messages that came from this very sender can go.
 				if (plain.del) {
+					admitted = isContact;
 					const items = plain.del.map((id) => ({ id, mine: false }));
 					const list = chats[m.from];
 					if (list && removeMessages(list, items)) persist();
@@ -1035,6 +1088,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				// An edit: only applied to a message THIS sender wrote (their own chat list, mine: false).
 				// Never a bubble, never unread, never a notification, never acknowledged as a message.
 				if (plain.edit) {
+					admitted = isContact;
 					const list = chats[m.from];
 					const ts = editTime(plain.ts);
 					if (list && applyEdit(list, { ...plain.edit, mine: false, ts })) {
@@ -1045,11 +1099,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				}
 				// A profile photo update from a contact: never a bubble, never unread.
 				if (plain.photo) {
+					admitted = isContact;
 					void takePeerPhoto(m.from, 'att' in plain.photo ? plain.photo.att : null, true);
 					return true;
 				}
 				// Receipts: control messages, never a bubble, never acknowledged themselves.
 				if (plain.ack || plain.seen) {
+					admitted = isContact;
 					if (plain.ack) applyStatus(m.from, plain.ack, 'delivered', true);
 					// Like Signal: with read receipts off I do not show anyone else's either.
 					if (plain.seen && receipts) applyStatus(m.from, plain.seen, 'read', true);
@@ -1072,6 +1128,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					saveFiltered(filtered);
 					return true;
 				}
+				admitted = true;
 				const asRequest = verdict === 'request' || verdict === 'unverified';
 				// The real message replaces the live line (control messages such as receipts do not).
 				if (liveIn?.peer === m.from) {
@@ -1101,8 +1158,29 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				persist();
 				// Stored: tell the sender (also for a re-delivery, in case the first ack was lost).
 				// A request gets nothing back: no "delivered" until it is accepted (the relay's own ack is enough).
-				if (!asRequest) queueAck(m.from, m.id);
+				if (!asRequest) receiptAfterStore = true;
 				return true;
+				};
+				// `run` may throw: that becomes a rejection (not acknowledged) and the pending entry is always cleared.
+				const job = Promise.resolve()
+					.then(run)
+					.then(async (ok) => {
+						if (ok && (admitted || receiptAfterStore)) {
+							// Stored for good first, then remembered, then acknowledged; a failed write means none of it.
+							if (!(await flushWritesOk(mark))) return false;
+						}
+						if (ok && admitted) {
+							opened.commit?.();
+							// After the commit: the peer is now known to speak e1, so the resend goes out as v1.
+							if (resendAfterCommit) resendUnreceipted(me, m.from);
+						}
+						// Stored: tell the sender (also for a re-delivery, in case the first receipt was lost).
+						if (ok && receiptAfterStore) queueAck(m.from, m.id);
+						return ok;
+					})
+					.finally(() => pendingIds.delete(key));
+				pendingIds.set(key, job);
+				return job;
 			},
 			onSent: (id) => {
 				if (gc?.engine.owns(id)) return void gc.sent(id);
@@ -1695,7 +1773,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			const all = [...set];
 			for (let i = 0; i < all.length; i += MAX_DELETE) {
 				const chunk = all.slice(i, i + MAX_DELETE);
-				if (!relay.send(peer, randomId(), encryptReceipt(identity, peer, 'ack', chunk))) return;
+				if (!sendCtl(peer, (mid) => encryptReceipt(identity, peer, mid, 'ack', chunk))) return;
 				for (const id of chunk) set.delete(id);
 			}
 			if (!set.size) ackQueue.delete(peer);
@@ -1739,7 +1817,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (!identity || !relay) return;
 		for (let i = 0; i < todo.length; i += MAX_DELETE) {
 			const chunk = todo.slice(i, i + MAX_DELETE);
-			if (!relay.send(peer, randomId(), encryptReceipt(identity, peer, 'seen', chunk.map((m) => m.id)))) return;
+			if (!sendCtl(peer, (mid) => encryptReceipt(identity, peer, mid, 'seen', chunk.map((m) => m.id)))) return;
 			for (const m of chunk) m.seen = true;
 			persist();
 		}
@@ -2085,7 +2163,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					att = await ownPhotoAtt();
 					if (!att) continue;
 				}
-				if (relay?.send(c.address, randomId(), encryptPhoto(me, c.address, att))) {
+				if (sendCtl(c.address, (mid) => encryptPhoto(me, c.address, mid, att))) {
 					photoSent[c.address] = want;
 					await savePhotoSent({ ...photoSent });
 				}
@@ -2175,6 +2253,43 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** Per pending message: tries so far and when the next one is due (memory only; a restart starts again). */
 	const retryTrack = new Map<string, Track>();
 
+	/** Last capabilities ping per peer (memory only): at most one every 5 minutes. */
+	const helloAt = new Map<string, number>();
+	/** Messages being stored right now, `from:id` (memory only). */
+	const pendingIds = new Map<string, Promise<boolean>>();
+	/** Last resend per peer after a capabilities ping (memory only). */
+	const resendAt = new Map<string, number>();
+	function sendHello(peer: string): void {
+		const me = identity;
+		const now = Date.now();
+		if (!me || now - (helloAt.get(peer) ?? 0) < 5 * 60_000) return;
+		// Only a ping that really went out counts against the limit; the map stays small.
+		if (!sendCtl(peer, (mid) => encryptHello(me, peer, mid))) return;
+		helloAt.set(peer, now);
+		if (helloAt.size > 200) helloAt.delete(helloAt.keys().next().value as string);
+	}
+
+	/** After a capabilities ping: sends again our recent messages to `peer` that the relay took but that were never receipted. */
+	function resendUnreceipted(me: Identity, peer: string): void {
+		const now = Date.now();
+		if (now - (resendAt.get(peer) ?? 0) < 5 * 60_000) return;
+		// Only what the relay took but the peer never confirmed (delivered / read messages are left alone).
+		const cutoff = now - 7 * 86_400_000;
+		const todo = (chats[peer] ?? []).filter((x) => x.mine && x.state === 'sent' && !x.delivery && x.ts > cutoff).slice(-20);
+		if (!todo.length) return;
+		resendAt.set(peer, now);
+		if (resendAt.size > 200) resendAt.delete(resendAt.keys().next().value as string);
+		for (const m of todo) transmit(me, peer, m);
+	}
+
+	/** Sends a control message under a fresh relay id; `make` seals it bound to that id (envelope v1). */
+	function sendCtl(to: string, make: (mid: string) => string): boolean {
+		// Offline: seal nothing (sealing advances the send counter and writes state).
+		if (!relay?.isReady) return false;
+		const mid = randomId();
+		return relay.send(to, mid, make(mid));
+	}
+
 	/** Puts one own message on the wire (same id every time, so nobody gets it twice). */
 	function transmit(me: Identity, peer: string, m: Message): boolean {
 		if (!relay?.isReady) return false;
@@ -2187,7 +2302,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				return false;
 			}
 		}
-		const ok = relay.send(peer, m.id, encrypt(me, peer, m.text, sharedName, m.reply, m.att, pow, m.preview));
+		const ok = relay.send(peer, m.id, encrypt(me, peer, m.id, m.text, sharedName, m.reply, m.att, pow, m.preview));
 		if (ok) retryTrack.set(m.id, afterSend(retryTrack.get(m.id), Date.now()));
 		return ok;
 	}
@@ -2291,7 +2406,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (text === message.text) return cancelEdit();
 		const ts = Math.max(Date.now(), (message.edited ?? 0) + 1);
 		// Like "delete for everyone": nothing changes anywhere unless the request could be sent.
-		if (!relay?.send(edit.peer, randomId(), encryptEdit(identity, edit.peer, edit.id, text, ts))) {
+		if (!sendCtl(edit.peer, (mid) => encryptEdit(identity, edit.peer, mid, edit.id, text, ts))) {
 			notice = t('n_edit_offline');
 			return;
 		}
@@ -2723,6 +2838,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** Puts a restored account in place and reloads. What the backup brings is merged into what is here. */
 	async function applyRestored({ secret, content }: Restored): Promise<void> {
 		saveIdentity(identityFromSecret(secret));
+		// A different account replaces the old one: its replay windows and negotiation flags go too (keys are per account anyway).
+		if (identity && identity.address !== identityFromSecret(secret).address) eraseWireState();
 		// The device list belongs to the account that is being replaced.
 		saveDevices([]);
 		if (content) {
@@ -3550,7 +3667,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const ok = await ask({ body: t('q_delete_all'), confirm: t('delete_msg_all'), danger: true });
 		if (!ok) return;
 		// The request goes first; without a relay connection nothing is deleted anywhere.
-		if (!relay?.send(peer, randomId(), encryptDelete(identity, peer, [message.id]))) {
+		if (!sendCtl(peer, (mid) => encryptDelete(identity, peer, mid, [message.id]))) {
 			notice = t('n_delete_offline');
 			return;
 		}

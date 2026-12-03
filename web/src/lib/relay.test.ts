@@ -108,7 +108,7 @@ Deno.test({
 	name: 'typing and live text: ephemeral frames reach an online peer, are never queued for an offline one',
 	...opts,
 	async fn() {
-		const { encryptTyping, encryptLive, decrypt } = await import('./crypto.ts');
+		const { encryptTyping, encryptLive, decryptLive } = await import('./crypto.ts');
 		const h = new Harness();
 		await h.init();
 		try {
@@ -131,7 +131,7 @@ Deno.test({
 					onMessage: (m) => (seen.push('queued:' + m.id), true),
 					onSent: () => {},
 					onLive: (f) => {
-						const plain = decrypt(bob, f.from, f.body);
+						const plain = decryptLive(bob, f.from, f.body);
 						if (plain?.typing !== undefined) seen.push(plain.typing ? 'typing' : 'stopped');
 						else if (plain?.live !== undefined) seen.push('live:' + plain.live);
 					},

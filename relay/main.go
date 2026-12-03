@@ -120,7 +120,7 @@ func main() {
 	blobs.register(mux)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
 	if static != "" {
-		mux.Handle("/", securityHeaders(http.FileServer(http.Dir(static))))
+		mux.Handle("/", securityHeaders(http.FileServer(noListing{http.Dir(static)}), os.Getenv("MIGA_TRUST_PROXY") == "1"))
 	}
 
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
@@ -135,14 +135,105 @@ func env(key, fallback string) string {
 	return fallback
 }
 
-func securityHeaders(next http.Handler) http.Handler {
+// Content Security Policy for the static site and web app, by kind of response.
+//
+// HTML pages: SvelteKit embeds a <meta> policy in every prerendered page, with the hash of the one inline bootstrap script
+// (it differs per page and per build). A browser enforces header and meta together, so for HTML this header carries what a
+// <meta> cannot (frame-ancestors) plus the non-script directives, and leaves script-src to the page's own policy.
+//
+// Everything else (workers, the service worker, scripts, SVG, 404 text): no <meta> exists, so the header IS the policy.
+// Scripts and workers get `default-src 'none'; script-src 'self'; connect-src 'self'` (the service worker fetches its own
+// origin); an SVG gets `script-src 'none'`, so opening it directly cannot run script on the app's origin.
+// host is the request host: the web app talks to the relay on its own origin (ws[s]://host/ws).
+var hostOK = regexp.MustCompile(`^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$`)
+
+func staticCSP(host string, secure bool) string {
+	connect := "'self'"
+	if hostOK.MatchString(host) {
+		scheme := "ws://"
+		if secure {
+			scheme = "wss://"
+		}
+		connect += " " + scheme + host
+	}
+	return "frame-ancestors 'none'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; " +
+		"connect-src " + connect + "; img-src 'self' blob: data:; media-src 'self' blob: data:; font-src 'self' data:; " +
+		"worker-src 'self' blob:; manifest-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'"
+}
+
+// Policies by what is actually sent (decided in WriteHeader from the status and Content-Type, not from the URL: a 404 or a
+// redirect on a page-like path has no <meta> either).
+const (
+	svgCSP = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+	// Firefox applies a stylesheet's own response policy to the stylesheet itself and to what it loads (fonts, images).
+	cssCSP   = "default-src 'none'; style-src 'self'; font-src 'self' data:; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'"
+	assetCSP = "default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+)
+
+// cspWriter sets Content-Security-Policy when the status line is written.
+type cspWriter struct {
+	http.ResponseWriter
+	host        string
+	secure      bool
+	wroteHeader bool
+}
+
+func (w *cspWriter) WriteHeader(code int) {
+	if !w.wroteHeader {
+		w.wroteHeader = true
+		ct := strings.ToLower(w.Header().Get("Content-Type"))
+		switch {
+		case code == http.StatusNotModified:
+			// A 304 carries no body: the browser keeps the policy it stored with the page (a different one here would replace it).
+		case (code == http.StatusOK || code == http.StatusPartialContent) && strings.HasPrefix(ct, "text/html"):
+			w.Header().Set("Content-Security-Policy", staticCSP(w.host, w.secure))
+		case strings.HasPrefix(ct, "text/css"):
+			w.Header().Set("Content-Security-Policy", cssCSP)
+		case strings.HasPrefix(ct, "image/svg+xml"):
+			w.Header().Set("Content-Security-Policy", svgCSP)
+		default: // scripts, workers, 404 and redirect bodies, everything else: the header is the whole policy
+			w.Header().Set("Content-Security-Policy", assetCSP)
+		}
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *cspWriter) Write(b []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// securityHeaders wraps the static file server. X-Forwarded-Proto is only believed behind a trusted proxy.
+func securityHeaders(next http.Handler, trustProxy bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
-		next.ServeHTTP(w, r)
+		secure := r.TLS != nil || (trustProxy && r.Header.Get("X-Forwarded-Proto") == "https")
+		next.ServeHTTP(&cspWriter{ResponseWriter: w, host: r.Host, secure: secure}, r)
 	})
+}
+
+// noListing hides directories that have no index.html, so the file server never prints a directory listing.
+type noListing struct{ fs http.FileSystem }
+
+func (n noListing) Open(name string) (http.File, error) {
+	f, err := n.fs.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	if st, err := f.Stat(); err == nil && st.IsDir() {
+		if idx, err := n.fs.Open(strings.TrimSuffix(name, "/") + "/index.html"); err != nil {
+			f.Close()
+			return nil, os.ErrNotExist
+		} else {
+			idx.Close()
+		}
+	}
+	return f, nil
 }
 
 func isAddr(s string) bool {

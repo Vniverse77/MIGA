@@ -1,12 +1,12 @@
 // Test kit for groups: clients with a real GroupEngine and real encryption, wired through a loopback "relay"
 // that behaves like the real one where it matters (one copy per relay id, `sent` per copy, ephemeral frames
 // only to online clients). Used by group-engine.test.ts.
-import { decrypt, newIdentity, type Identity, type Plain } from './crypto.ts';
+import { decrypt, decryptLive, newIdentity, type Identity, type Plain } from './crypto.ts';
 import { GroupEngine, type GroupEvent } from './group-engine.ts';
 import { MemoryGroupStore } from './group-store.ts';
 import type { GroupSync } from './groups.ts';
 
-export type Wire = { from: string; to: string; wid: string; body: string; eph: boolean };
+export type Wire = { from: string; to: string; wid: string; body: string; eph: boolean; plain?: Plain | null };
 
 export class Client {
 	id: Identity = newIdentity();
@@ -99,7 +99,8 @@ export class Net {
 		const to = this.clients.get(w.to);
 		if (!to) return;
 		this.delivered.push(w);
-		const plain = decrypt(to.id, w.from, w.body) as Plain | null;
+		const plain = (w.eph ? decryptLive(to.id, w.from, w.body) : decrypt(to.id, w.from, w.body, w.wid)) as Plain | null;
+		w.plain = plain;
 		if (!plain) return;
 		if (w.eph) return to.engine.handleLive(w.from, plain);
 		if (plain.group || plain.g) await to.engine.handle(w.from, plain, Date.now());

@@ -68,3 +68,7 @@ passphrase, tampered header and ciphertext, KDF limits and recovery code text ha
   stop using the old address; there is no remote logout.
 - The secret is held in memory while the dialog is open and is not written to logs or to the relay.
 - "Erase this device" warns when no backup exists, because after erasing the address is gone for good.
+- The backup format is unchanged by envelope v1 and holds no wire state (send counters, replay window,
+  negotiated `e1` / no-downgrade flags; see `PROTOCOL.md`). After a restore each contact is negotiated again: the
+  first messages are v0, then v1. Send counters follow the clock, so they never go backwards.
+  Later: wire state should be included in backups (feat/auto-backup owns the format).

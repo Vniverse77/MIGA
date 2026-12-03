@@ -72,15 +72,15 @@ Deno.test('preview travels inside the encrypted message, drops the delete token,
 	const b = newIdentity();
 	const text = 'read https://vniverse77.com/ now';
 	const prev = { url: 'https://vniverse77.com/', title: 'Vniverse77', desc: 'd', site: 'vniverse77.com', img: { ...att, del: 'e'.repeat(32) } };
-	const body = encrypt(a, b.address, text, undefined, undefined, undefined, undefined, prev);
-	const plain = decrypt(b, a.address, body)!;
+	const body = encrypt(a, b.address, 'm1', text, undefined, undefined, undefined, undefined, prev);
+	const plain = decrypt(b, a.address, body, 'm1')!;
 	assertEquals(plain.text, text);
 	assertEquals(plain.prev?.title, 'Vniverse77');
 	assertEquals(plain.prev?.img?.del, undefined);
 	// A preview about another link than the one in the text is dropped, the message stays.
-	const forged = decrypt(b, a.address, encrypt(a, b.address, 'hello https://other.test/', undefined, undefined, undefined, undefined, prev))!;
+	const forged = decrypt(b, a.address, encrypt(a, b.address, 'm2', 'hello https://other.test/', undefined, undefined, undefined, undefined, prev), 'm2')!;
 	assertEquals(forged.text, 'hello https://other.test/');
 	assertEquals(forged.prev, undefined);
 	// No preview: nothing extra on the wire.
-	assertEquals(decrypt(b, a.address, encrypt(a, b.address, text))!.prev, undefined);
+	assertEquals(decrypt(b, a.address, encrypt(a, b.address, 'm3', text), 'm3')!.prev, undefined);
 });

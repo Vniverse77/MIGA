@@ -1,7 +1,18 @@
 import { assert, assertEquals, assertFalse } from 'jsr:@std/assert@1';
 import { ed25519 } from '@noble/curves/ed25519';
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
-import { cleanEdit, cleanIds, cleanPhoto, decrypt, encryptGroup, newIdentity, randomId } from './crypto.ts';
+import { cleanEdit, cleanIds, cleanPhoto, decrypt as decryptWith, encryptGroup as encryptGroupWith, newIdentity, randomId, e1Aad, type Identity } from './crypto.ts';
+import type { Pow } from './pow.ts';
+
+// The relay id is irrelevant to these tests, but envelope v1 binds it: tag every body with the id it was sealed under.
+const bodyIds = new Map<string, string>();
+const encryptGroup = (from: Identity, to: string, payload: { group: object } | { g: object }, pow?: Pow) => {
+	const mid = randomId();
+	const body = encryptGroupWith(from, to, mid, payload, pow);
+	bodyIds.set(body, mid);
+	return body;
+};
+const decrypt = (id: Identity, peer: string, body: string) => decryptWith(id, peer, body, bodyIds.get(body) ?? '');
 import { canonicalState, cleanState, GroupError, judgeState, MAX_MEMBERS, signState, verifyState, wireId, type GroupState } from './groups.ts';
 import { Net } from './group-testkit.test.ts';
 import { powDay, solveSync } from './pow.ts';
@@ -412,7 +423,7 @@ Deno.test('create attaches the proof of work only to the invitee it was solved f
 	const pow = solveSync(a.address, b.address, powDay());
 	const rec = await a.engine.create('Test Group', [b.address, c.address], { [b.address]: pow });
 	await net.pump();
-	const seen = net.delivered.map((w) => [w.to, decrypt(net.clients.get(w.to)!.id, w.from, w.body)?.pow !== undefined] as const);
+	const seen = net.delivered.map((w) => [w.to, w.plain?.pow !== undefined] as const);
 	assertEquals(seen.find(([t]) => t === b.address)?.[1], true);
 	assertEquals(seen.find(([t]) => t === c.address)?.[1], false);
 	assertEquals(b.engine.get(rec.state.id)?.request, true);
@@ -601,10 +612,14 @@ Deno.test('old clients: group payloads have no `text` and no key they know, so t
 		const { sha256 } = await import('@noble/hashes/sha2');
 		const shared = x25519.getSharedSecret(edwardsToMontgomeryPriv(to.id.secret), edwardsToMontgomeryPub(hexToBytes(w.from)));
 		const key = hkdf(sha256, shared, utf8ToBytes('miga-v0'), utf8ToBytes([to.address, w.from].sort().join('')), 32);
-		const raw = Uint8Array.from(atob(w.body), (c) => c.charCodeAt(0));
-		const json = JSON.parse(new TextDecoder().decode(xchacha20poly1305(key, raw.subarray(0, 24)).decrypt(raw.subarray(24))));
+		// v1 bodies only ever go to peers that advertised `e1` (so they are new clients); v0 bodies are what old clients get.
+		const v1 = w.body.startsWith('m1.');
+		const raw = Uint8Array.from(atob(v1 ? w.body.slice(3) : w.body), (c) => c.charCodeAt(0));
+		const json = v1
+			? JSON.parse(new TextDecoder().decode(xchacha20poly1305(key, raw.subarray(2, 26), e1Aad(w.from, to.address, w.wid)).decrypt(raw.subarray(26))))
+			: JSON.parse(new TextDecoder().decode(xchacha20poly1305(key, raw.subarray(0, 24)).decrypt(raw.subarray(24))));
 		assertEquals(typeof json.text, 'undefined', 'no top-level text');
-		assertEquals(oldReader(json), 'dropped');
+		if (!v1) assertEquals(oldReader(json), 'dropped');
 		assert(!w.body.includes('secret group text'));
 	}
 	void b;
@@ -634,4 +649,29 @@ Deno.test('Ed25519 sanity: the admin address is the verification key', () => {
 	const sig = ed25519.sign(utf8ToBytes('x'), a.secret);
 	assert(ed25519.verify(sig, utf8ToBytes('x'), hexToBytes(a.address)));
 	assertEquals(bytesToHex(sig).length, 128);
+});
+
+Deno.test('knows(): a pending invite counts only when asked for; active members always', async () => {
+	const net = new Net();
+	const [a, b] = ['Test Alpha', 'Test Bravo'].map((n) => net.client(n));
+	const pow = solveSync(a.address, b.address, powDay());
+	await a.engine.create('Test Group', [b.address], { [b.address]: pow });
+	await net.pump();
+	assertEquals(a.engine.knows(b.address), true); // a member of my active group (listed, whether or not accepted yet)
+	assertEquals(b.engine.knows(a.address), false); // invited, not active
+	assertEquals(b.engine.knows(a.address, true), true);
+	assertEquals(b.engine.knows(net.client('Test Stranger').address, true), false);
+});
+
+Deno.test('nothing is sealed while the relay is down (the send counter does not move)', async () => {
+	const net = new Net();
+	const [a, b] = ['Test Alpha', 'Test Bravo'].map((n) => net.client(n));
+	const pow = solveSync(a.address, b.address, powDay());
+	await a.engine.create('Test Group', [b.address], { [b.address]: pow });
+	await net.pump();
+	(a.engine as unknown as { d: { transport: { ready?: () => boolean } } }).d.transport.ready = () => false;
+	const before = net.queue.length;
+	a.engine.resendPending(Date.now() + 5000);
+	assertEquals(net.queue.length, before);
+	assertEquals(a.engine.sendTyping([...a.engine.list()][0].state.id, true), 0);
 });

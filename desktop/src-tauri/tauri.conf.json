@@ -9,7 +9,24 @@
 		"windows": [
 			{ "title": "MIGA", "width": 1100, "height": 720, "minWidth": 800, "minHeight": 560, "center": true, "url": "index.html", "dragDropEnabled": false }
 		],
-		"security": { "csp": null }
+		"security": {
+			"csp": {
+				"default-src": "'none'",
+				"script-src": "'self'",
+				"style-src": "'self'",
+				"style-src-attr": "'unsafe-inline'",
+				"img-src": "'self' blob: data:",
+				"media-src": "'self' blob: data:",
+				"font-src": "'self' data:",
+				"connect-src": "'self' ipc: http://ipc.localhost wss://miga.vniverse77.com https://miga.vniverse77.com",
+				"worker-src": "'self' blob:",
+				"manifest-src": "'self'",
+				"object-src": "'none'",
+				"base-uri": "'self'",
+				"form-action": "'self'",
+				"frame-src": "'none'"
+			}
+		}
 	},
 	"bundle": {
 		"active": true,

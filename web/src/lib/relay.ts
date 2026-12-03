@@ -11,7 +11,7 @@ export type RelayEvents = {
 	/** Called after authentication; resend anything still pending. */
 	onReady(): void;
 	/** Return true once the message is safely stored locally (it is then acknowledged). */
-	onMessage(message: Incoming): boolean;
+	onMessage(message: Incoming): boolean | Promise<boolean>;
 	onSent(id: string): void;
 	/** Ephemeral frame (live typing). Never acknowledged, never stored. */
 	onLive?(frame: LiveIncoming): void;
@@ -234,18 +234,20 @@ export class RelayClient {
 				break;
 			case 'msg': {
 				if (frame.eph === true) {
-					this.events.onLive?.({ from: String(frame.from), body: String(frame.body) });
+					this.events.onLive?.({ from: typeof frame.from === 'string' ? frame.from : '', body: typeof frame.body === 'string' ? frame.body : '' });
 					break;
 				}
-				const message: Incoming = {
-					from: String(frame.from),
-					id: String(frame.id),
-					body: String(frame.body),
-					ts: Number(frame.ts)
-				};
-				if (this.events.onMessage(message)) {
-					ws.send(JSON.stringify({ t: 'ack', from: message.from, id: message.id }));
-				}
+				const str = (v: unknown) => (typeof v === 'string' ? v : '');
+				const message: Incoming = { from: str(frame.from), id: str(frame.id), body: str(frame.body), ts: Number(frame.ts) };
+				// A promise = "acknowledge once it is stored" (wire state and the message itself are durable by then).
+				void Promise.resolve()
+					.then(() => this.events.onMessage(message)) // a synchronous throw becomes a rejection too: not acknowledged
+					.then(
+					(ok) => {
+						if (ok && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'ack', from: message.from, id: message.id }));
+					},
+					() => {} // a failed store is not acknowledged: the relay delivers it again
+				);
 				break;
 			}
 			case 'sent':

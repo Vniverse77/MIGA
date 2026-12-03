@@ -16,6 +16,7 @@ export type GroupHost = {
 	me: Identity;
 	send: GroupTransport['send'];
 	sendLive: GroupTransport['sendLive'];
+	ready?: GroupTransport['ready'];
 	syncAll(m: GroupSync): void;
 	contactOf(address: string): Contact | undefined;
 	isBlocked(address: string): boolean;
@@ -60,7 +61,7 @@ export class GroupsController {
 		this.engine = new GroupEngine({
 			me: h.me,
 			store: new IdbGroupStore(),
-			transport: { send: h.send, sendLive: h.sendLive, syncAll: h.syncAll },
+			transport: { send: h.send, sendLive: h.sendLive, ready: h.ready, syncAll: h.syncAll },
 			contactOf: (a) => h.contactOf(a),
 			isBlocked: (a) => h.isBlocked(a),
 			strict: () => h.strict(),
