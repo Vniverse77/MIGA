@@ -14,7 +14,7 @@ import { cleanAtt, type Att } from './attach.ts';
 import { cleanPreview, type Preview } from './preview.ts';
 import type { Message } from './storage';
 import { cleanPow, type Pow } from './pow';
-import { isFresh, nextSeq, remember, wireStore } from './wire.ts';
+import { DEV_TAG, isFresh, nextSeq, remember, wireStore } from './wire.ts';
 
 export type Identity = { secret: Uint8Array; address: string };
 /** A quoted message. It travels inside the ciphertext only; `text` is a short preview. */
@@ -52,13 +52,15 @@ export type Plain = {
 	/** Group control / content (docs/PROTOCOL.md, "Groups (v1)"). Raw objects: groups.ts validates them. */
 	group?: Record<string, unknown>;
 	g?: Record<string, unknown>;
+	/** Capabilities ping (control, no bubble): tells a peer that lost its state that we speak e1. */
+	hello?: true;
 };
 
 /** Capabilities advertised inside the plaintext. `e1` = understands envelope v1 (docs/PROTOCOL.md). */
 export const CAPS = ['e1'] as const;
 
 /** Result of `decryptResult`: the message, or `replay` when it authenticated but was already seen (v1 replay window). */
-export type Opened = { plain: Plain | null; replay?: boolean };
+export type Opened = { plain: Plain | null; replay?: boolean; downgrade?: boolean };
 
 /**
  * Shown by clients that predate attachments (v0.5.0 needs a string `text` or it drops the message).
@@ -162,18 +164,50 @@ export function encrypt(
 	pow?: Pow,
 	prev?: Preview
 ): string {
-	// With an attachment, `text` is the old-client fallback and `cap` the real caption.
-	const wire = att
-		? { text: text ? `${text}\n${ATT_PLACEHOLDER}` : ATT_PLACEHOLDER, cap: text, att: { ...att, del: undefined } }
-		: { text };
-	return seal(id, peer, msgId, {
-		...wire,
-		ts: Date.now(),
-		...(name ? { name } : {}),
-		...(reply ? { reply } : {}),
-		...(pow ? { pow } : {}),
-		...(prev && !att ? { prev: { ...prev, ...(prev.img ? { img: { ...prev.img, del: undefined } } : {}) } } : {})
-	});
+	const build = (opts: { dupCaption: boolean; prev: 'full' | 'noimg' | 'none' }) => {
+		// With an attachment, `text` is the old-client fallback and `cap` the real caption.
+		const wire = att
+			? {
+					text: text && opts.dupCaption ? `${text}\n${ATT_PLACEHOLDER}` : ATT_PLACEHOLDER,
+					cap: text,
+					att: { ...att, del: undefined }
+				}
+			: { text };
+		const p =
+			opts.prev === 'none' || !prev || att
+				? null
+				: opts.prev === 'noimg'
+					? { ...prev, img: undefined }
+					: { ...prev, ...(prev.img ? { img: { ...prev.img, del: undefined } } : {}) };
+		return {
+			...wire,
+			ts: Date.now(),
+			...(name ? { name } : {}),
+			...(reply ? { reply } : {}),
+			...(pow ? { pow } : {}),
+			...(p ? { prev: p } : {})
+		};
+	};
+	// The relay refuses bodies over MAX_BODY. Optional extras go first when a message would not fit: the old-client copy of an
+	// attachment caption (it travels twice), then the preview image, then the preview.
+	const ladder = [
+		{ dupCaption: true, prev: 'full' },
+		{ dupCaption: false, prev: 'full' },
+		{ dupCaption: false, prev: 'noimg' },
+		{ dupCaption: false, prev: 'none' }
+	] as const;
+	const fields = ladder.map(build).find((f) => fitsRelay(f)) ?? build(ladder[ladder.length - 1]);
+	return seal(id, peer, msgId, fields);
+}
+
+/** The relay's body limit (relay/main.go `maxBody`), in characters. */
+export const MAX_BODY = 24000;
+
+/** Upper bound of the wire length of a message with these fields: JSON + v1 header fields, padded, base64, prefix. */
+export function fitsRelay(fields: object): boolean {
+	const bytes = utf8ToBytes(JSON.stringify(fields)).length + 240;
+	const padded = Math.ceil(bytes / PAD) * PAD;
+	return Math.ceil((2 + NONCE + padded + 16) / 3) * 4 + E1_PREFIX.length <= MAX_BODY;
 }
 
 /** Control message: asks the peer to remove these messages that we sent. Shows no bubble. */
@@ -243,7 +277,7 @@ export function encryptReceipt(
  * ephemeral relay frame only. No top-level `text`, so v0.5.0 clients drop it.
  */
 export function encryptLive(id: Identity, peer: string, text: string): string {
-	return seal(id, peer, EPHEMERAL, { ts: Date.now(), live: { text: text.slice(0, MAX_TEXT) } });
+	return seal(id, peer, null, { ts: Date.now(), live: { text: text.slice(0, MAX_TEXT) } });
 }
 
 /**
@@ -251,7 +285,7 @@ export function encryptLive(id: Identity, peer: string, text: string): string {
  * Clients that predate it find no known key and drop it (decrypt returns null).
  */
 export function encryptTyping(id: Identity, peer: string, typing: boolean): string {
-	return seal(id, peer, EPHEMERAL, { ts: Date.now(), typing });
+	return seal(id, peer, null, { ts: Date.now(), typing });
 }
 
 /** Profile photo control message. `att` null = the photo was removed or is now hidden from this contact. */
@@ -271,6 +305,15 @@ export function cleanPhoto(value: unknown): { att: Att } | { off: true } | null 
  * Group payload (control `group` or content `g`) sealed with the normal pairwise envelope. There is no
  * top-level `text`, so clients that predate groups cannot read it and drop it.
  */
+export function encryptGroupLive(id: Identity, peer: string, body: { g: object }): string {
+	return seal(id, peer, null, { ts: Date.now(), ...body });
+}
+
+/** Capabilities ping: a control message sent when we had to refuse a v0 message of a peer that must speak v1 (see `Opened.downgrade`). */
+export function encryptHello(id: Identity, peer: string, msgId: string): string {
+	return seal(id, peer, msgId, { ts: Date.now(), hello: true });
+}
+
 export function encryptGroup(
 	id: Identity,
 	peer: string,
@@ -281,8 +324,6 @@ export function encryptGroup(
 	return seal(id, peer, msgId, { ts: Date.now(), ...body, ...(pow ? { pow } : {}) });
 }
 
-/** Relay id of an ephemeral frame (live typing): it has none, so the envelope binds the empty string and has no `seq`. */
-export const EPHEMERAL = '';
 const E1_PREFIX = 'm1.';
 const E1_VERSION = 1;
 const E1_TYPE_MESSAGE = 1;
@@ -313,6 +354,7 @@ export function sealV0(key: Uint8Array, plaintext: string): string {
 
 /** AAD of envelope v1: "miga-e1" || from(32) || to(32) || utf8(msgId). Direction is kept (not sorted). */
 export function e1Aad(from: string, to: string, msgId: string): Uint8Array {
+	if (from.length !== 64 || to.length !== 64) throw new Error('bad address');
 	return Uint8Array.from([...E1_LABEL, ...hexToBytes(from), ...hexToBytes(to), ...utf8ToBytes(msgId)]);
 }
 
@@ -329,22 +371,24 @@ export function sealV1(key: Uint8Array, plaintext: string, from: string, to: str
 }
 
 /**
- * Seals `fields` for `peer`. `msgId` is the relay id the message travels under (EPHEMERAL for live frames).
- * Format by negotiation: v1 only when the peer advertised `e1`, otherwise v0, which advertises our own `e1`.
+ * Seals `fields` for `peer`. `msgId` is the relay id the message travels under; `null` = an ephemeral frame (live typing),
+ * which has no relay id (the envelope then binds the empty string). Format by negotiation: v1 only when the peer advertised
+ * `e1`, otherwise v0, which advertises our own `e1` and names its sender (`f`, so a bounced copy is recognised).
  */
-function seal(id: Identity, peer: string, msgId: string, fields: object): string {
-	if (msgId !== EPHEMERAL && !MSG_ID.test(msgId)) throw new Error('bad message id');
-	const st = wireStore().get(id.address, peer);
-	if (!st.e1) return sealV0(sharedKey(id, peer), JSON.stringify({ v: 0, caps: CAPS, ...fields }));
-	const seq = msgId === EPHEMERAL ? undefined : nextSeq(st);
+function seal(id: Identity, peer: string, msgId: string | null, fields: object): string {
+	if (msgId !== null && !MSG_ID.test(msgId)) throw new Error('bad message id');
+	const wire = wireStore();
+	const st = wire.get(id.address, peer);
+	if (!st.e1) return sealV0(sharedKey(id, peer), JSON.stringify({ v: 0, caps: CAPS, f: id.address, ...fields }));
+	const seq = msgId === null ? undefined : nextSeq(st);
 	const body = sealV1(
 		sharedKey(id, peer),
-		JSON.stringify({ v: 1, id: msgId, ...(seq ? { seq } : {}), caps: CAPS, ...fields }),
+		JSON.stringify({ v: 1, id: msgId ?? '', ...(seq ? { seq, dev: wire.devTag() } : {}), caps: CAPS, ...fields }),
 		id.address,
 		peer,
-		msgId
+		msgId ?? ''
 	);
-	if (seq) wireStore().put(id.address, peer, st);
+	if (seq) wire.put(id.address, peer, st);
 	return body;
 }
 
@@ -353,50 +397,64 @@ export function decrypt(id: Identity, peer: string, body: string, msgId: string)
 	return decryptResult(id, peer, body, msgId).plain;
 }
 
+/** Opens an ephemeral frame (live typing). Never takes an id: a persistent message cannot be passed off as one (the AAD differs). */
+export function decryptLive(id: Identity, peer: string, body: string): Plain | null {
+	return open(id, peer, body, null).plain;
+}
+
 /**
- * Opens `body`, sent by `peer` under relay id `msgId`. Accepts both formats by prefix:
- *  - `m1.` = v1: AAD-bound to (peer -> me, msgId), plaintext id must equal `msgId`, replay window applies.
- *  - anything else = v0, refused once a v1 message of this peer was accepted (no downgrade).
+ * Opens `body`, sent by `peer` under relay id `msgId` (which must follow the relay id rules; an empty or malformed id is
+ * rejected). Accepts both formats by prefix:
+ *  - `m1.` = v1: AAD-bound to (peer -> me, msgId), plaintext id must equal `msgId`, replay window of the sender device applies.
+ *  - anything else = v0, refused once a v1 message of this peer was accepted (no downgrade; `downgrade: true` tells the
+ *    caller to send a capabilities ping), and refused when it names another sender than `peer` (a bounced copy of ours).
  * `replay: true` = authentic but already seen (the caller may still re-acknowledge it).
  */
 export function decryptResult(id: Identity, peer: string, body: string, msgId: string): Opened {
+	if (!MSG_ID.test(msgId)) return { plain: null };
+	return open(id, peer, body, msgId);
+}
+
+function open(id: Identity, peer: string, body: string, msgId: string | null): Opened {
 	try {
 		const wire = wireStore();
 		const st = wire.get(id.address, peer);
 		let parsed: Record<string, unknown>;
 		let v1 = false;
+		const aadId = msgId ?? '';
 		if (body.startsWith(E1_PREFIX)) {
-			if (msgId !== EPHEMERAL && !MSG_ID.test(msgId)) return { plain: null };
 			const raw = fromBase64(body.slice(E1_PREFIX.length));
 			if (raw[0] !== E1_VERSION || raw[1] !== E1_TYPE_MESSAGE) return { plain: null };
-			const opened = xchacha20poly1305(sharedKey(id, peer), raw.subarray(2, 2 + NONCE), e1Aad(peer, id.address, msgId)).decrypt(
+			const opened = xchacha20poly1305(sharedKey(id, peer), raw.subarray(2, 2 + NONCE), e1Aad(peer, id.address, aadId)).decrypt(
 				raw.subarray(2 + NONCE)
 			);
 			parsed = JSON.parse(new TextDecoder().decode(opened));
-			if (parsed?.v !== 1 || parsed.id !== msgId) return { plain: null };
-			if (msgId !== EPHEMERAL) {
-				const seq = parsed.seq as number;
-				if (!Number.isSafeInteger(seq) || seq <= 0) return { plain: null };
-				if (!isFresh(st, msgId, seq)) return { plain: null, replay: true };
+			if (parsed?.v !== 1 || parsed.id !== aadId) return { plain: null };
+			if (msgId !== null) {
+				if (typeof parsed.dev !== 'string' || !DEV_TAG.test(parsed.dev)) return { plain: null };
+				if (!isFresh(st, parsed.dev, msgId, parsed.seq as number)) return { plain: null, replay: true };
 			}
 			v1 = true;
 		} else {
-			if (st.min >= 1) return { plain: null };
+			if (st.min >= 1) return { plain: null, downgrade: true };
 			const raw = fromBase64(body);
 			const opened = xchacha20poly1305(sharedKey(id, peer), raw.subarray(0, NONCE)).decrypt(raw.subarray(NONCE));
 			parsed = JSON.parse(new TextDecoder().decode(opened));
 			if (parsed?.v !== 0) return { plain: null };
+			// v0 has no direction binding: a relay can bounce our own message back. New clients name the sender inside.
+			if (parsed.f !== undefined && parsed.f !== peer) return { plain: null };
 		}
 		const plain = parsePlain(parsed);
 		if (!plain) return { plain: null };
-		// Authentic and understood: commit the negotiation and replay state.
+		// Authentic and understood: commit the negotiation and replay state. In v0 `caps` count only with a matching `f`.
 		let changed = false;
-		if (Array.isArray(parsed.caps) && parsed.caps.includes('e1') && !st.e1) (st.e1 = true), (changed = true);
-		if (v1) {
-			if (st.min < 1) (st.min = 1), (changed = true);
-			if (msgId !== EPHEMERAL) (remember(st, msgId, parsed.seq as number), (changed = true));
-		}
-		if (changed) wire.put(id.address, peer, st);
+		const advertised = Array.isArray(parsed.caps) && parsed.caps.includes('e1') && (v1 || parsed.f === peer);
+		if ((advertised || v1) && !st.e1) (st.e1 = true), (changed = true);
+		if (v1 && st.min < 1) (st.min = 1), (changed = true);
+		if (v1 && msgId !== null) {
+			remember(st, parsed.dev as string, msgId, parsed.seq as number);
+			wire.putNow(id.address, peer, st); // durable before the caller stores the message
+		} else if (changed) wire.put(id.address, peer, st);
 		return { plain };
 	} catch {
 		return { plain: null };
@@ -418,6 +476,7 @@ function parsePlain(parsed: Record<string, any>): Plain | null {
 					pow: cleanPow(parsed.pow) ?? undefined
 				};
 			}
+			if (parsed.hello === true) return { text: '', ts, hello: true };
 			const del = cleanIds(parsed.del);
 			if (del.length) return { text: '', ts, del };
 			const edit = cleanEdit(parsed.edit);

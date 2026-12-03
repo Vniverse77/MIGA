@@ -64,10 +64,14 @@ receivers choose the format by prefix without ambiguity. The relay forwards the 
 keys of the sender and the recipient, in that order (direction is kept, not sorted), `msgId` is the relay id the message
 travels under. Consequences: a message the relay sends back to its author (as if from the recipient) fails
 authentication (reflection); a message delivered under another relay id fails authentication (id swapping).
-Ephemeral frames (live typing, which have no relay id) use the empty `msgId`; they are still direction-bound.
+Ephemeral frames (live typing, which have no relay id) bind the empty string; they are still direction-bound. The two
+paths never mix: the persistent path (`decrypt`) rejects an empty or malformed relay id before it looks at the body, and
+ephemeral frames are opened by a separate call (`decryptLive`) that takes no id, so a relay cannot make a stored message
+skip the replay window by delivering it with `id: ""`.
 
 **Plaintext** is the v0 JSON with `"v":1` plus `"id":"<msgId>"` (must equal the relay id, checked after decryption),
-`"seq":<integer>` and `"caps":["e1"]`. Ephemeral frames carry neither `seq` nor a non-empty `id`. The 256-byte
+`"seq":<integer>`, `"dev":"<16 hex>"` and `"caps":["e1"]`. `dev` is a random 8-byte tag every install makes once and keeps
+(linked devices share the account key but not the tag). Ephemeral frames carry neither `seq`, `dev` nor a non-empty `id`. The 256-byte
 space padding and every payload field (text, reply, att, edit, del, ack, seen, photo, group, g, pow) are as in v0.
 Which relay id each sender uses: normal messages their message id; control messages (receipts, edits, deletes, photo)
 a fresh random id per message; group fan-out the per-recipient wire id (`wireId(gid, key, recipient)`); live frames none.
@@ -76,28 +80,46 @@ a fresh random id per message; group fan-out the per-recipient wire id (`wireId(
 increasing, and defined as `max(last + 1, Date.now() in ms)`. Following the clock means a device that lost its state
 (a restore from backup, whose format does not contain wire state) still produces larger numbers than before.
 
-**Replay window (receiver).** Per peer it keeps the 256 most recently accepted `(id, seq)` pairs and a `floor` (the
-highest `seq` that fell out of the window). A v1 message is accepted only if it authenticates, its plaintext `id`
-equals the relay id, its `seq` is a positive integer **above the floor** and its id is **not** in the window.
+**Replay window (receiver).** Per peer **and per sender device tag** (`dev`; at most 16 devices per peer, the least
+recently used is dropped) it keeps the 256 most recently accepted `(id, seq)` pairs and a `floor` (the highest `seq` that
+fell out of that window). Keying by device matters because linked devices have their own clocks and counters: with one
+window per peer, a device whose clock runs ahead could raise the floor above the other device's numbers and get its
+messages silently dropped. A v1 message is accepted only if it authenticates, its plaintext `id` equals the relay id, it
+has a valid `dev`, its `seq` is a positive integer **above that device's floor** and its id is **not** in that window.
 Out of order but new is accepted (a later number may arrive first, or a retry may overtake); a seen id or anything at or
 below the floor is rejected, so the window is bounded in memory and nothing evicted can come back. A rejected replay is
 dropped and acknowledged to the relay (so the queue does not clog) and, when it is a message already stored, the
 receiver sends its delivery receipt again (the sender may have missed it). A retry of the same message is re-encrypted
 (new nonce, new `seq`, same id) and is therefore rejected as a replay by a receiver that already has it. Ephemeral frames
-are not tracked; their order is already decided by the sender's clock. State is lost if the receiver loses its storage:
+are not tracked; their order is already decided by the sender's clock. Storage: one local-storage key per peer. When a v1 message is accepted the window is written **synchronously, before the
+message itself is stored** (the send counter and negotiation flags are batched); every write re-reads the key and merges
+(union of seen ids, maximum of floor / counter / `minVer`, OR of `e1`), and the `storage` event merges writes of a second
+tab into the cache. State is lost if the receiver loses its storage:
 then recorded old v1 messages could be accepted once more (the same is true of v0, which has no protection at all).
 
 **Negotiation (old clients silently drop what they cannot read, so v1 is never sent blindly).**
-1. Every v0 plaintext now carries `"caps":["e1"]` (old clients ignore unknown keys). Every v1 plaintext does too.
+1. Every v0 plaintext now carries `"caps":["e1"]` and `"f":"<sender address>"` (old clients ignore unknown keys). Every
+   v1 plaintext carries `caps` too. A receiver honours `caps` from v0 only when `f` equals the peer (v0 has no
+   direction binding, so a relay could bounce our own v0 message back and make a v0-only peer look like an `e1` peer,
+   after which we would send it unreadable v1 forever), and it refuses a v0 message whose `f` names someone else. Caps
+   from an authenticated v1 message always count.
 2. A client sends v1 to a contact only after it has opened a message from that contact that advertised `e1`; otherwise
    it sends v0. So the first message to someone new is v0; the answer is v1.
 3. Once a v1 message from a peer has been accepted, `minVer = 1` is stored for that peer and **v0 from it is refused**
-   from then on (no downgrade). A peer that loses its state and starts again in v0 is not understood until it learns our
-   `e1` from the v1 messages we send it, which carry `caps` as well; its first v0 messages are dropped.
+   from then on (no downgrade). A peer that lost its state (reinstall, restore) starts again in v0: when we refuse such a
+   message we send it at most one **capabilities ping** per 5 minutes, a v1 control message (`{"ts":..,"hello":true}`,
+   no bubble; clients that do not know it drop it). It teaches the peer `e1`, and its next retry (same relay id) goes out
+   as v1 and is accepted. Wire state is not in the backup file; it should be added to backups later so a restore keeps
+   `minVer` and the windows (not done here: the backup format is unchanged in this branch).
 4. Decrypt accepts both formats by prefix until `minVer` says otherwise. Mixed groups work per recipient: each
    fan-out copy is v1 or v0 according to that member.
 5. Device-to-device sync (same account, "Linked devices") is **unchanged**: it already binds `aad = from || to` (device
    addresses) with its own sync key and relay ids, and has its own dedupe, so it stays on that scheme.
+
+**Size.** The relay refuses bodies over 24000 characters. v1 adds about 130 bytes of plaintext fields. When a message
+would not fit, optional extras are dropped in this order: the old-client copy of an attachment caption (`text` carries the
+placeholder only; the real caption stays in `cap`), the link-preview image, the link preview. `crypto.test.ts` checks the
+worst case.
 
 **What Phase 0 does not give.** Still one static key per pair for life: no forward secrecy, no post-compromise
 security, no post-quantum protection (recorded traffic can be decrypted later if a secret key or a quantum computer
@@ -122,7 +144,8 @@ mixed v0/v1 group fan-out.
   `unsafe-inline`, no `unsafe-eval`, no wasm); `style-src 'self'` and `style-src-attr 'unsafe-inline'` (a few Svelte
   `style=` custom properties); `img-src`/`media-src 'self' blob: data:`; `font-src 'self' data:`;
   `connect-src 'self' wss://miga.vniverse77.com https://miga.vniverse77.com` (+ `ipc: http://ipc.localhost` in
-  packaged builds); `worker-src 'self' blob:` (proof-of-work worker, service worker); `manifest-src 'self'`;
+  packaged builds; the policy of the web build hard-codes the public relay host, so a self-hosted copy of the web build
+  must change `relay` in `web/vite.config.ts` or rely on `'self'`, which covers the page's own host); `worker-src 'self' blob:` (proof-of-work worker, service worker); `manifest-src 'self'`;
   `object-src 'none'`; `frame-src 'none'`; `base-uri 'self'`; `form-action 'self'`. Link-preview fetching happens in
   native code (not subject to CSP) and never in the page.
 - **Android backup.** `android-patch/apply.sh` sets `android:allowBackup="false"` and points

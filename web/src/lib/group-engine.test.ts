@@ -423,7 +423,7 @@ Deno.test('create attaches the proof of work only to the invitee it was solved f
 	const pow = solveSync(a.address, b.address, powDay());
 	const rec = await a.engine.create('Test Group', [b.address, c.address], { [b.address]: pow });
 	await net.pump();
-	const seen = net.delivered.map((w) => [w.to, decrypt(net.clients.get(w.to)!.id, w.from, w.body)?.pow !== undefined] as const);
+	const seen = net.delivered.map((w) => [w.to, w.plain?.pow !== undefined] as const);
 	assertEquals(seen.find(([t]) => t === b.address)?.[1], true);
 	assertEquals(seen.find(([t]) => t === c.address)?.[1], false);
 	assertEquals(b.engine.get(rec.state.id)?.request, true);

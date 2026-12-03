@@ -71,3 +71,4 @@ passphrase, tampered header and ciphertext, KDF limits and recovery code text ha
 - The backup format is unchanged by envelope v1 and holds no wire state (send counters, replay window,
   negotiated `e1` / no-downgrade flags; see `PROTOCOL.md`). After a restore each contact is negotiated again: the
   first messages are v0, then v1. Send counters follow the clock, so they never go backwards.
+  Later: wire state should be included in backups (feat/auto-backup owns the format).

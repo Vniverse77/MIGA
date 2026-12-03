@@ -40,7 +40,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		cleanReply,
 		decrypt,
 		decryptResult,
-		EPHEMERAL,
+		decryptLive,
+		encryptHello,
 		editTime,
 		encrypt,
 		encryptDelete,
@@ -990,7 +991,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			onLive: (f) => {
 				// Receiving does not depend on my own setting: the sender chooses.
 				if (blocked.includes(f.from) || contacts.find((c) => c.address === f.from)?.request) return;
-				const plain = decrypt(me, f.from, f.body, EPHEMERAL);
+				const plain = decryptLive(me, f.from, f.body);
 				if (!plain) return; // also what an old client does with a `typing` frame
 				if (plain.g) return gc?.handleLive(f.from, plain);
 				// The relay forwards ephemeral frames concurrently, so two can swap places: the sender's clock decides.
@@ -1018,11 +1019,16 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			onMessage: (m) => {
 				// Blocked: acknowledged (the relay deletes it) and dropped without a trace.
 				if (blocked.includes(m.from)) return true;
-				const { plain, replay } = decryptResult(me, m.from, m.body, m.id);
+				// A persistent message always has a relay id; an empty one must never be taken for an ephemeral frame.
+				if (!m.id) return true;
+				const { plain, replay, downgrade } = decryptResult(me, m.from, m.body, m.id);
+				// A v0 message from a peer that must speak v1 (it lost its state): tell it, rarely, that we speak e1.
+				if (downgrade) sendHello(m.from);
 				// A replayed v1 envelope of a message we already stored: the sender may be waiting for our receipt, so say it again.
 				if (replay && chats[m.from]?.some((x) => x.id === m.id && !x.mine)) queueAck(m.from, m.id);
 				// Anything we cannot open is acknowledged too, so it does not clog the queue.
 				if (!plain) return true;
+				if (plain.hello) return true; // capabilities ping: already applied inside decrypt
 				// Live typing is ephemeral; one that still came as a normal message (old relay) is dropped.
 				if (plain.live !== undefined || plain.typing !== undefined) return true;
 				// Group payloads (`group` / `g`) belong to the GroupEngine (docs/PROTOCOL.md, "Groups (v1)"), never to 1:1 chats.
@@ -2182,6 +2188,16 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	/** Per pending message: tries so far and when the next one is due (memory only; a restart starts again). */
 	const retryTrack = new Map<string, Track>();
+
+	/** Last capabilities ping per peer (memory only): at most one every 5 minutes. */
+	const helloAt = new Map<string, number>();
+	function sendHello(peer: string): void {
+		const me = identity;
+		const now = Date.now();
+		if (!me || now - (helloAt.get(peer) ?? 0) < 5 * 60_000) return;
+		helloAt.set(peer, now);
+		sendCtl(peer, (mid) => encryptHello(me, peer, mid));
+	}
 
 	/** Sends a control message under a fresh relay id; `make` seals it bound to that id (envelope v1). */
 	function sendCtl(to: string, make: (mid: string) => string): boolean {

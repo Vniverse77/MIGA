@@ -11,7 +11,9 @@ import {
 	encryptGroup,
 	encryptLive,
 	encryptReceipt,
-	EPHEMERAL,
+	decryptLive,
+	encryptHello,
+	encryptTyping,
 	fromBase64,
 	hexToBytes,
 	identityFromSecret,
@@ -24,7 +26,7 @@ import {
 	sharedKey,
 	toBase64
 } from './crypto.ts';
-import { MemoryWireStore, SEEN_MAX, setWireStore, wireStore } from './wire.ts';
+import { DEVS_MAX, LocalWireStore, MemoryWireStore, mergeInto, SEEN_MAX, setWireStore, wireStore, type WireStore } from './wire.ts';
 
 const A = identityFromSecret(new Uint8Array(32).fill(1));
 const B = identityFromSecret(new Uint8Array(32).fill(2));
@@ -157,14 +159,17 @@ Deno.test('reflection: a v1 body bounced back to its sender "from the recipient"
 	assertEquals(decrypt(b, a.address, body, id)?.text, 'mine'); // the real delivery still works
 });
 
-Deno.test('v0 had no such protection: the same bounce is accepted (why v1 exists)', () => {
+Deno.test('old-format v0 (no sender field) has no direction binding: a bounce is accepted; new v0 names its sender and is not', () => {
 	fresh();
 	const a = newIdentity();
 	const b = newIdentity();
 	const id = randomId();
+	const old = sealV0(sharedKey(a, b.address), JSON.stringify({ v: 0, text: 'mine', ts: 1 }));
+	assertEquals(decrypt(a, b.address, old, id)?.text, 'mine'); // reflected to its author: why v1 exists
 	const body = encrypt(a, b.address, id, 'mine');
 	assert(!body.startsWith('m1.'));
-	assertEquals(decrypt(a, b.address, body, id)?.text, 'mine');
+	assertEquals(decrypt(a, b.address, body, id), null);
+	assertEquals(decrypt(b, a.address, body, id)?.text, 'mine');
 });
 
 Deno.test('msgId swap: the relay id is bound by AAD and repeated inside the plaintext', () => {
@@ -173,7 +178,8 @@ Deno.test('msgId swap: the relay id is bound by AAD and repeated inside the plai
 	const id = randomId();
 	const body = encrypt(a, b.address, id, 'bound');
 	assertEquals(decrypt(b, a.address, body, randomId()), null); // delivered under another relay id
-	assertEquals(decrypt(b, a.address, body, EPHEMERAL), null); // or as an ephemeral frame
+	assertEquals(decrypt(b, a.address, body, ''), null); // an empty id is never accepted on the persistent path
+	assertEquals(decryptLive(b, a.address, body), null); // nor can it be passed off as an ephemeral frame
 	// AAD says "swapped", but the plaintext id disagrees: still rejected.
 	const key = sharedKey(a, b.address);
 	const forged = sealV1(key, JSON.stringify({ v: 1, id: 'other', seq: Date.now() + 5, text: 'x', ts: 1 }), a.address, b.address, 'relayid');
@@ -219,9 +225,9 @@ Deno.test('the window is bounded: ids that left it are still rejected through th
 		const id = randomId();
 		assertEquals(decrypt(b, a.address, encrypt(a, b.address, id, 'n'), id)?.text, 'n');
 	}
-	const st = wireStore().get(b.address, a.address);
-	assertEquals(st.seen.length, SEEN_MAX);
-	assert(!st.seen.some(([i]) => i === first), 'the first id fell out of the window');
+	const win = Object.values(wireStore().get(b.address, a.address).devs)[0];
+	assertEquals(win.seen.length, SEEN_MAX);
+	assert(!win.seen.some(([i]) => i === first), 'the first id fell out of the window');
 	assertEquals(decryptResult(b, a.address, firstBody, first), { plain: null, replay: true });
 });
 
@@ -254,9 +260,10 @@ Deno.test('ephemeral frames: v1, bound to direction, no replay window (the sende
 	const { from: a, to: b } = negotiate();
 	const live = encryptLive(a, b.address, 'typing…');
 	assert(live.startsWith('m1.'));
-	assertEquals(decrypt(b, a.address, live, EPHEMERAL)?.live, 'typing…');
-	assertEquals(decrypt(b, a.address, live, EPHEMERAL)?.live, 'typing…');
-	assertEquals(decrypt(a, b.address, live, EPHEMERAL), null);
+	assertEquals(decryptLive(b, a.address, live)?.live, 'typing…');
+	assertEquals(decryptLive(b, a.address, live)?.live, 'typing…');
+	assertEquals(decryptLive(a, b.address, live), null);
+	assertEquals(decrypt(b, a.address, live, ''), null);
 	assertEquals(decrypt(b, a.address, live, randomId()), null);
 });
 
@@ -293,4 +300,216 @@ Deno.test('mixed group fan-out: v1 to the member that advertised e1, v0 to the o
 
 Deno.test('hexToBytes of an address is the 32-byte public key used in the AAD', () => {
 	assertEquals(hexToBytes(A.address).length, 32);
+});
+
+// ── Review fixes ─────────────────────────────────────────────────────────────────────────
+
+/** Runs `fn` with `store` active (one process plays several installs). */
+function on<T>(store: WireStore, fn: () => T): T {
+	const before = wireStore();
+	setWireStore(store);
+	try {
+		return fn();
+	} finally {
+		setWireStore(before);
+	}
+}
+
+Deno.test('linked devices: clock skew and >256 messages from one device never drop the other device\'s messages', () => {
+	fresh();
+	const acct = newIdentity(); // two installs share this account key
+	const peer = newIdentity();
+	const dev1 = new MemoryWireStore(), dev2 = new MemoryWireStore(), rcv = new MemoryWireStore();
+	assertNotEquals(dev1.devTag(), dev2.devTag());
+	// negotiate: each install says hello (v0) to the peer, the peer answers (v1) to the account.
+	for (const d of [dev1, dev2]) {
+		const hid = randomId();
+		const hello = on(d, () => encrypt(acct, peer.address, hid, 'hi'));
+		assertEquals(on(rcv, () => decrypt(peer, acct.address, hello, hid))?.text, 'hi');
+		const rid = randomId();
+		const reply = on(rcv, () => encrypt(peer, acct.address, rid, 'yo'));
+		assertEquals(on(d, () => decrypt(acct, peer.address, reply, rid))?.text, 'yo');
+	}
+	const realNow = Date.now;
+	try {
+		// device 1's clock runs a day ahead and it sends more than the window holds.
+		Date.now = () => realNow() + 86_400_000;
+		for (let i = 0; i < SEEN_MAX + 40; i++) {
+			const id = randomId();
+			assertEquals(on(rcv, () => decrypt(peer, acct.address, on(dev1, () => encrypt(acct, peer.address, id, 'a')), id))?.text, 'a');
+		}
+		// device 2, on the true clock, is far below device 1's floor, but has its own window.
+		Date.now = realNow;
+		const id = randomId();
+		const body = on(dev2, () => encrypt(acct, peer.address, id, 'from device 2'));
+		assert(body.startsWith('m1.'));
+		assertEquals(on(rcv, () => decrypt(peer, acct.address, body, id))?.text, 'from device 2');
+		assertEquals(on(rcv, () => decryptResult(peer, acct.address, body, id).replay), true);
+		assertEquals(Object.keys(rcv.get(peer.address, acct.address).devs).length, 2);
+	} finally {
+		Date.now = realNow;
+	}
+});
+
+Deno.test('device windows are bounded: the least recently used device is dropped beyond DEVS_MAX', () => {
+	fresh();
+	const { from: a, to: b } = negotiate();
+	const st = wireStore().get(b.address, a.address);
+	for (let i = 0; i < DEVS_MAX + 4; i++) {
+		st.devs[(i + 0x1000).toString(16).padStart(16, '0')] = { floor: 0, seen: [], t: i + 1 };
+	}
+	const id = randomId();
+	decrypt(b, a.address, encrypt(a, b.address, id, 'x'), id);
+	assertEquals(Object.keys(st.devs).length, DEVS_MAX);
+});
+
+Deno.test('a v1 message without a valid device tag is rejected', () => {
+	fresh();
+	const { from: a, to: b } = negotiate();
+	const key = sharedKey(a, b.address);
+	for (const dev of [undefined, 'zz', 'A'.repeat(16), 'a'.repeat(15)]) {
+		const forged = sealV1(key, JSON.stringify({ v: 1, id: 'q1', seq: Date.now() + 9, ...(dev ? { dev } : {}), text: 'x', ts: 1 }), a.address, b.address, 'q1');
+		assertEquals(decrypt(b, a.address, forged, 'q1'), null);
+	}
+});
+
+Deno.test('empty or malformed relay ids never reach the ephemeral path', () => {
+	fresh();
+	const { from: a, to: b } = negotiate();
+	const id = randomId();
+	const persistent = encrypt(a, b.address, id, 'p');
+	const v0 = sealV0(sharedKey(a, b.address), JSON.stringify({ v: 0, text: 'v0', ts: 1 }));
+	for (const bad of ['', 'has space', 'x'.repeat(65), 'a/b']) {
+		assertEquals(decryptResult(b, a.address, persistent, bad), { plain: null });
+		assertEquals(decryptResult(b, a.address, v0, bad), { plain: null });
+	}
+	assertEquals(decryptLive(b, a.address, persistent), null);
+	const live = encryptTyping(a, b.address, true);
+	assertEquals(decrypt(b, a.address, live, id), null);
+	assertEquals(decryptLive(b, a.address, live)?.typing, true);
+	assertEquals(decrypt(b, a.address, persistent, id)?.text, 'p');
+});
+
+Deno.test('a bounced v0 message cannot turn a v0-only peer into an e1 peer (and is not accepted)', () => {
+	fresh();
+	const a = newIdentity();
+	const old = newIdentity(); // never speaks e1
+	const id = randomId();
+	const mine = encrypt(a, old.address, id, 'hello'); // v0, carries caps and f = a
+	assertEquals(decrypt(a, old.address, mine, id), null); // the relay reflects it "from old"
+	assertEquals(wireStore().get(a.address, old.address).e1, false);
+	assert(!encrypt(a, old.address, randomId(), 'still v0').startsWith('m1.'));
+	// caps without a matching sender (an old-format message) are ignored too; with the right sender they count.
+	const key = sharedKey(old, a.address);
+	assertEquals(decrypt(a, old.address, sealV0(key, JSON.stringify({ v: 0, text: 'x', ts: 1, caps: ['e1'] })), 'z1')?.text, 'x');
+	assertEquals(wireStore().get(a.address, old.address).e1, false);
+	assertEquals(decrypt(a, old.address, sealV0(key, JSON.stringify({ v: 0, text: 'y', ts: 1, caps: ['e1'], f: old.address })), 'z2')?.text, 'y');
+	assertEquals(wireStore().get(a.address, old.address).e1, true);
+});
+
+Deno.test('lost state: a refused v0 asks for a capabilities ping, and the ping lets the peer retry as v1', () => {
+	fresh();
+	const { from: a, to: b } = negotiate();
+	const aStore = wireStore(); // holds min=1 for b
+	// b reinstalls: empty state, same identity. Its first message is v0.
+	const bNew = new MemoryWireStore();
+	const hid = randomId();
+	const v0 = on(bNew, () => encrypt(b, a.address, hid, 'I am back'));
+	assert(!v0.startsWith('m1.'));
+	const res = on(aStore, () => decryptResult(a, b.address, v0, hid));
+	assertEquals([res.plain, res.downgrade], [null, true]);
+	// a answers with the ping; b opens it (no bubble) and now knows e1.
+	const pid = randomId();
+	const ping = on(aStore, () => encryptHello(a, b.address, pid));
+	assert(ping.startsWith('m1.'));
+	assertEquals(on(bNew, () => decrypt(b, a.address, ping, pid))?.hello, true);
+	assertEquals(bNew.get(b.address, a.address).e1, true);
+	// b's retry (same id) now goes out as v1 and is accepted.
+	const retry = on(bNew, () => encrypt(b, a.address, hid, 'I am back'));
+	assert(retry.startsWith('m1.'));
+	assertEquals(on(aStore, () => decrypt(a, b.address, retry, hid))?.text, 'I am back');
+});
+
+function fakeStorage() {
+	const m = new Map<string, string>();
+	return Object.assign(Object.create(null), {
+		getItem: (k: string) => m.get(k) ?? null,
+		setItem: (k: string, v: string) => void m.set(k, String(v)),
+		removeItem: (k: string) => void m.delete(k),
+		raw: m
+	});
+}
+
+Deno.test('persistence: accepting a v1 message writes the replay window synchronously; two tabs merge', () => {
+	fresh();
+	const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+	const ls = fakeStorage();
+	Object.defineProperty(globalThis, 'localStorage', { value: ls, configurable: true });
+	try {
+		const { from: a, to: b } = negotiate();
+		const tab1 = new LocalWireStore();
+		const tab2 = new LocalWireStore();
+		setWireStore(tab1);
+		// tab1 negotiates and accepts one message; the write must be there at once, without waiting for the batch timer.
+		const hid = randomId();
+		decrypt(b, a.address, encrypt(a, b.address, hid, 'hello'), hid);
+		const rid = randomId();
+		const sealed = (() => { setWireStore(tab1); return encrypt(b, a.address, rid, 'reply'); })();
+		assertEquals(decrypt(a, b.address, sealed, rid)?.text, 'reply');
+		const key = 'miga.wire.' + b.address;
+		const stored = JSON.parse(ls.getItem(key)!);
+		assertEquals(Object.values(stored.devs as Record<string, { seen: unknown[] }>)[0].seen.length, 1);
+		assertEquals(stored.min, 1);
+		// tab2 (stale cache: it never saw tab1's write) accepts another message from the same device; both ids survive.
+		setWireStore(tab2);
+		const sid = randomId();
+		const second = (() => { setWireStore(tab1); return encrypt(b, a.address, sid, 'second'); })();
+		setWireStore(tab2);
+		assertEquals(decrypt(a, b.address, second, sid)?.text, 'second');
+		const merged = JSON.parse(ls.getItem(key)!);
+		const ids = Object.values(merged.devs as Record<string, { seen: [string, number][] }>).flatMap((d) => d.seen.map(([i]) => i));
+		assert(ids.includes(rid) && ids.includes(sid), 'union of both tabs');
+		tab1.discard();
+		tab2.discard();
+	} finally {
+		if (had) Object.defineProperty(globalThis, 'localStorage', had);
+		else delete (globalThis as { localStorage?: unknown }).localStorage;
+	}
+});
+
+Deno.test('mergeInto: union of seen, max floor / sent / min, OR of e1', () => {
+	const dev = 'a'.repeat(16);
+	const x = { sent: 5, e1: false, min: 0 as const, devs: { [dev]: { floor: 3, seen: [['a', 10]] as [string, number][], t: 1 } } };
+	const y = { sent: 9, e1: true, min: 1 as const, devs: { [dev]: { floor: 7, seen: [['b', 8], ['a', 10]] as [string, number][], t: 5 } } };
+	mergeInto(x, y);
+	assertEquals([x.sent, x.e1, x.min, x.devs[dev].floor, x.devs[dev].t], [9, true, 1, 7, 5]);
+	assertEquals(x.devs[dev].seen, [['b', 8], ['a', 10]]);
+});
+
+Deno.test('e1Aad insists on two 32-byte addresses', () => {
+	assertThrows(() => e1Aad('ab', B.address, 'x'));
+	assertThrows(() => e1Aad(A.address, B.address.slice(2), 'x'));
+	assertEquals(e1Aad(A.address, B.address, 'x').length, 7 + 64 + 1);
+});
+
+Deno.test('worst-case message stays under the relay body limit (24000 chars)', () => {
+	fresh();
+	const { from: a, to: b } = negotiate();
+	const att = { blob: 'a'.repeat(32), key: 'b'.repeat(64), nonce: 'c'.repeat(48), hash: 'd'.repeat(64), mime: 'image/webp', size: 9000, w: 512, h: 512, thumb: '' };
+	const thumb = 'data:image/webp;base64,' + 'A'.repeat(4000 - 0);
+	const prev = {
+		url: 'https://example.com/' + 'x'.repeat(2028),
+		title: '\u20ac'.repeat(200),
+		desc: '\u20ac'.repeat(300),
+		site: '\u20ac'.repeat(80),
+		img: { ...att, thumb }
+	};
+	const reply = { id: randomId(), from: A.address, text: '\u{1F600}'.repeat(120) };
+	const euro = '\u20ac'.repeat(4000); // 4000 UTF-16 units (the composer limit), 3 bytes each in UTF-8
+	const id = randomId();
+	const worst = encrypt(a, b.address, id, euro, 'n'.repeat(40), reply, undefined, undefined, prev);
+	assert(worst.length <= 24000, 'text + reply + preview: ' + worst.length);
+	// An attachment caption travels twice (placeholder text and `cap`): 2000 euro signs is the most that fits.
+	const captioned = encrypt(a, b.address, randomId(), '\u20ac'.repeat(3000), 'n'.repeat(40), reply, undefined, { ...att, thumb });
+	assert(captioned.length <= 24000, 'caption + thumb: ' + captioned.length);
 });
