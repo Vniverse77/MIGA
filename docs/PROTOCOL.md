@@ -1,4 +1,4 @@
-# MIGA protocol v0
+# MIGA protocol v0 (with envelope v1)
 
 Status: experimental. Not audited. Do not rely on it for safety-critical communication yet.
 
@@ -45,6 +45,107 @@ Status: experimental. Not audited. Do not rely on it for safety-critical communi
 
 Known limits of v0: no forward secrecy and no post-compromise security (a stolen secret key
 decrypts past messages that were recorded). A ratchet (Double Ratchet or MLS) is planned.
+v0 also has no AAD: nothing binds a ciphertext to its direction or relay id, so a relay can bounce a
+message back to its sender "from the recipient", swap ids or replay it. Envelope v1 (next section) closes
+exactly that, and nothing more.
+
+## Envelope v1 (hardening, "Phase 0")
+
+Status: experimental, like everything here. Envelope v1 changes **only** the framing around the same static pair
+key: the key derivation (steps 1-3 above), addresses, attachments and the backup format are untouched. It does not add
+forward secrecy, post-compromise security or post-quantum protection (see "What Phase 0 does not give").
+
+**Wire format.** `body = "m1." || base64(0x01 || 0x01 || nonce(24) || ciphertext)`: version byte `0x01`, type byte
+`0x01` (message), a random 24-byte nonce, XChaCha20-Poly1305 with the pair key. The text prefix `m1.` can never be the
+start of a v0 body: v0 is plain base64 of `nonce || ciphertext`, and `.` is not in the base64 alphabet, so
+receivers choose the format by prefix without ambiguity. The relay forwards the string like any other `body`.
+
+**AAD** `= utf8("miga-e1") || from(32) || to(32) || utf8(msgId)`: `from` and `to` are the raw 32-byte account public
+keys of the sender and the recipient, in that order (direction is kept, not sorted), `msgId` is the relay id the message
+travels under. Consequences: a message the relay sends back to its author (as if from the recipient) fails
+authentication (reflection); a message delivered under another relay id fails authentication (id swapping).
+Ephemeral frames (live typing, which have no relay id) use the empty `msgId`; they are still direction-bound.
+
+**Plaintext** is the v0 JSON with `"v":1` plus `"id":"<msgId>"` (must equal the relay id, checked after decryption),
+`"seq":<integer>` and `"caps":["e1"]`. Ephemeral frames carry neither `seq` nor a non-empty `id`. The 256-byte
+space padding and every payload field (text, reply, att, edit, del, ack, seen, photo, group, g, pow) are as in v0.
+Which relay id each sender uses: normal messages their message id; control messages (receipts, edits, deletes, photo)
+a fresh random id per message; group fan-out the per-recipient wire id (`wireId(gid, key, recipient)`); live frames none.
+
+**Send counter.** `seq` is per peer and direction, persisted (`miga.wire.<peer>` in local storage), strictly
+increasing, and defined as `max(last + 1, Date.now() in ms)`. Following the clock means a device that lost its state
+(a restore from backup, whose format does not contain wire state) still produces larger numbers than before.
+
+**Replay window (receiver).** Per peer it keeps the 256 most recently accepted `(id, seq)` pairs and a `floor` (the
+highest `seq` that fell out of the window). A v1 message is accepted only if it authenticates, its plaintext `id`
+equals the relay id, its `seq` is a positive integer **above the floor** and its id is **not** in the window.
+Out of order but new is accepted (a later number may arrive first, or a retry may overtake); a seen id or anything at or
+below the floor is rejected, so the window is bounded in memory and nothing evicted can come back. A rejected replay is
+dropped and acknowledged to the relay (so the queue does not clog) and, when it is a message already stored, the
+receiver sends its delivery receipt again (the sender may have missed it). A retry of the same message is re-encrypted
+(new nonce, new `seq`, same id) and is therefore rejected as a replay by a receiver that already has it. Ephemeral frames
+are not tracked; their order is already decided by the sender's clock. State is lost if the receiver loses its storage:
+then recorded old v1 messages could be accepted once more (the same is true of v0, which has no protection at all).
+
+**Negotiation (old clients silently drop what they cannot read, so v1 is never sent blindly).**
+1. Every v0 plaintext now carries `"caps":["e1"]` (old clients ignore unknown keys). Every v1 plaintext does too.
+2. A client sends v1 to a contact only after it has opened a message from that contact that advertised `e1`; otherwise
+   it sends v0. So the first message to someone new is v0; the answer is v1.
+3. Once a v1 message from a peer has been accepted, `minVer = 1` is stored for that peer and **v0 from it is refused**
+   from then on (no downgrade). A peer that loses its state and starts again in v0 is not understood until it learns our
+   `e1` from the v1 messages we send it, which carry `caps` as well; its first v0 messages are dropped.
+4. Decrypt accepts both formats by prefix until `minVer` says otherwise. Mixed groups work per recipient: each
+   fan-out copy is v1 or v0 according to that member.
+5. Device-to-device sync (same account, "Linked devices") is **unchanged**: it already binds `aad = from || to` (device
+   addresses) with its own sync key and relay ids, and has its own dedupe, so it stays on that scheme.
+
+**What Phase 0 does not give.** Still one static key per pair for life: no forward secrecy, no post-compromise
+security, no post-quantum protection (recorded traffic can be decrypted later if a secret key or a quantum computer
+turns up). No per-device keys or revocation. Metadata is as visible to the relay as before. Roadmap, each a separate
+reviewed step: per-device identities and a hybrid X25519 + ML-KEM-768 handshake (phase 1), a Double Ratchet per
+device pair (phase 2), periodic post-quantum rekeying (phase 3), sealed sender and fixed envelope sizes (phase 4).
+No claim of "post-quantum" or "audited" is made until an external audit.
+
+**Tests.** `web/src/lib/crypto.test.ts`: known-answer vectors (static pair key, safety number, v0 and v1 sealed with a
+fixed nonce), AAD tamper, reflection, id swap, replay, out-of-order, bounded window, negotiation, no downgrade,
+mixed v0/v1 group fan-out.
+
+## Platform hardening (Phase 0)
+
+- **Content Security Policy.** Web app and static site: SvelteKit `csp` in hash mode (`web/vite.config.ts`) puts a
+  `<meta http-equiv>` policy into every prerendered page, with a hash for the one inline script SvelteKit generates;
+  the theme bootstrap script is a separate file (`/theme-init.js`) so no inline script of ours is needed. The relay adds
+  a header (`securityHeaders`, `relay/main.go`) with the directives a `<meta>` cannot carry (`frame-ancestors 'none'`)
+  plus the non-script directives; `script-src` is left to the page's own policy because its hash differs per page and
+  per build (a browser enforces header and meta together, so the stricter result applies). Desktop and Android:
+  `desktop/src-tauri/tauri.conf.json`. Policy: `default-src 'none'`; `script-src 'self'` (+ page hash; no
+  `unsafe-inline`, no `unsafe-eval`, no wasm); `style-src 'self'` and `style-src-attr 'unsafe-inline'` (a few Svelte
+  `style=` custom properties); `img-src`/`media-src 'self' blob: data:`; `font-src 'self' data:`;
+  `connect-src 'self' wss://miga.vniverse77.com https://miga.vniverse77.com` (+ `ipc: http://ipc.localhost` in
+  packaged builds); `worker-src 'self' blob:` (proof-of-work worker, service worker); `manifest-src 'self'`;
+  `object-src 'none'`; `frame-src 'none'`; `base-uri 'self'`; `form-action 'self'`. Link-preview fetching happens in
+  native code (not subject to CSP) and never in the page.
+- **Android backup.** `android-patch/apply.sh` sets `android:allowBackup="false"` and points
+  `android:dataExtractionRules` / `android:fullBackupContent` at rule files that exclude every domain, so neither
+  Auto Backup, adb backup nor device transfer copies the account key or chats. The only supported copy is the user's
+  encrypted backup file (`docs/BACKUP.md`).
+
+### Key storage at rest (design note; not implemented in Phase 0)
+
+Today the account secret (`miga.identity`), the device key and the pair state sit unencrypted in local storage /
+IndexedDB, readable by anything that runs in the page origin or reads the profile folder. Options, with the reason
+nothing was shipped yet:
+
+| Option | Protects against | Cost and risk |
+|---|---|---|
+| Tauri: OS keystore (Secret Service / Keychain / Credential Manager) holding a wrapping key | other local users, a copied profile, disk theft without login | needs a Tauri plugin and a one-time migration; `loadIdentity()` is synchronous today and would become async everywhere |
+| Android: Android Keystore (hardware-backed key, non-extractable) wrapping the secret | adb/root-less theft, backups, cloned storage | a native plugin (Kotlin) and the same migration; keystore keys die with a factory reset |
+| Browser: non-extractable WebCrypto `CryptoKey` in IndexedDB wrapping the secret | copied storage files, casual extraction | does not stop code running in the origin (it can ask the key to decrypt); XSS is what CSP is for |
+| Optional passphrase lock (scrypt, like the backup) | device loss, shared computers | the user can lock themselves out of the identity: needs an explicit recovery story and a visible warning |
+
+Phase 0 ships none of them on purpose: a mistake here locks people out of their only copy of an identity that has no
+server-side recovery. Next step (Phase 0b): wrap the secret with a keystore/WebCrypto key *beside* the plain copy,
+verify the unlock on every start, and only delete the plain copy in a later release; the passphrase lock stays opt-in.
 
 ## Relay wire format
 
@@ -55,7 +156,7 @@ JSON text frames over one WebSocket at `/ws`. Field `t` is the frame type.
 | relay → client | `{"t":"challenge","nonce":"<64 hex>"}` | sent right after connect |
 | client → relay | `{"t":"auth","pub":"<addr>","sig":"<128 hex>"}` | `sig = Ed25519("miga-auth-v0:" + nonce)` |
 | relay → client | `{"t":"ready"}` | authenticated; queued messages follow |
-| client → relay | `{"t":"send","to":"<addr>","id":"<id>","body":"<base64>"}` | `id`: 1–64 chars of `[A-Za-z0-9_-]`, unique per sender |
+| client → relay | `{"t":"send","to":"<addr>","id":"<id>","body":"<base64, or m1.<base64> for envelope v1>"}` | `id`: 1–64 chars of `[A-Za-z0-9_-]`, unique per sender |
 | relay → client | `{"t":"sent","id":"<id>"}` | relay stored the message |
 | relay → client | `{"t":"msg","from":"<addr>","id":"<id>","body":"<base64>","ts":<unix ms>}` | delivery |
 | client → relay | `{"t":"ack","from":"<addr>","id":"<id>"}` | recipient has it; relay deletes its copy |
