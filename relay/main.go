@@ -185,7 +185,7 @@ func (w *cspWriter) WriteHeader(code int) {
 		switch {
 		case code == http.StatusNotModified:
 			// A 304 carries no body: the browser keeps the policy it stored with the page (a different one here would replace it).
-		case code == http.StatusOK && strings.HasPrefix(ct, "text/html"):
+		case (code == http.StatusOK || code == http.StatusPartialContent) && strings.HasPrefix(ct, "text/html"):
 			w.Header().Set("Content-Security-Policy", staticCSP(w.host, w.secure))
 		case strings.HasPrefix(ct, "text/css"):
 			w.Header().Set("Content-Security-Policy", cssCSP)

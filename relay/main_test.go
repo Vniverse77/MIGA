@@ -234,6 +234,17 @@ func TestSecurityHeadersCSP(t *testing.T) {
 			t.Fatalf("304: %d %q", rec.Code, rec.Header().Get("Content-Security-Policy"))
 		}
 	}
+	// A range request for a page (206) is still a page.
+	{
+		req := httptest.NewRequest("GET", "/app/", nil)
+		req.Header.Set("Range", "bytes=0-3")
+		rec := httptest.NewRecorder()
+		securityHeaders(files, false).ServeHTTP(rec, req)
+		csp := rec.Header().Get("Content-Security-Policy")
+		if rec.Code != http.StatusPartialContent || !strings.Contains(csp, "connect-src") || strings.Contains(csp, "default-src") {
+			t.Fatalf("206: %d %q", rec.Code, csp)
+		}
+	}
 	if csp, _ := get("x.example", "/app.css", "", false); !strings.Contains(csp, "style-src 'self'") || strings.Contains(csp, "script-src 'self'") {
 		t.Fatalf("css: %q", csp)
 	}
