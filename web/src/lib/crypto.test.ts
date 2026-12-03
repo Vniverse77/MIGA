@@ -777,13 +777,22 @@ Deno.test('recovery order: the resend after a capabilities ping goes out as v1 o
 	assertEquals(on(aStore, () => decrypt(a, b.address, resent, mid))?.text, 'again');
 });
 
-Deno.test('a failed storage write is reported by flushWritesOk (so nothing is committed or acknowledged)', async () => {
-	const { flushWritesOk, queueWriteForTests } = await import('./storage.ts');
-	assertEquals(await flushWritesOk(), true);
+Deno.test('a failed storage write is reported by flushWritesOk for every message whose range covers it', async () => {
+	const { flushWritesOk, queueWriteForTests, writeMark } = await import('./storage.ts');
+	const start = writeMark();
+	assertEquals(await flushWritesOk(start), true);
+	// Two messages are being stored at the same time; the first one's write fails.
+	const markA = writeMark();
 	queueWriteForTests(() => Promise.reject(new Error('quota')));
+	const markB = writeMark();
 	queueWriteForTests(() => Promise.resolve());
-	assertEquals(await flushWritesOk(), false);
-	assertEquals(await flushWritesOk(), true); // reported once, then clean again
+	// Both waiters see the failure in their own range (no shared flag consumed by the first caller).
+	const [a, b] = await Promise.all([flushWritesOk(markA), flushWritesOk(markA)]);
+	assertEquals([a, b], [false, false]);
+	// A message whose writes all came after the failure is fine.
+	assertEquals(await flushWritesOk(markB), true);
+	// Later messages are not affected by an old failure.
+	const markC = writeMark();
 	queueWriteForTests(() => Promise.resolve());
-	assertEquals(await flushWritesOk(), true);
+	assertEquals(await flushWritesOk(markC), true);
 });

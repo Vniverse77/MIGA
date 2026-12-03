@@ -293,15 +293,22 @@ export async function flushWrites(): Promise<void> {
 	await writeQueue.catch(() => {});
 }
 
+/** Number of the last queued write. Take it before handling a message, pass it to `flushWritesOk`. */
+export function writeMark(): number {
+	return writeSeq;
+}
+
 /**
- * Like `flushWrites`, but says whether every write since the last call succeeded. Used before a message is acknowledged:
- * if the store failed, the relay must deliver it again (and the replay window must not remember it).
+ * Like `flushWrites`, but says whether every write queued after `since` (a `writeMark()`) up to now succeeded. Used
+ * before a message is acknowledged: if its store failed, the relay must deliver it again (and the replay window must
+ * not remember it). Nothing is cleared, so concurrent callers each see the failures in their own range; a failure of
+ * another message's write in the same range only makes this one be delivered again (the safe direction).
  */
-export async function flushWritesOk(): Promise<boolean> {
+export async function flushWritesOk(since = 0): Promise<boolean> {
+	const upto = writeSeq;
 	await writeQueue.catch(() => {});
-	const ok = !writeFailed;
-	writeFailed = false;
-	return ok;
+	if (since < failedFloor) return false; // the record of that range was trimmed: assume the worst
+	return !failedWrites.some((n) => n > since && n <= upto);
 }
 
 /** Removes the account from this browser. The language choice is not personal and stays. */
@@ -378,12 +385,18 @@ let storedPins = '';
 let storedTombs = '';
 let storedHx = '';
 
-/** A queued write failed since the last `flushWritesOk()` (IndexedDB error, quota). */
-let writeFailed = false;
+/** Sequence number of queued writes, and the numbers of the ones that failed (IndexedDB error, quota). */
+let writeSeq = 0;
+const failedWrites: number[] = [];
+/** Failures numbered at or below this were dropped from `failedWrites` (bounded list). */
+let failedFloor = 0;
+const FAILED_MAX = 256;
 
 function queue(job: () => Promise<unknown>): void {
+	const n = ++writeSeq;
 	writeQueue = writeQueue.then(job).catch(() => {
-		writeFailed = true;
+		failedWrites.push(n);
+		while (failedWrites.length > FAILED_MAX) failedFloor = failedWrites.shift()!;
 	});
 }
 

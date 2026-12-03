@@ -122,6 +122,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		eraseAll,
 		flushWrites,
 		flushWritesOk,
+		writeMark,
 		loadBackupInfo,
 		loadData,
 		loadTypingMode,
@@ -1049,6 +1050,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				// follow `flushWrites()`. Strangers' rejected or control frames never leave state behind.
 				let admitted = false;
 				let resendAfterCommit = false;
+				// The delivery receipt to the sender goes out only once the message is durably stored.
+				let receiptAfterStore = false;
+				// Writes queued after this point belong to (at least) this message; their failure means "not stored".
+				const mark = writeMark();
 				const run = (): boolean | Promise<boolean> => {
 				if (plain.hello) {
 					// Capabilities ping from a peer: we now know it speaks e1. What it sent us before it learned that may have been
@@ -1153,20 +1158,24 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				persist();
 				// Stored: tell the sender (also for a re-delivery, in case the first ack was lost).
 				// A request gets nothing back: no "delivered" until it is accepted (the relay's own ack is enough).
-				if (!asRequest) queueAck(m.from, m.id);
+				if (!asRequest) receiptAfterStore = true;
 				return true;
 				};
 				// `run` may throw: that becomes a rejection (not acknowledged) and the pending entry is always cleared.
 				const job = Promise.resolve()
 					.then(run)
 					.then(async (ok) => {
-						if (ok && admitted) {
+						if (ok && (admitted || receiptAfterStore)) {
 							// Stored for good first, then remembered, then acknowledged; a failed write means none of it.
-							if (!(await flushWritesOk())) return false;
+							if (!(await flushWritesOk(mark))) return false;
+						}
+						if (ok && admitted) {
 							opened.commit?.();
 							// After the commit: the peer is now known to speak e1, so the resend goes out as v1.
 							if (resendAfterCommit) resendUnreceipted(me, m.from);
 						}
+						// Stored: tell the sender (also for a re-delivery, in case the first receipt was lost).
+						if (ok && receiptAfterStore) queueAck(m.from, m.id);
 						return ok;
 					})
 					.finally(() => pendingIds.delete(key));
