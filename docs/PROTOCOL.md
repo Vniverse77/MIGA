@@ -60,18 +60,18 @@ forward secrecy, post-compromise security or post-quantum protection (see "What 
 start of a v0 body: v0 is plain base64 of `nonce || ciphertext`, and `.` is not in the base64 alphabet, so
 receivers choose the format by prefix without ambiguity. The relay forwards the string like any other `body`.
 
-**AAD** `= utf8("miga-e1") || from(32) || to(32) || utf8(msgId)`: `from` and `to` are the raw 32-byte account public
+**AAD** `= utf8("miga-e1") || version(1) || type(1) || from(32) || to(32) || utf8(msgId)` (the two header bytes are authenticated too): `from` and `to` are the raw 32-byte account public
 keys of the sender and the recipient, in that order (direction is kept, not sorted), `msgId` is the relay id the message
 travels under. Consequences: a message the relay sends back to its author (as if from the recipient) fails
 authentication (reflection); a message delivered under another relay id fails authentication (id swapping).
-Ephemeral frames (live typing, which have no relay id) bind the empty string; they are still direction-bound. The two
+Ephemeral frames (live typing, which have no relay id) use type byte `0x02` and bind the empty string; they are still direction-bound, and the receiver only accepts ephemeral payload kinds in them (`live`, `typing`, group typing / live text). The two
 paths never mix: the persistent path (`decrypt`) rejects an empty or malformed relay id before it looks at the body, and
 ephemeral frames are opened by a separate call (`decryptLive`) that takes no id, so a relay cannot make a stored message
 skip the replay window by delivering it with `id: ""`.
 
 **Plaintext** is the v0 JSON with `"v":1` plus `"id":"<msgId>"` (must equal the relay id, checked after decryption),
 `"seq":<integer>`, `"dev":"<16 hex>"` and `"caps":["e1"]`. `dev` is a random 8-byte tag every install makes once and keeps
-(linked devices share the account key but not the tag). Ephemeral frames carry neither `seq`, `dev` nor a non-empty `id`. The 256-byte
+(linked devices share the account key but not the tag). Ephemeral frames carry neither `seq`, `dev` nor a non-empty `id`. Type `0x01` is a stored message, `0x02` an ephemeral frame. The 256-byte
 space padding and every payload field (text, reply, att, edit, del, ack, seen, photo, group, g, pow) are as in v0.
 Which relay id each sender uses: normal messages their message id; control messages (receipts, edits, deletes, photo)
 a fresh random id per message; group fan-out the per-recipient wire id (`wireId(gid, key, recipient)`); live frames none.
@@ -86,7 +86,7 @@ fell out of that window). Keying by device matters because linked devices have t
 window per peer, a device whose clock runs ahead could raise the floor above the other device's numbers and get its
 messages silently dropped. A v1 message is accepted only if it authenticates, its plaintext `id` equals the relay id, it
 has a valid `dev`, its `seq` is a positive integer **above that device's floor** and its id is **not** in that window.
-Out of order but new is accepted (a later number may arrive first, or a retry may overtake); a seen id or anything at or
+Out of order but new is accepted (a later number may arrive first, or a retry may overtake). `seen` is kept ordered by `seq` and the entry with the LOWEST `seq` is evicted first, so the floor only rises to the lowest evicted number and one early high `seq` cannot lift it over messages still to come; a seen id or anything at or
 below the floor is rejected, so the window is bounded in memory and nothing evicted can come back. A rejected replay is
 dropped and acknowledged to the relay (so the queue does not clog) and, when it is a message already stored, the
 receiver sends its delivery receipt again (the sender may have missed it). A retry of the same message is re-encrypted
@@ -94,7 +94,7 @@ receiver sends its delivery receipt again (the sender may have missed it). A ret
 are not tracked; their order is already decided by the sender's clock. Storage: one local-storage key per peer. When a v1 message is accepted the window is written **synchronously, before the
 message itself is stored** (the send counter and negotiation flags are batched); every write re-reads the key and merges
 (union of seen ids, maximum of floor / counter / `minVer`, OR of `e1`), and the `storage` event merges writes of a second
-tab into the cache. State is lost if the receiver loses its storage:
+tab into the cache. Wire state is written only for contacts and for strangers that pass admission (first-contact proof of work), and ephemeral frames from addresses that are neither contacts nor fellow group members are ignored, so a spammer cannot fill local storage. The key is per (account, peer), so a restored different account never inherits another's state. State is lost if the receiver loses its storage:
 then recorded old v1 messages could be accepted once more (the same is true of v0, which has no protection at all).
 
 **Negotiation (old clients silently drop what they cannot read, so v1 is never sent blindly).**
@@ -113,8 +113,11 @@ then recorded old v1 messages could be accepted once more (the same is true of v
    `minVer` and the windows (not done here: the backup format is unchanged in this branch).
 4. Decrypt accepts both formats by prefix until `minVer` says otherwise. Mixed groups work per recipient: each
    fan-out copy is v1 or v0 according to that member.
-5. Device-to-device sync (same account, "Linked devices") is **unchanged**: it already binds `aad = from || to` (device
-   addresses) with its own sync key and relay ids, and has its own dedupe, so it stays on that scheme.
+5. Device-to-device sync (same account, "Linked devices") is **unchanged**: it binds `aad = from || to` (the two device
+   addresses; relay ids are not in its AAD) under its own sync key and has its own dedupe, so it stays on that scheme.
+   Limitation: a newly linked device does not receive the sponsor's per-peer `e1` / `minVer` flags (they are not in the link
+   bundle). Its first message to a peer that already refuses v0 is dropped; the capabilities ping (above) then teaches it, and
+   its retry goes out as v1. Carrying the flags in the bundle (or in backups) is later work.
 
 **Size.** The relay refuses bodies over 24000 characters. v1 adds about 130 bytes of plaintext fields. When a message
 would not fit, optional extras are dropped in this order: the old-client copy of an attachment caption (`text` carries the
@@ -138,8 +141,11 @@ mixed v0/v1 group fan-out.
   `<meta http-equiv>` policy into every prerendered page, with a hash for the one inline script SvelteKit generates;
   the theme bootstrap script is a separate file (`/theme-init.js`) so no inline script of ours is needed. The relay adds
   a header (`securityHeaders`, `relay/main.go`) with the directives a `<meta>` cannot carry (`frame-ancestors 'none'`)
-  plus the non-script directives; `script-src` is left to the page's own policy because its hash differs per page and
-  per build (a browser enforces header and meta together, so the stricter result applies). Desktop and Android:
+  plus the non-script directives for HTML pages; `script-src` is left to the page's own policy because its hash differs per
+  page and per build (a browser enforces header and meta together, so the stricter result applies). Non-HTML responses
+  (scripts, workers, the service worker) have no meta, so the header is their whole policy: `default-src 'none';
+  script-src 'self'; connect-src 'self'`, and `script-src 'none'` for SVG. `connect-src` names `ws://` or `wss://` by how
+  the request arrived (IPv6 literals allowed); directory listings are off. Desktop and Android:
   `desktop/src-tauri/tauri.conf.json`. Policy: `default-src 'none'`; `script-src 'self'` (+ page hash; no
   `unsafe-inline`, no `unsafe-eval`, no wasm); `style-src 'self'` and `style-src-attr 'unsafe-inline'` (a few Svelte
   `style=` custom properties); `img-src`/`media-src 'self' blob: data:`; `font-src 'self' data:`;
