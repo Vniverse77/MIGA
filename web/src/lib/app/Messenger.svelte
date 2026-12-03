@@ -3,6 +3,10 @@
 	import { clipboardAvailable, copyText, imagesFrom, nativeImage } from '../clipboard';
 import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './ConfirmDialog.svelte';
 	import BackupDialog from './BackupDialog.svelte';
+	import BackupReminder from './BackupReminder.svelte';
+	import BackupStatus from './BackupStatus.svelte';
+	import ProtectAccount from './ProtectAccount.svelte';
+	import { createAutoBackup } from '../autobackup.svelte';
 	import RestoreDialog, { type Restored } from './RestoreDialog.svelte';
 	import { dismissSheet, sheetOpen } from './Sheet.svelte';
 	import { mergeContacts, type Snapshot } from '../backup-data';
@@ -114,7 +118,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		createIdentity,
 		eraseAll,
 		flushWrites,
+		loadAutoBackupSkip,
 		loadBackupInfo,
+		saveAutoBackupSkip,
 		loadData,
 		loadTypingMode,
 		saveTypingMode,
@@ -380,7 +386,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (layers.lang) return (layers.lang = false), true;
 		if (confirmOpen()) return dismissConfirm(), true;
 		if (sheetOpen()) return dismissSheet(), true;
-		if (nudge) return true;
+		if (protectOpen) return true;
 		if (viewer) return (viewer = null), true;
 		if (msgMenu || gMenu || newMenu || ctx || menuOpen) {
 			msgMenu = null;
@@ -714,7 +720,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	const closeDrawerHandler = slideAway(-1, () => !active, stepBack);
 	function navRules(): Rules | null {
 		void pendingFinish?.();
-		if (!phoneLayout || !identity || !ready || overlayCount > 0 || chatSheet || emojiOpen || gifOpen || msgMenu || gMenu || newMenu || ctx || menuOpen || nudge || layers.lang || confirmOpen() || sheetOpen() || viewer || scanning) return null;
+		if (!phoneLayout || !identity || !ready || overlayCount > 0 || chatSheet || emojiOpen || gifOpen || msgMenu || gMenu || newMenu || ctx || menuOpen || protectOpen || layers.lang || confirmOpen() || sheetOpen() || viewer || scanning) return null;
 		if (screen === 'list') return { right: drawerHandler };
 		if (screen === 'chat') return activeGroup || activeContact ? { right: chatBackHandler, left: profileHandler } : { right: chatBackHandler };
 		if (view === 'settings' && !setPage) return { left: closeDrawerHandler };
@@ -755,8 +761,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let backupInfo = $state<BackupInfo | null>(null);
 	let backupOpen = $state(false);
 	let restoreOpen = $state(false);
-	/** The "back up your key" step right after an address was created. It stays until the person acts. */
-	let nudge = $state(false);
+	/** Automatic backup (autobackup.ts): the engine, its status, and the "Protect your account" step. */
+	const auto = createAutoBackup(() => identity, backupSnapshot);
+	let protectSkipped = $state(loadAutoBackupSkip() > 0);
+	/** The full-screen "Protect your account" step: after an address was created, restored or linked, and once for existing users. */
+	const protectOpen = $derived(!!identity && ready && !auto.status.on && !protectSkipped);
+	$effect(() => {
+		if (identity && ready) auto.engine.start();
+	});
 	/** No backup and no second device: losing this device would lose the account. */
 	const needsBackup = $derived(!!identity && !backupInfo && devices.length === 0);
 
@@ -1561,6 +1573,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				deviceRelay?.send(other.address, randomId(), body);
 			}
 		}
+		await auto.engine.disable().catch(() => {}); // lets go of the remembered file location
 		// Give the goodbye a moment to leave before the keys are gone.
 		setTimeout(() => void eraseAll().then(() => location.reload()), 400);
 	}
@@ -1573,7 +1586,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		saveProfile($state.snapshot(profile));
 		notice = '';
 		start(createIdentity());
-		nudge = true;
 	}
 
 	/** On the new device: fetch the bundle that the code points to and adopt the account. */
@@ -2717,7 +2729,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	function backedUp(kind: 'file' | 'code'): void {
 		saveBackupInfo({ ts: Date.now(), kind });
 		backupInfo = loadBackupInfo();
-		nudge = false;
 	}
 
 	/** Puts a restored account in place and reloads. What the backup brings is merged into what is here. */
@@ -3936,13 +3947,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 {/snippet}
 
 {#snippet backupBanner()}
-	{#if needsBackup && !nudge}
-		<div class="backup-banner" role="region" aria-label={t('set_key')}>
-			<Icon name="alert" size={18} />
-			<p>{t('bk_banner')}</p>
-			<button type="button" class="primary" onclick={() => (backupOpen = true)}>{t('bk_banner_btn')}</button>
-		</div>
-	{/if}
+	<BackupReminder {auto} missing={needsBackup} onprotect={() => (protectSkipped = false)} />
 {/snippet}
 
 {#snippet notifyBanner()}
@@ -4054,17 +4059,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 				</form>
 			{/if}
-		</div>
-	{:else if nudge}
-		<div class="onboard">
-			<div class="card nudge" role="alertdialog" aria-labelledby="nudge-title" aria-describedby="nudge-text">
-				<span class="nudge-icon"><Icon name="key" size={26} /></span>
-				<h1 id="nudge-title">{t('np_title')}</h1>
-				<p id="nudge-text" class="lead">{t('np_text')}</p>
-				<button type="button" class="primary with-icon" onclick={() => (backupOpen = true)}><Icon name="download" size={16} />{t('np_now')}</button>
-				<button type="button" onclick={() => (nudge = false)}>{t('np_later')}</button>
-				<p class="hint">{t('np_later_note')}</p>
-			</div>
 		</div>
 	{:else}
 		{#if isDesktop}
@@ -4441,10 +4435,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 							{:else if curPage === 'key'}
 					<section class="card">
 						<h2>{t('set_key')}</h2>
+{#if !auto.status.on}
 						<div class="bk-status" class:bad={needsBackup}>
 							<Icon name={backupInfo ? 'shield' : 'alert'} size={18} />
 							<span>{backupInfo ? t(backupInfo.kind === 'restored' ? 'set_backup_restored' : 'set_backup_last', { when: dateOf(backupInfo.ts) }) : t('set_backup_never')}</span>
 						</div>
+						{/if}
+						<BackupStatus {auto} onsetup={() => (protectSkipped = false)} />
 						<p class="hint">{t('set_backup_help')}</p>
 						<div class="row stack">
 							<button type="button" class="primary with-icon" onclick={() => (backupOpen = true)}><Icon name="download" size={16} />{t('set_backup_make')}</button>
@@ -5206,6 +5203,17 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 {/if}
 
 <ConfirmDialog />
+{#if protectOpen}
+	<ProtectAccount
+		{auto}
+		onskip={() => ((protectSkipped = true), saveAutoBackupSkip(Date.now()))}
+		ondone={() => {
+			protectSkipped = true;
+			saveAutoBackupSkip(Date.now());
+			backedUp('file');
+		}}
+	/>
+{/if}
 {#if backupOpen && identity}
 	<BackupDialog {identity} snapshot={backupSnapshot} last={backupInfo} onsaved={backedUp} onclose={() => (backupOpen = false)} />
 {/if}
@@ -6046,34 +6054,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		color: var(--muted);
 		line-height: calc(1.2rem - 1px);
 	}
-	.backup-banner {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-		margin: 0 0 0.6rem;
-		padding: 0.5rem 0.5rem 0.5rem 0.7rem;
-		border: 0.5px solid var(--danger);
-		border-radius: var(--radius-lg);
-		background: color-mix(in srgb, var(--danger) 8%, var(--panel));
-	}
-	.backup-banner :global(.icon) {
-		color: var(--danger);
-	}
-	.backup-banner p {
-		flex: 1;
-		min-width: 0;
-		margin: 0;
-		color: var(--text);
-		font-size: 0.78rem;
-		line-height: 1.35;
-	}
-	.backup-banner button {
-		flex: none;
-		width: auto;
-		min-height: 2.25rem;
-		padding: 0 0.7rem;
-		font-size: 0.8rem;
-	}
 	.bk-status {
 		display: flex;
 		align-items: center;
@@ -6089,21 +6069,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 	.set-sum.bad {
 		color: var(--danger);
-	}
-	.nudge-icon {
-		display: grid;
-		place-items: center;
-		width: 3.2rem;
-		height: 3.2rem;
-		border-radius: 50%;
-		background: color-mix(in srgb, var(--accent-2) 16%, transparent);
-		color: var(--accent-2);
-	}
-	.onboard .nudge .hint {
-		margin: 0;
-		color: var(--muted);
-		font-size: 0.8rem;
-		text-align: center;
 	}
 	.notify-banner {
 		display: flex;

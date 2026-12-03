@@ -10,10 +10,15 @@
 // running without a way back. Also on desktop: single instance and remembered window size/position.
 // Tray and close-to-tray are desktop only; on Android the system owns the window lifecycle.
 //
+// Automatic backup (backup.rs, desktop) adds five commands: the person picks the backup file once in a native dialog,
+// the shell remembers the path and rewrites only that file.
+//
 // Link previews (preview.rs) add two more commands, fetch_preview and fetch_preview_image; see that file for the guard.
 // The page may call four small commands (tray_state, set_keep_in_tray, set_notify, set_unread). They carry
 // booleans and one number; nothing else crosses from the page to the shell.
 mod preview;
+#[cfg(desktop)]
+mod backup;
 
 #[cfg(desktop)]
 mod shell {
@@ -308,6 +313,11 @@ pub fn run() {
             shell::set_keep_in_tray,
             shell::set_notify,
             shell::set_unread,
+            backup::backup_pick,
+            backup::backup_write,
+            backup::backup_read,
+            backup::backup_check,
+            backup::backup_forget,
             preview::fetch_preview,
             preview::fetch_preview_image
         ])

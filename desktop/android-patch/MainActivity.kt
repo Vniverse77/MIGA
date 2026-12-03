@@ -73,6 +73,38 @@ class MainActivity : TauriActivity() {
     web?.evaluateJavascript("window.__migaSaved && window.__migaSaved('$answer')", null)
   }
 
+  // Automatic backup: the person picks the backup document once; the grant is persisted so the page can rewrite the same
+  // document later without asking. The answer is JSON {"uri","name"} or "" when cancelled (window.__migaBackupPicked).
+  private val pickBackup = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    val uri: Uri? = result.data?.data
+    var json = ""
+    if (result.resultCode == RESULT_OK && uri != null) {
+      try {
+        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        var name = ""
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+          if (c.moveToFirst()) name = c.getString(0) ?: ""
+        }
+        json = org.json.JSONObject().put("uri", uri.toString()).put("name", name).toString()
+      } catch (e: Exception) {
+        json = ""
+      }
+    }
+    val quoted = org.json.JSONObject.quote(json)
+    web?.evaluateJavascript("window.__migaBackupPicked && window.__migaBackupPicked($quoted)", null)
+  }
+
+  /** True while the grant for this document is still held and the document exists. */
+  private fun backupUriOk(uri: Uri): Boolean {
+    val held = contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission }
+    if (!held) return false
+    return try {
+      contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+    } catch (e: Exception) {
+      false
+    }
+  }
+
   // Notification permission (Android 13+): asked only when the page asks, from a click.
   private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     val answer = if (granted) "granted" else "denied"
@@ -267,6 +299,67 @@ class MainActivity : TauriActivity() {
           pendingSave = null
           web?.evaluateJavascript("window.__migaSaved && window.__migaSaved('error')", null)
         }
+      }
+    }
+
+    // Automatic backup (docs/BACKUP.md). pickBackupFile: system "create document" screen, answer via window.__migaBackupPicked.
+    @JavascriptInterface
+    fun pickBackupFile(name: String) {
+      runOnUiThread {
+        try {
+          val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/octet-stream"
+            putExtra(Intent.EXTRA_TITLE, name)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+          }
+          pickBackup.launch(intent)
+        } catch (e: Exception) {
+          web?.evaluateJavascript("window.__migaBackupPicked && window.__migaBackupPicked('')", null)
+        }
+      }
+    }
+
+    // Replaces the picked document with the bytes ("wt" truncates). Returns "ok", "lost" (grant revoked or document gone) or "io".
+    // JavascriptInterface methods run on a background thread, so the write does not block the UI.
+    @JavascriptInterface
+    fun writeBackup(uri: String, base64: String): String {
+      return try {
+        val u = Uri.parse(uri)
+        if (!backupUriOk(u)) return "lost"
+        val bytes = Base64.decode(base64, Base64.DEFAULT)
+        contentResolver.openOutputStream(u, "wt")?.use { it.write(bytes); it.flush() } ?: return "lost"
+        "ok"
+      } catch (e: SecurityException) {
+        "lost"
+      } catch (e: java.io.FileNotFoundException) {
+        "lost"
+      } catch (e: Exception) {
+        "io"
+      }
+    }
+
+    // The document as stored (base64), or "" when it cannot be read; the page opens it again to verify the write.
+    @JavascriptInterface
+    fun readBackup(uri: String): String {
+      return try {
+        val bytes = contentResolver.openInputStream(Uri.parse(uri))?.use { it.readBytes() } ?: return ""
+        Base64.encodeToString(bytes, Base64.NO_WRAP)
+      } catch (e: Exception) {
+        ""
+      }
+    }
+
+    @JavascriptInterface
+    fun checkBackup(uri: String): String = if (backupUriOk(Uri.parse(uri))) "ok" else "lost"
+
+    // Gives the grant back (another place was chosen, or the person turned automatic backup off).
+    @JavascriptInterface
+    fun forgetBackup(uri: String) {
+      try {
+        contentResolver.releasePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+      } catch (e: Exception) {
+        // already gone
       }
     }
 

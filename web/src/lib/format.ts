@@ -7,3 +7,9 @@ export const dateOf = (ts: number): string =>
 export function sizeOf(bytes: number): string {
 	return bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
 }
+
+/** Date and time in the language of the interface, for "last backup". */
+export const dateTimeOf = (ts: number): string => {
+	const lang = getLanguage() === 'tk' ? 'tr' : getLanguage();
+	return new Date(ts).toLocaleString(lang === 'en' ? [] : lang, { dateStyle: 'medium', timeStyle: 'short' });
+};

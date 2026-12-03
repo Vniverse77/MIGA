@@ -27,7 +27,7 @@ const inTauri = (): boolean => typeof window !== 'undefined' && '__TAURI_INTERNA
 // The four small commands of the shell (src-tauri/src/lib.rs). Called through the core bridge directly,
 // which keeps the page free of extra packages.
 type TrayState = { tray: boolean; keep: boolean; notify: boolean };
-function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+function call<T>(cmd: string, args?: unknown): Promise<T> {
 	const internals = (window as unknown as { __TAURI_INTERNALS__?: { invoke(c: string, a?: unknown): Promise<T> } })
 		.__TAURI_INTERNALS__;
 	if (!internals) return Promise.reject(new Error('not in the app'));
