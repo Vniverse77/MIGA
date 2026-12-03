@@ -13,10 +13,13 @@ import {
 	type LinkPreviewFetcher,
 	type Notifier,
 	type NotifyPermission,
-	type Platform
+	type BackupTarget,
+	type Platform,
+	BackupWriteError
 } from './types';
 import { browserDownload } from './download';
 import { webNotifier } from './webnotify';
+import { browserBackupTarget } from './backup-web';
 
 /** True inside the Tauri shell; false when this build is opened in an ordinary browser. */
 const inTauri = (): boolean => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -107,6 +110,46 @@ async function saveFile(name: string, data: Uint8Array, mime: string): Promise<'
 	return 'saved';
 }
 
+/**
+ * Automatic backup on the desktop: three small commands of the shell (src-tauri/src/backup.rs). The shell keeps the chosen
+ * path itself and writes only there, so the page can never name a path (the dialog plugin's own file scope would also be
+ * forgotten at every restart). The bytes go over the bridge as a raw body.
+ */
+const failure = (e: unknown): BackupWriteError => {
+	const code = String(e);
+	return new BackupWriteError(code === 'lost' ? 'lost' : 'io');
+};
+const nativeBackupTarget: BackupTarget = {
+	kind: 'native',
+	silent: true,
+	async pick(name) {
+		const path = await call<string | null>('backup_pick', { name });
+		if (!path) return null;
+		return { place: path, ref: path };
+	},
+	async write(_ref, _name, bytes) {
+		try {
+			await call<void>('backup_write', bytes);
+		} catch (e) {
+			throw failure(e);
+		}
+	},
+	async read() {
+		try {
+			return new Uint8Array(await call<ArrayBuffer>('backup_read'));
+		} catch {
+			return null;
+		}
+	},
+	async check() {
+		return (await call<string>('backup_check').catch(() => 'lost')) === 'ok' ? 'ok' : 'lost';
+	},
+	resume: async () => true,
+	async forget() {
+		await call('backup_forget').catch(() => {});
+	}
+};
+
 export const platform: Platform = {
 	target: 'desktop',
 	label: 'desktop',
@@ -128,6 +171,7 @@ export const platform: Platform = {
 	openExternal: (url) => void window.open(url, '_blank', 'noopener,noreferrer'),
 	setupWindow,
 	saveFile,
+	backupTarget: inTauri() ? nativeBackupTarget : browserBackupTarget,
 	clipboard: {
 		writeText: (text) => writeText(text),
 		readText: async () => (await readText().catch(() => '')) || '',

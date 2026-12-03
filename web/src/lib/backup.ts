@@ -70,7 +70,7 @@ export function parseHeader(bytes: Uint8Array): Header {
 	};
 }
 
-function deriveKey(passphrase: string, salt: Uint8Array, kdf: Kdf): Promise<Uint8Array> {
+export function deriveKey(passphrase: string, salt: Uint8Array, kdf: Kdf): Promise<Uint8Array> {
 	return scryptAsync(passphraseBytes(passphrase), salt, {
 		N: 2 ** kdf.logN,
 		r: kdf.r,
@@ -116,8 +116,24 @@ export type SealOptions = { kdf?: Kdf; salt?: Uint8Array; nonce?: Uint8Array; co
  */
 export async function seal(kind: Kind, payload: Uint8Array, passphrase: string, options: SealOptions = {}): Promise<Uint8Array> {
 	const kdf = options.kdf ?? DEFAULT_KDF;
-	const deflate = (options.compress ?? kind === KIND_FILE) && canDeflate();
 	const salt = options.salt ?? randomBytes(SALT);
+	const key = await deriveKey(passphrase, salt, kdf);
+	try {
+		return await sealWithKey(kind, payload, key, salt, { ...options, kdf });
+	} finally {
+		key.fill(0);
+	}
+}
+
+/**
+ * The same container, but with a key that was already derived (`deriveKey(passphrase, salt, kdf)`). Automatic backups
+ * (autobackup.ts) keep that key instead of the passphrase, so they can rewrite the file without asking. Every call uses a
+ * fresh random nonce unless one is given; the file is identical in format to one made by `seal` and opens with the passphrase.
+ * The caller keeps ownership of `key` (it is not zeroed here).
+ */
+export async function sealWithKey(kind: Kind, payload: Uint8Array, key: Uint8Array, salt: Uint8Array, options: SealOptions = {}): Promise<Uint8Array> {
+	const kdf = options.kdf ?? DEFAULT_KDF;
+	const deflate = (options.compress ?? kind === KIND_FILE) && canDeflate();
 	const nonce = options.nonce ?? randomBytes(NONCE);
 	const plain = deflate ? await pipe(payload, new CompressionStream('deflate-raw'), MAX_PLAIN) : payload;
 	const head = new Uint8Array(HEADER);
@@ -125,9 +141,7 @@ export async function seal(kind: Kind, payload: Uint8Array, passphrase: string, 
 	head.set([VERSION, kind, deflate ? FLAG_DEFLATE : 0, KDF_SCRYPT, kdf.logN, kdf.r, kdf.p], 4);
 	head.set(salt, 11);
 	head.set(nonce, 11 + SALT);
-	const key = await deriveKey(passphrase, salt, kdf);
 	const sealed = xchacha20poly1305(key, nonce, head).encrypt(plain);
-	key.fill(0);
 	const out = new Uint8Array(HEADER + sealed.length);
 	out.set(head);
 	out.set(sealed, HEADER);
@@ -138,13 +152,21 @@ export async function seal(kind: Kind, payload: Uint8Array, passphrase: string, 
 export async function open(bytes: Uint8Array, passphrase: string): Promise<{ kind: Kind; payload: Uint8Array }> {
 	const header = parseHeader(bytes);
 	const key = await deriveKey(passphrase, header.salt, header.kdf);
+	try {
+		return await openWithKey(bytes, key);
+	} finally {
+		key.fill(0);
+	}
+}
+
+/** Opens a container with an already derived key. The tag check is the only judge: a wrong key is `passphrase`. */
+export async function openWithKey(bytes: Uint8Array, key: Uint8Array): Promise<{ kind: Kind; payload: Uint8Array }> {
+	const header = parseHeader(bytes);
 	let plain: Uint8Array;
 	try {
 		plain = xchacha20poly1305(key, header.nonce, bytes.subarray(0, HEADER)).decrypt(bytes.subarray(HEADER));
 	} catch {
 		throw new BackupError('passphrase');
-	} finally {
-		key.fill(0);
 	}
 	if (header.flags & FLAG_DEFLATE) {
 		if (!canDeflate()) throw new BackupError('unsupported');

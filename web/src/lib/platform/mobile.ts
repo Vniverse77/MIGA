@@ -9,10 +9,13 @@ import {
 	type LinkPreviewFetcher,
 	type Notifier,
 	type NotifyPermission,
-	type Platform
+	type BackupTarget,
+	type Platform,
+	BackupWriteError
 } from './types';
 import { browserDownload } from './download';
 import { webNotifier } from './webnotify';
+import { browserBackupTarget } from './backup-web';
 
 type Native = {
 	setChrome(c: string, l: boolean): void;
@@ -28,6 +31,12 @@ type Native = {
 	batteryExemption?(): void;
 	convertImage?(base64: string, maxEdge: number): string;
 	openExternal?(url: string): boolean;
+	// Automatic backup (MainActivity.kt): a document the person picked once, kept writable through a persisted grant.
+	pickBackupFile?(name: string): void;
+	writeBackup?(uri: string, base64: string): string;
+	readBackup?(uri: string): string;
+	checkBackup?(uri: string): string;
+	forgetBackup?(uri: string): void;
 };
 // MainActivity.kt registers this object; it is absent in a plain browser.
 const native = () => (window as unknown as { MigaNative?: Native }).MigaNative;
@@ -130,6 +139,59 @@ const linkPreview: LinkPreviewFetcher | undefined =
 			}
 		: undefined;
 
+// Automatic backup through the Storage Access Framework. The person picks the document once ("create document" screen,
+// answer through window.__migaBackupPicked); the app keeps a persisted read/write grant for that URI and rewrites it
+// with ContentResolver. A revoked or deleted document answers "lost".
+let picking: ((r: { place: string; ref: string } | null) => void) | null = null;
+function answerPick(json: string): void {
+	const done = picking;
+	picking = null;
+	try {
+		const r = json ? (JSON.parse(json) as { uri?: unknown; name?: unknown }) : null;
+		done?.(r && typeof r.uri === 'string' && r.uri ? { place: typeof r.name === 'string' && r.name ? r.name : 'MIGA backup', ref: r.uri } : null);
+	} catch {
+		done?.(null);
+	}
+}
+const toBase64 = (data: Uint8Array): string => {
+	let binary = '';
+	for (let i = 0; i < data.length; i += 0x8000) binary += String.fromCharCode(...data.subarray(i, i + 0x8000));
+	return btoa(binary);
+};
+const nativeBackupTarget: BackupTarget = {
+	kind: 'native',
+	silent: true,
+	pick(name) {
+		const n = native();
+		if (!n?.pickBackupFile) return Promise.resolve(null);
+		(window as unknown as { __migaBackupPicked?: (json: string) => void }).__migaBackupPicked = answerPick;
+		return new Promise((resolve) => {
+			picking = resolve;
+			n.pickBackupFile!(name);
+		});
+	},
+	async write(ref, _name, bytes) {
+		const n = native();
+		if (!n?.writeBackup || !ref) throw new BackupWriteError('lost');
+		// Let the page paint first: the bridge call blocks the script while the file is written.
+		await new Promise((r) => setTimeout(r, 0));
+		const answer = n.writeBackup(ref, toBase64(bytes));
+		if (answer !== 'ok') throw new BackupWriteError(answer === 'lost' ? 'lost' : 'io');
+	},
+	async read(ref) {
+		const out = native()?.readBackup?.(ref);
+		return out ? Uint8Array.from(atob(out), (c) => c.charCodeAt(0)) : null;
+	},
+	async check(ref) {
+		return native()?.checkBackup?.(ref) === 'ok' ? 'ok' : 'lost';
+	},
+	resume: async () => true,
+	async forget(ref) {
+		native()?.forgetBackup?.(ref);
+	}
+};
+const hasNativeBackup = (): boolean => typeof window !== 'undefined' && !!native()?.pickBackupFile;
+
 export const platform: Platform = {
 	background,
 	linkPreview,
@@ -157,6 +219,7 @@ export const platform: Platform = {
 	},
 	clipboard: { writeText: (text) => writeText(text), readText: async () => (await readText().catch(() => '')) || '' },
 	saveFile,
+	backupTarget: hasNativeBackup() ? nativeBackupTarget : browserBackupTarget,
 	// The native shell does the tick when it can (MainActivity.kt), the Vibration API is the fallback.
 	haptic: () => {
 		const n = (window as unknown as { MigaNative?: { haptic?(): void } }).MigaNative;
