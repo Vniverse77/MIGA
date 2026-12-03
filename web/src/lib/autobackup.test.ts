@@ -366,3 +366,26 @@ Deno.test('at start a truncated file is an error and is rewritten; a vanished pl
 	await new Promise((r) => setTimeout(r, 50));
 	assert.equal(other.auto.status().error, 'lost');
 });
+
+Deno.test('two concurrent setups run one after the other, and a change during setup stays marked', async () => {
+	const { state, auto } = make();
+	const both = await Promise.all([auto.setup(PASS, true), auto.setup('second long passphrase', true)]);
+	assert.deepEqual(both, [true, true]);
+	assert.equal(state.writes, 2);
+	assert.equal((await decodeBackup(state.file!, 'second long passphrase')).secret, '11'.repeat(32));
+	auto.start();
+	const change = auto.changePassword('third long passphrase');
+	auto.touch('data'); // arrives while the new key is being derived
+	await change;
+	assert.equal(auto.config?.dirty, true);
+});
+
+Deno.test('a stale error is cleared at start when the stored file verifies', async () => {
+	const { auto, saved } = make();
+	await auto.setup(PASS, true);
+	(auto as unknown as { update(p: object): void }).update({ error: 'io' });
+	assert.equal(saved()!.error, 'io');
+	auto.start();
+	await new Promise((r) => setTimeout(r, 300));
+	assert.equal(auto.status().error, undefined);
+});

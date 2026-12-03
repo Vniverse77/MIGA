@@ -145,6 +145,10 @@ pub async fn backup_write(app: AppHandle, request: Request<'_>) -> Result<(), St
 #[tauri::command]
 pub async fn backup_read(app: AppHandle) -> Result<Response, String> {
     let path = target(&app).ok_or("lost")?;
+    let len = fs::metadata(&path).map_err(|e| code(&e))?.len();
+    if len > MAX_BYTES as u64 {
+        return Err("io".into());
+    }
     let bytes = fs::read(path).map_err(|e| code(&e))?;
     if bytes.len() > MAX_BYTES {
         return Err("io".into());

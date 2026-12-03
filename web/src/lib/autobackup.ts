@@ -101,6 +101,8 @@ export class AutoBackup {
 	private tick: unknown = null;
 	private retryAt = 0;
 	private retryTimer: unknown = null;
+	/** Counts writes started, so a check that began earlier does not overrule a newer result. */
+	private writeSeq = 0;
 	private running: Promise<boolean> | null = null;
 	private started = false;
 	private readonly now: () => number;
@@ -161,6 +163,8 @@ export class AutoBackup {
 		// The place is chosen outside the lock (a dialog can stay open for a long time), the rest runs alone.
 		const place = existing ?? (await this.deps.target.pick(backupFileName(new Date(this.now()))));
 		if (!place) return false;
+		// Re-checked after every wake-up; nothing awaits between leaving the loop and taking the lock below, so two
+		// concurrent setups cannot both pass.
 		while (this.running) await this.running.catch(() => {});
 		const job = this.doSetup(password, chats, place, !existing);
 		this.running = job.finally(() => {
@@ -172,6 +176,8 @@ export class AutoBackup {
 	private async doSetup(password: string, chats: boolean, place: BackupPlace, fresh: boolean): Promise<boolean> {
 		const identity = this.deps.identity();
 		if (!identity) throw new Error('no identity');
+		// Changes that arrive from here on (touch during setup) stay marked; only older ones are covered by the snapshot below.
+		this.dirty = false;
 		const salt = randomBytes(SALT);
 		const key = await deriveKey(password, salt, DEFAULT_KDF);
 		const previous = this.cfg ? hexToBytes(this.cfg.key) : null;
@@ -190,15 +196,15 @@ export class AutoBackup {
 			const bytes = await buildFile(identity, await this.deps.snapshot(), next, this.now());
 			await this.deps.target.write(next.ref, backupFileName(new Date(this.now())), bytes);
 			await this.check(bytes, identity, next, password);
-			this.cfg = { ...next, lastOk: this.now(), lastSize: bytes.length };
+			this.cfg = { ...next, lastOk: this.now(), lastSize: bytes.length, dirty: this.dirty ? true : undefined };
 			this.deps.save(this.cfg);
-			this.dirty = false;
 			this.retryAt = 0;
 			previous?.fill(0);
 			this.emit();
 			if (this.started) this.arm();
 			return true;
 		} catch (e) {
+			this.dirty = true;
 			// A place that never got a verified file must not stay remembered (desktop path, browser handle, Android grant).
 			if (fresh) await this.deps.target.forget(place.ref).catch(() => {});
 			throw e;
@@ -280,6 +286,7 @@ export class AutoBackup {
 		const c = this.cfg;
 		const identity = this.deps.identity();
 		if (!c || !identity || c.mode === 'download' || !c.lastOk || this.running) return;
+		const seq = this.writeSeq;
 		const state = await this.deps.target.check(c.ref).catch(() => 'ok' as const);
 		if (state !== 'ok') {
 			this.update({ error: state === 'lost' ? 'lost' : 'permission' });
@@ -289,6 +296,11 @@ export class AutoBackup {
 		if (!bytes) return;
 		try {
 			await verifyFile(bytes, identity, c);
+			// The file is fine: a stale error (a failure that has since healed, a permission granted elsewhere) goes away.
+			if (this.cfg?.error && seq === this.writeSeq && !this.running) {
+				this.update({ error: undefined });
+				this.emit();
+			}
 		} catch {
 			this.update({ error: 'io', dirty: true });
 			this.emit();
@@ -357,6 +369,7 @@ export class AutoBackup {
 		const identity = this.deps.identity();
 		if (!c || !identity) return false;
 		this.phase = 'writing';
+		this.writeSeq++;
 		this.dirty = false;
 		this.emit();
 		try {
