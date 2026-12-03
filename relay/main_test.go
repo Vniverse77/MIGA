@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -177,25 +178,65 @@ func TestEphemeralSeparateRateLimit(t *testing.T) {
 
 func TestSecurityHeadersCSP(t *testing.T) {
 	h := securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
-	for _, c := range []struct{ host, want, not string }{
-		{"miga.vniverse77.com", "connect-src 'self' wss://miga.vniverse77.com;", ""},
-		{"127.0.0.1:8787", "wss://127.0.0.1:8787;", ""},
-		{"evil.example; script-src *", "connect-src 'self';", "script-src *"},
-	} {
-		req := httptest.NewRequest("GET", "/", nil)
-		req.Host = c.host
+	get := func(host, path, proto string) string {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Host = host
+		if proto != "" {
+			req.Header.Set("X-Forwarded-Proto", proto)
+		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
-		csp := rec.Header().Get("Content-Security-Policy")
+		if rec.Header().Get("X-Frame-Options") != "DENY" {
+			t.Fatal("X-Frame-Options missing")
+		}
+		return rec.Header().Get("Content-Security-Policy")
+	}
+	for _, c := range []struct{ host, proto, want, not string }{
+		{"miga.vniverse77.com", "https", "connect-src 'self' wss://miga.vniverse77.com;", ""},
+		{"127.0.0.1:8787", "", "connect-src 'self' ws://127.0.0.1:8787;", "wss://"},
+		{"[::1]:8787", "", "ws://[::1]:8787;", ""},
+		{"evil.example; script-src *", "https", "connect-src 'self';", "script-src *"},
+	} {
+		csp := get(c.host, "/app/", c.proto)
 		if !strings.Contains(csp, "frame-ancestors 'none'") || !strings.Contains(csp, c.want) {
 			t.Fatalf("host %q: csp %q", c.host, csp)
 		}
-		// default-src and script-src must stay out of the header: the per-page <meta> policy carries the script hash.
+		// HTML: script-src stays out of the header; the per-page <meta> policy carries the script hash.
 		if strings.Contains(csp, "default-src") || strings.Contains(csp, "script-src") || strings.Contains(csp, "unsafe-eval") || (c.not != "" && strings.Contains(csp, c.not)) {
 			t.Fatalf("host %q: unexpected directive in %q", c.host, csp)
 		}
-		if rec.Header().Get("X-Frame-Options") != "DENY" {
-			t.Fatal("X-Frame-Options missing")
+	}
+	// Non-HTML responses have no <meta>: the header is the whole policy.
+	for _, p := range []string{"/service-worker.js", "/_app/immutable/workers/pow.worker-abc.js", "/theme-init.js"} {
+		csp := get("x.example", p, "")
+		if !strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "unsafe") {
+			t.Fatalf("%s: %q", p, csp)
+		}
+	}
+	if csp := get("x.example", "/favicon.svg", ""); !strings.Contains(csp, "script-src 'none'") {
+		t.Fatalf("svg: %q", csp)
+	}
+	if csp := get("x.example", "/privacy/", ""); strings.Contains(csp, "default-src") {
+		t.Fatalf("html page must not get default-src from the header: %q", csp)
+	}
+}
+
+func TestNoDirectoryListing(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "plain"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "page"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "plain", "secret.txt"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(dir, "page", "index.html"), []byte("<p>hi</p>"), 0o644)
+	h := securityHeaders(http.FileServer(noListing{http.Dir(dir)}))
+	for path, want := range map[string]int{"/plain/": 404, "/plain/secret.txt": 200, "/page/": 200, "/": 404} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != want {
+			t.Fatalf("%s: %d, want %d (%s)", path, rec.Code, want, rec.Body.String())
 		}
 	}
 }

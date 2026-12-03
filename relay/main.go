@@ -120,7 +120,7 @@ func main() {
 	blobs.register(mux)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
 	if static != "" {
-		mux.Handle("/", securityHeaders(http.FileServer(http.Dir(static))))
+		mux.Handle("/", securityHeaders(http.FileServer(noListing{http.Dir(static)})))
 	}
 
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
@@ -135,22 +135,43 @@ func env(key, fallback string) string {
 	return fallback
 }
 
-// staticCSP is the Content Security Policy header for the static site and web app. It carries what a <meta> policy
-// cannot (frame-ancestors) and repeats the rest of the policy that SvelteKit already embeds in every prerendered page
-// (web/vite.config.ts). script-src is deliberately NOT here: SvelteKit pins the one inline bootstrap script of each page by
-// hash inside that page's <meta> policy, the hash differs per page and per build, and a browser enforces header and meta
-// together, so the page's own policy supplies the strict script-src (no unsafe-inline, no unsafe-eval).
-// host is the request host: the web app talks to the relay on its own origin (wss://host/ws).
-var hostOK = regexp.MustCompile(`^[A-Za-z0-9.-]+(:[0-9]{1,5})?$`)
+// Content Security Policy for the static site and web app, by kind of response.
+//
+// HTML pages: SvelteKit embeds a <meta> policy in every prerendered page, with the hash of the one inline bootstrap script
+// (it differs per page and per build). A browser enforces header and meta together, so for HTML this header carries what a
+// <meta> cannot (frame-ancestors) plus the non-script directives, and leaves script-src to the page's own policy.
+//
+// Everything else (workers, the service worker, scripts, SVG, 404 text): no <meta> exists, so the header IS the policy.
+// Scripts and workers get `default-src 'none'; script-src 'self'; connect-src 'self'` (the service worker fetches its own
+// origin); an SVG gets `script-src 'none'`, so opening it directly cannot run script on the app's origin.
+// host is the request host: the web app talks to the relay on its own origin (ws[s]://host/ws).
+var hostOK = regexp.MustCompile(`^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$`)
 
-func staticCSP(host string) string {
+func staticCSP(host string, secure bool) string {
 	connect := "'self'"
 	if hostOK.MatchString(host) {
-		connect += " wss://" + host
+		scheme := "ws://"
+		if secure {
+			scheme = "wss://"
+		}
+		connect += " " + scheme + host
 	}
 	return "frame-ancestors 'none'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; " +
 		"connect-src " + connect + "; img-src 'self' blob: data:; media-src 'self' blob: data:; font-src 'self' data:; " +
 		"worker-src 'self' blob:; manifest-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'"
+}
+
+// assetCSP is the header policy of a non-HTML response (see above).
+func assetCSP(path string) string {
+	if strings.HasSuffix(path, ".svg") {
+		return "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+	}
+	return "default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+}
+
+// isHTMLPath: directory-style URLs and .html files are pages (the site uses trailingSlash "always").
+func isHTMLPath(path string) bool {
+	return strings.HasSuffix(path, "/") || strings.HasSuffix(path, ".html") || !strings.Contains(path[strings.LastIndex(path, "/")+1:], ".")
 }
 
 func securityHeaders(next http.Handler) http.Handler {
@@ -159,9 +180,33 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
-		h.Set("Content-Security-Policy", staticCSP(r.Host))
+		if isHTMLPath(r.URL.Path) {
+			secure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+			h.Set("Content-Security-Policy", staticCSP(r.Host, secure))
+		} else {
+			h.Set("Content-Security-Policy", assetCSP(r.URL.Path))
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// noListing hides directories that have no index.html, so the file server never prints a directory listing.
+type noListing struct{ fs http.FileSystem }
+
+func (n noListing) Open(name string) (http.File, error) {
+	f, err := n.fs.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	if st, err := f.Stat(); err == nil && st.IsDir() {
+		if idx, err := n.fs.Open(strings.TrimSuffix(name, "/") + "/index.html"); err != nil {
+			f.Close()
+			return nil, os.ErrNotExist
+		} else {
+			idx.Close()
+		}
+	}
+	return f, nil
 }
 
 func isAddr(s string) bool {
