@@ -1,11 +1,12 @@
 <!--
-AVUKAT İNCELEMESİ İÇİN TASLAK. Hukuki tavsiye değildir. Hukuki inceleme sürmektedir.
+Hukuki tavsiye değildir. 2026-12-09 tarihinde kod ve gizlilik politikasına göre kontrol edildi. Henüz bir avukat
+incelemedi; "pending legal review" işaretli maddeler açıktır.
 İngilizce sürüm: TERMS.md. Web uygulamasında /terms sayfasında gösterilir; bu yorum
 orada görünmez.
 -->
 # MIGA Kullanım Koşulları
 
-Son güncelleme: 2026-11-30 (aynı gün yürürlükte)
+Son güncelleme: 2026-12-09
 
 > **Kısaca**
 > MIGA ücretsiz, deneysel, şifreli bir mesajlaşma uygulamasıdır. Düzgün davran, yasa dışı bir şey gönderme, spam yapma
@@ -71,7 +72,7 @@ root@vniverse77.com.
 ## 7. Makam talepleri
 
 Gizlilik Politikası'nın 11. bölümüne bakın. İşletici geçerli, yazılı yasal taleplere kanunun gerektirdiği şekilde
-yanıt verir. Relay'de olmadığı için mesaj metnini, kişi listelerini ya da göndericinin IP adresini veremez. İşletici
+yanıt verir; yalnızca elinde olanı yanıtlar. Relay'de olmadığı için mesaj metnini, kişi listelerini ya da göndericinin IP adresini veremez. İşletici
 arka kapı koymaz ve şifrelemeyi zayıflatmaz. <!-- pending legal review -->
 
 ## 8. Erişilebilirlik ve değişiklikler
@@ -88,4 +89,4 @@ Türkiye Cumhuriyeti kanunları; İstanbul mahkemeleri. <!-- pending legal revie
 root@vniverse77.com. Güvenlik sorunları için:
 [SECURITY.md](https://github.com/Vniverse77/MIGA/blob/master/SECURITY.md).
 
-Bu metin bağımsız bir geliştirici tarafından hazırlanmıştır ve hukuki incelemesi sürmektedir.
+Bu metin bağımsız bir geliştirici tarafından hazırlanmıştır. Hukuki tavsiye değildir; henüz bir avukat incelemedi.

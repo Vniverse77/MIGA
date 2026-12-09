@@ -1,11 +1,11 @@
 <!--
-AVUKAT İNCELEMESİ İÇİN TASLAK. Hukuki tavsiye değildir. MIGA kodundan ve belgelerinden (relay/, docs/PROTOCOL.md),
-2026-11-20 tarihli üretim sunucusu kontrolünden ve kamuya açık ikincil kaynaklardan hazırlandı.
+Hukuki tavsiye değildir. 2026-12-09 tarihinde aktarıcı koduna (relay/) ve belgelere göre kontrol edildi. Henüz bir avukat
+incelemedi; aşağıda "pending legal review" işaretli maddeler açıktır.
 İngilizce sürüm: PRIVACY.md. KVKK aydınlatma metni: KVKK.tr.md. /privacy sayfasında gösterilir; bu yorum görünmez.
 -->
 # MIGA Gizlilik Politikası
 
-Son güncelleme: 2026-11-30 (aynı gün yürürlükte)
+Son güncelleme: 2026-12-09
 
 > **Kısaca**
 > Hesap yok, telefon numarası yok, e-posta yok, reklam yok, analitik yok ve verilerin satılmaz. Aktarıcı (relay)
@@ -42,10 +42,10 @@ biz dahil, hesabını kurtaramaz.
 
 | Veri | Neden | Nerede | Ne kadar |
 |---|---|---|---|
-| Alıcı adresi, gönderen adresi, mesaj kimliği, gönderim zamanı ve şifreli mesaj | Çevrimdışı alıcıya mesajı ulaştırmak | İstanbul'daki aktarıcı veritabanı (disk) | Alıcı aldığını onaylayana, sen mesajı geri alana ("Herkesten sil") ya da 30 güne kadar, hangisi önce olursa. Alıcı başına en fazla 1000 bekleyen mesaj |
-| Şifreli ek dosyası, boyutu, oluşturma ve bitiş zamanı, silme anahtarının özeti | Alıcının dosyayı indirmesi | Aktarıcı diski | En fazla 30 gün veya silinene kadar |
-| Günlük veritabanı yedekleri | Arıza sonrası kurtarma | Sunucu diski | Son 7 yedek tutulur; silinen bir mesaj yedekte 7 gün daha kalabilir |
-| Aktarıcının teknik hata mesajları | Arızaları gidermek | Sunucu günlük dosyası | Mesaj içeriği ve istemci IP adresi içermez; yalnızca başlatma ve hata satırları |
+| Alıcı adresi, gönderen adresi, mesaj kimliği, gönderim zamanı ve şifreli mesaj | Çevrimdışı alıcıya mesajı ulaştırmak | İstanbul'daki aktarıcı veritabanı (disk) | Alıcı aldığını onaylayana, sen mesaj hâlâ kuyruktayken onu geri alana ("Herkesten sil") ya da 30 güne kadar, hangisi önce olursa. Alıcı başına en fazla 1000 mesaj ve 8 MiB bekler |
+| Şifreli ek dosyası (en fazla yaklaşık 25 MiB), rastgele bir kimlikle, boyutu, oluşturma ve bitiş zamanı, silme anahtarının özeti. Aktarıcı dosyayı kimin yüklediğini veya indirdiğini kaydetmez | Alıcının dosyayı indirmesi | Aktarıcı diski (dosya) ve veritabanı (kayıt) | En fazla 30 gün veya silinene kadar |
+| Günlük veritabanı yedekleri (o günkü bekleyen mesajları ve ek kayıtlarını içerir, ek dosyalarını içermez) | Arıza sonrası kurtarma | Sunucu diski | Son 7 yedek tutulur; silinen bir mesaj yedekte 7 gün daha kalabilir |
+| Aktarıcının teknik hata mesajları | Arızaları gidermek | Sunucu günlüğü (sistem günlüğü, 14 gün / 200 MB ile sınırlı; PM2 günlük dosyaları, 7 günlük döndürme) | Mesaj içeriği ve istemci IP adresi içermez; yalnızca başlatma ve hata satırları |
 
 Silinen kayıtlar veritabanından çıkarılır, ancak baytları üzerine yazılana kadar boş veritabanı sayfalarında
 kalabilir. Sunucuda sana ait başka hiçbir şey saklanmaz: kullanıcı tablosu, oturum veya cihaz listesi yoktur.
@@ -54,12 +54,13 @@ kalabilir. Sunucuda sana ait başka hiçbir şey saklanmaz: kullanıcı tablosu,
 
 | Veri | Neden | Ne kadar |
 |---|---|---|
-| Bağlıyken IP adresin (Cloudflare'in eklediği başlıktan alınır) | Bağlantıyı yürütmek ve kötüye kullanımı sınırlamak: IP başına bağlantı ve mesaj hız sınırları | Aktarıcının belleğinde kısa bir pencere boyunca sayaç olarak tutulur, kendiliğinden düşer. Diske yazılmaz, aktarıcı yazılımı tarafından kaydedilmez, veritabanında ve yedeklerde yoktur |
+| Bağlıyken IP adresin (Cloudflare'in eklediği başlıktan alınır) | Bağlantıyı yürütmek ve kötüye kullanımı sınırlamak: IP başına bağlantı ve mesaj hız sınırları | Yalnızca aktarıcı sürecinin belleğinde sayaç olarak, bağlantı sürdüğü sürece ve sonrasında hız sınırı penceresi boyunca (saniyeler ile dakikalar; "yeni alıcıya ilk mesaj" sınırı için yaklaşık bir saate kadar) tutulur, sonra kendiliğinden düşer. Bağlıyken süreç bellekte IP adresini adresinle ilişkilendirebilir. Diske yazılmaz, aktarıcı yazılımı tarafından kaydedilmez, veritabanında ve yedeklerde yoktur |
+| Şu anda hangi adreslerin bağlı olduğu (çevrimiçi durumu) | Mesajları canlı iletmek ve sınırları uygulamak | Yalnızca bellekte, bağlıyken | Bağlantı kesilince silinir |
 | Kısa "yazıyor" sinyalleri | Yazmakta olduğunu göstermek | Canlı iletilir, saklanmaz |
 
-Aktarıcı yazılımının erişim kaydı (access log) yoktur. Sunucudaki tünel yazılımı (Cloudflare Tunnel) yalnızca
-kendi Cloudflare bağlantı olaylarını kaydeder, ziyaretçi adreslerini kaydetmez; araya giren başka bir web sunucusu
-veya vekil sunucu da yoktur.
+Aktarıcı yazılımının erişim kaydı (access log) yoktur. Cloudflare ile aktarıcı arasında sunucudaki Cloudflare Tunnel
+programından başka bir web sunucusu veya vekil sunucu yoktur. Tünel programının ve Cloudflare'in ne kaydettiği onlara bağlıdır
+(bölüm 6); bunu biz denetlemeyiz ve doğrulayamayız.
 
 ## 5. Anonim OLMAYAN şeyler
 
@@ -114,15 +115,13 @@ GDPR veya KVKK (6698 sayılı Kanun) uygulanıyorsa; hakkında veri işlenip iş
 silme isteyebilir, işlemeye itiraz edebilir, rızanı geri çekebilir ve veri koruma otoritene (Türkiye'de Kişisel
 Verileri Koruma Kurumu, https://www.kvkk.gov.tr) şikâyet edebilirsin. Hesap olmadığı için veriyi ancak adresini
 bildirirsen bulabiliriz. O zaman, kendi takdirimizle ve garanti vermeden, sunucuda elle o adrese bekleyen mesaj olup olmadığına bakıp kaldırabiliriz. Bir adres gizli olmadığı ve kim olduğunu doğrulayamadığımız için reddedebilir veya adresin sana ait olduğunu göstermeni isteyebiliriz. Mesaj içeriğini
-veremeyiz, çünkü okuyamıyoruz. Bölüm 1'deki iletişime yaz. Ücretsizdir ve 30 gün içinde yanıtlarız.
+veremeyiz, çünkü okuyamıyoruz. Bölüm 1'deki iletişime yaz. Ücretsizdir ve 30 gün içinde yanıtlarız (KVKK m. 13). Adresin için tuttuğumuz verinin sana verilmesini, düzeltilmesini veya silinmesini de isteyebilirsin.
 
 ## 11. Makam talepleri
 
-Bir makam yasal talep gönderirse, bu talep bölüm 1'deki iletişime yazılı olmalıdır. İnceler ve yalnızca kanunun
-gerektirdiği kadarını yanıtlarız. Bulunabilecekler: son 30 günde bekleyen mesajların gönderen ve alıcı adresleri,
-zamanları ve şifreli metni; ek dosyası boyutları ve bitiş zamanları. Bulunmayan ve verilemeyenler: mesaj düz metni,
+Bir makam (mahkeme, savcılık, düzenleyici kurum veya yabancı makam) yasal talep gönderirse, bu talep bölüm 1'deki iletişime yazılı olmalıdır. Talebin geçerli olduğunu ve gönderenin yetkisini kontrol eder, yalnızca kanunun gerektirdiği kadarını ve yalnızca elimizde olanı yanıtlarız. Kanun yasaklıyorsa ilgili kişiye haber vermeyiz, yasaklamıyorsa verebiliriz. Henüz şeffaflık raporu yayımlamıyoruz. Elimizde en fazla bulunabilecekler: son 30 günde bekleyen mesajların (ve son 7 günlük yedeğin) gönderen ve alıcı adresleri, zamanları ve şifreli metni; ek dosyası boyutları ve bitiş zamanları; ve bize yazdıkların. Bulunmayan ve verilemeyenler: mesaj düz metni,
 kişi listeleri, profil adları, bir adresin arkasındaki kimlik veya aktarıcıdan geçmiş IP adresleri (kaydedilmez).
-Cloudflare ve barındırıcı kendi verilerinden kendileri sorumludur. Arka kapı eklemeyiz, şifrelemeyi zayıflatmayız.
+Cloudflare ve barındırıcı kendi verilerinden kendileri sorumludur. Arka kapı eklemeyiz, şifrelemeyi zayıflatmayız. Uçtan uca şifreleme nedeniyle hiçbir şeyin şifresini çözemeyiz; geçerli bir emir bile mesaj içeriğini vermemizi sağlayamaz.
 
 ## 12. Çocuklar
 
@@ -150,4 +149,37 @@ sorunu bildirmek için [SECURITY.md](https://github.com/Vniverse77/MIGA/blob/mas
 
 Politika değişirse yeni sürüm burada yeni tarihle yayımlanır. Eski sürümler GitHub'daki açık kaynak geçmişinde kalır.
 
-Bu metin bağımsız bir geliştirici tarafından hazırlanmıştır ve hukuki incelemesi sürmektedir.
+## 15. Türk hukuku: barındırma, kayıtlar ve mesajlaşma kuralları
+
+Aktarıcı Türkiye'de çalışır; bu yüzden Türk kuralları uygulanabilir. Sade anlatımla ve hukuki tavsiye olmadan:
+
+- **5651 sayılı Kanun (internet yayınları).** "Yer sağlayıcı", barındırdığı hizmetlerin trafik bilgisini saklamak
+  (kanun süreyi en az bir, en fazla iki yıl olarak belirler, ayrıntı yönetmeliktedir), mahkeme veya yetkili merciin
+  kaldırılmasını istediği içeriği kaldırmak ve hukuka uygun taleplere yanıt vermek zorundadır. MIGA aktarıcısı yalnızca
+  şifreli mesajları en fazla 30 gün saklar, erişim kaydı tutmaz ve IP adreslerini diske yazmaz (bölüm 3 ve 4). MIGA'nın
+  bu kanun kapsamında yer sağlayıcı ya da erişim sağlayıcı sayılıp sayılmadığına henüz karar vermedik. Sayılırsak veya
+  yetkili makam öyle derse, kayıt tutmaya başlamadan önce bu politika değiştirilir (bölüm 8). Cloudflare ve sunucu
+  barındırıcısı kendi kayıtlarını tutar.
+- **Elektronik haberleşme kuralları (5809 sayılı Kanun, BTK).** MIGA internet tabanlı bir mesajlaşma uygulamasıdır ve
+  işletici bir telekomünikasyon işletmecisi değildir. BTK'nın mesajlaşma hizmetlerine ilişkin kurallarının (ör. yetkilendirme,
+  bildirim ya da yerel temsilci) küçük bir açık kaynak hizmete uygulanıp uygulanmadığı belirsizdir. Herhangi bir yetkilendirme için başvurmadık.
+- **KVKK (6698 sayılı Kanun).** İşletici şu anda VERBİS'e kayıt olmamıştır; küçük veri sorumlularına tanınan istisnanın
+  geçerli olduğunu düşünüyoruz, bu doğrulanacaktır. Aydınlatma metni, haklarınız ve başvuru yolu
+  [KVKK sayfasındadır](/kvkk).
+
+## 16. Şifreli mesajlaşmayı kısıtlayan ülkelerde kullanım
+
+MIGA kullandığınızı gizlemez ve sansürü aşmak için tasarlanmamıştır. Bazı ülkelerde (örneğin Türkmenistan) şifreli
+mesajlaşma uygulamaları, VPN'ler ve bazı yabancı hizmetler engellenir, izlenir ya da cezalandırılır; cihazlar da
+denetlenebilir. MIGA'yı kullanmak ya da telefonda bulundurmak sizi riske atabilir. Kendi kararınızı verin; güvenliğiniz
+buna bağlıysa MIGA'ya güvenmeyin. İşletici sizi yerel hukuktan ya da cihaz aramasından koruyamaz.
+
+## 17. Şifreleme yazılımı ve ihracat kuralları
+
+MIGA şifreleme içerir ve herkesin indirebileceği açık kaynak olarak yayımlanır. ABD İhracat İdaresi Düzenlemeleri'nde
+(EAR) kamuya açık şifreleme kaynak kodu genellikle EAR kapsamı dışındadır; EAR 742.15(b) kapsamındaki e-posta bildirimi
+yalnızca "standart olmayan" kriptografi için gerekir ve MIGA standart, yayımlanmış algoritmalar kullanır. AB çift
+kullanımlı ürün kurallarında da kamuya açık yazılım için benzer istisnalar vardır. Kendi ülkenizin ithalat, ihracat ve
+kullanım kurallarına uymak sizin sorumluluğunuzdadır. Bu bizim anlayışımızdır, garanti değildir.
+
+Bu metin bağımsız bir geliştirici tarafından hazırlanmıştır. Hukuki tavsiye değildir; henüz bir avukat incelemedi.

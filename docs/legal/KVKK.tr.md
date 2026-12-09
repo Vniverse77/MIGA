@@ -1,9 +1,9 @@
 <!--
-AVUKAT İNCELEMESİ İÇİN TASLAK. Hukuki tavsiye değildir. 6698 sayılı Kanun m. 10 kapsamında aydınlatma metni.
+Hukuki tavsiye değildir; henüz bir avukat incelemedi. 6698 sayılı Kanun m. 10 kapsamında aydınlatma metni.
 -->
 # KVKK Aydınlatma Metni
 
-Son güncelleme: 2026-11-30 (aynı gün yürürlükte)
+Son güncelleme: 2026-12-09
 
 > **Kısaca**
 > MIGA hesap, telefon veya e-posta istemez. İşlenen kişisel veri çok azdır: IP adresin (yalnızca bellekte), gönderen ve
@@ -26,7 +26,7 @@ Hizmet, Vniverse77 takma adıyla yayın yapan bireysel bir geliştirici tarafın
 
 | Veri | İşleme amacı | Saklama süresi |
 |---|---|---|
-| IP adresi (Cloudflare başlığından) | Bağlantının yürütülmesi, bağlantı ve mesaj hız sınırlarıyla kötüye kullanımın önlenmesi | Yalnızca bellekte kısa süreli sayaç; diske yazılmaz, kaydedilmez |
+| IP adresi (Cloudflare başlığından) | Bağlantının yürütülmesi, bağlantı ve mesaj hız sınırlarıyla kötüye kullanımın önlenmesi | Yalnızca bellekte: bağlıyken ve hız sınırı penceresi boyunca (saniyeler-dakikalar, en fazla yaklaşık bir saat); aktarıcı tarafından diske yazılmaz, kaydedilmez |
 | Gönderen adresi, alıcı adresi (açık anahtarlar), mesaj kimliği, gönderim zamanı, şifreli mesaj | Çevrimdışı alıcıya mesajın ulaştırılması | Teslim onayına, geri almaya veya en fazla 30 güne kadar |
 | Şifreli ek dosyası, boyutu, oluşturma ve bitiş zamanı | Alıcının dosyayı indirmesi | En fazla 30 gün |
 | Veritabanı yedekleri | Arıza sonrası kurtarma | Son 7 günlük yedek |
@@ -34,6 +34,8 @@ Hizmet, Vniverse77 takma adıyla yayın yapan bireysel bir geliştirici tarafın
 
 Ad, telefon, e-posta, konum, kişi listesi veya mesaj içeriği toplanmaz. Özel nitelikli kişisel veri istenmez ve
 şifreli içerik nedeniyle işlenemez.
+
+Sicile kayıt: VERBİS'e kayıtlı değiliz (küçük veri sorumlularına tanınan istisnanın geçerli olduğunu düşünüyoruz; doğrulanacaktır).
 
 ## 3. Toplama yöntemi ve hukuki sebepler
 
@@ -83,4 +85,4 @@ belirterek gönder. Başvurular ücretsizdir ve en geç 30 gün içinde yanıtla
 
 MIGA 17 yaş ve üzeri içindir. Bu metin değişirse üstteki tarih de değişir.
 
-Bu metin bağımsız bir geliştirici tarafından hazırlanmıştır ve hukuki incelemesi sürmektedir.
+Bu metin bağımsız bir geliştirici tarafından hazırlanmıştır. Hukuki tavsiye değildir; henüz bir avukat incelemedi.

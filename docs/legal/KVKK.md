@@ -1,10 +1,10 @@
 <!--
-DRAFT for lawyer review. English summary of the Turkish KVKK notice (KVKK.tr.md). The Turkish text is the one
-that counts for Law No. 6698. Placeholders must be filled by the owner before publication.
+English summary of the Turkish KVKK notice (KVKK.tr.md). The Turkish text is the one that counts for Law No. 6698.
+Not legal advice; no lawyer has reviewed it yet.
 -->
 # KVKK Information Notice (English summary)
 
-Last updated: 2026-11-30 (effective the same day)
+Last updated: 2026-12-09
 
 > **The short version**
 > Turkish law (KVKK, Law No. 6698, Art. 10) requires a notice in Turkish. This is a summary. MIGA asks for no account,
@@ -20,11 +20,12 @@ publishing as Vniverse77.
 
 ## Data, purposes and retention
 
-- IP address: to run the connection and limit abuse. Memory only, a short window, never logged.
+- IP address: to run the connection and limit abuse. Memory only: while connected and for the rate-limit window (seconds to minutes, up to about an hour), never written to disk or logged by the relay.
 - Sender and recipient addresses, message id, time, encrypted message: to deliver to offline recipients.
   Until delivered, unsent or 30 days.
 - Encrypted attachments with size and expiry: up to 30 days.
 - Daily database backups: the last 7 are kept.
+- Registration: not registered in VERBİS (we believe the exemption for small controllers applies; to be confirmed).
 - E-mail address and correspondence, if you write to us: to answer your request, for as long as needed.
 
 ## Legal basis and method
@@ -55,4 +56,4 @@ to the [Personal Data Protection Board](https://www.kvkk.gov.tr).
 
 MIGA is for people aged 17 and over. If this text changes, the date at the top changes too.
 
-Prepared by an independent developer; legal review in progress.
+Prepared by an independent developer. Not legal advice; not yet reviewed by a lawyer.

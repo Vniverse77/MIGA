@@ -1,11 +1,11 @@
 <!--
-DRAFT for lawyer review. Not legal advice. Prepared from the code and docs of MIGA and from public secondary
-sources. Legal review is pending.
+Not legal advice. Checked against the code and the privacy policy on 2026-12-09. No lawyer has reviewed it yet; items
+marked "pending legal review" are still open.
 Turkish version: TERMS.tr.md. Rendered at /terms in the web app; this comment is not shown there.
 -->
 # MIGA Terms of Use
 
-Last updated: 2026-11-30 (effective the same day)
+Last updated: 2026-12-09
 
 > **The short version**
 > MIGA is a free, experimental, encrypted messenger. Be a decent human, send nothing illegal, do not spam or attack
@@ -68,7 +68,7 @@ law, without notice where urgent. To report abuse write to: root@vniverse77.com.
 ## 7. Requests from authorities
 
 See section 11 of the [Privacy Policy](/privacy). The operator answers valid, written legal requests as the law
-requires. The operator cannot provide message plaintext, contact lists or sender IP addresses from the relay,
+requires, and only about what the operator holds. The operator cannot provide message plaintext, contact lists or sender IP addresses from the relay,
 because the relay does not hold them. The operator does not add backdoors or weaken the encryption.
 <!-- pending legal review -->
 
@@ -85,4 +85,4 @@ Laws of the Republic of Türkiye; Istanbul courts. <!-- pending legal review -->
 
 root@vniverse77.com. Security problems: see [SECURITY.md](https://github.com/Vniverse77/MIGA/blob/master/SECURITY.md).
 
-Prepared by an independent developer; legal review in progress.
+Prepared by an independent developer. Not legal advice; not yet reviewed by a lawyer.

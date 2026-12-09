@@ -1,6 +1,3 @@
-<!--
-DRAFT for lawyer/owner review. Not legal advice. 
--->
 # Security Policy
 
 MIGA is an early-stage, not yet audited, end-to-end encrypted messenger. Please read the limits in
@@ -19,7 +16,7 @@ send real users' data. Do not test against other people's accounts or devices.
 
 ## What to expect
 
-- Acknowledgement within 7 days (goal).
+- Acknowledgement within 7 days (goal; usually sooner).
 - An assessment and a plan within 30 days (goal).
 - A fix and a public note (advisory and release notes) when it is safe. Credit if you wish.
 
@@ -38,8 +35,14 @@ unmodified dependencies (report those upstream; tell us if MIGA is affected).
 
 Good-faith research that follows this policy, avoids harming other users and does not read or keep other
 people's data will not be pursued by the operator. This cannot bind third parties or authorities.
-<!-- pending legal review -->
 
 ## Supported versions
 
-Only the latest release and the current `master` branch receive fixes.
+| Version | Supported |
+|---|---|
+| Latest release and the current `master` branch | Yes, security fixes |
+| Any older release | No: please update to the latest release |
+
+MIGA is pre-1.0, so there are no long-term support branches.
+
+Last updated: 2026-12-09

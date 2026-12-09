@@ -1,12 +1,11 @@
 <!--
-DRAFT for lawyer review. Not legal advice. Prepared from the code and docs of MIGA (relay/, docs/PROTOCOL.md),
-a check of the production server on 2026-11-20 and public secondary sources (owner's research note).
-Legal review is pending.
+Not legal advice. Checked against the relay code (relay/) and docs on 2026-12-09. No lawyer has reviewed it yet; items
+marked "pending legal review" below are still open.
 Turkish version: PRIVACY.tr.md. Turkish KVKK notice: KVKK.tr.md. Rendered at /privacy; this comment is not shown.
 -->
 # MIGA Privacy Policy
 
-Last updated: 2026-11-30 (effective the same day)
+Last updated: 2026-12-09
 
 > **The short version**
 > No accounts, no phone number, no e-mail, no ads, no analytics, and your data is never sold. The relay cannot read
@@ -43,10 +42,10 @@ nobody, including us, can recover your account.
 
 | Data | Why | Where | How long |
 |---|---|---|---|
-| Recipient address, sender address, message id, send time and the encrypted message | To deliver a message to a recipient who is offline | Relay database (disk) in Istanbul | Until the recipient confirms receipt, you take the message back ("Delete for everyone"), or 30 days, whichever is first. At most 1000 queued messages per recipient |
-| Encrypted attachment file, its size, creation and expiry time, and a hash of its delete token | To let the recipient download a file | Relay disk | Up to 30 days, or until deleted |
-| Daily database backups | Recovery after a fault | Server disk | The last 7 are kept, so a deleted message can remain in a backup for up to 7 more days |
-| Technical error messages of the relay | To fix faults | Server log file | Contain no message content and no client IP addresses; start-up and error lines only |
+| Recipient address, sender address, message id, send time and the encrypted message | To deliver a message to a recipient who is offline | Relay database (disk) in Istanbul | Until the recipient confirms receipt, you take the message back while it is still queued ("Delete for everyone"), or 30 days, whichever is first. At most 1000 messages and 8 MiB queued per recipient |
+| Encrypted attachment file (up to about 25 MiB), under a random id, its size, creation and expiry time, and a hash of its delete token. The relay does not record who uploaded or downloaded it | To let the recipient download a file | Relay disk (file) and relay database (record) | Up to 30 days, or until deleted |
+| Daily database backups (they contain the queued messages and attachment records of that day, not attachment files) | Recovery after a fault | Server disk | The last 7 are kept, so a deleted message can remain in a backup for up to 7 more days |
+| Technical error messages of the relay | To fix faults | Server log (system journal, capped at 14 days / 200 MB; PM2 log files, 7 daily rotations) | Contain no message content and no client IP addresses; start-up and error lines only |
 
 Deleted rows are removed from the database but their bytes may stay in free database pages until they are
 overwritten. Nothing else is stored on the server about you: no user table, no sessions, no device list.
@@ -55,11 +54,13 @@ overwritten. Nothing else is stored on the server about you: no user table, no s
 
 | Data | Why | How long |
 |---|---|---|
-| Your IP address, while you are connected (taken from the header set by Cloudflare) | To run the connection and limit abuse: connection and message rate limits per IP | Held as counters in the relay's memory for a short window, dropped automatically. Not written to disk, not logged by the relay software, not in the database, not in backups |
+| Your IP address, while you are connected (taken from the header set by Cloudflare) | To run the connection and limit abuse: connection and message rate limits per IP | Held only in the relay process's memory as counters, for as long as the connection lasts and for the rate-limit window afterwards (seconds to minutes; up to about an hour for the "first message to a new recipient" limit), then dropped automatically. While you are connected, the process can link your IP to your address in memory. Not written to disk, not logged by the relay software, not in the database, not in backups |
+| Which addresses are connected right now (presence) | To deliver messages live and to apply limits | Memory only, while connected | Dropped when you disconnect |
 | Short typing signals ("is typing") | To show typing | Forwarded live, never stored |
 
-The relay software has no access log. The tunnel software on the server (Cloudflare Tunnel) logs only its own
-connection events to Cloudflare, not visitors' addresses, and there is no other web server or proxy in between.
+The relay software has no access log. Between Cloudflare and the relay there is only the Cloudflare Tunnel program on
+the server, no other web server or proxy. What the tunnel program and Cloudflare record is up to them (section 6); we
+do not control or check it.
 
 ## 5. What is NOT anonymous
 
@@ -68,7 +69,7 @@ Please do not assume more privacy than MIGA gives:
 - **Your IP address is visible** to Cloudflare while you use MIGA, and to the relay in memory (section 4). Your
   internet provider and network can see that you connect to miga.vniverse77.com. Use a VPN or Tor if that matters
   to you; MIGA does not hide it.
-- **Metadata is visible to the relay:** which address sends to which address, when, and the size of the encrypted
+- **Metadata is visible to the relay:** which address sends to which address, when, when an address is online, and the size of the encrypted
   data. It cannot see the text, the name you chose to share, or who is behind an address.
 - **Addresses are stable identifiers.** Anyone who knows your address can send messages to you. Use "block" in the app for unwanted senders, and "report" (chat menu) to tell the operator about abuse.
 - **Link previews (Android and desktop apps):** if the setting is on and you type or paste a link in the message box, your device loads that
@@ -116,16 +117,15 @@ correction or deletion, object to processing, withdraw consent, and complain to 
 Turkey the Personal Data Protection Authority, https://www.kvkk.gov.tr). Because there are no accounts, we can only
 find data when you tell us your address. We may then, at our discretion and without a guarantee, check by hand on the server whether messages for that address are queued and remove
 them. Because an address is not a secret and we cannot check who you are, we may refuse or ask you to show that the address is yours. We cannot give you message content, because we cannot read it. Write to the contact in section 1. It is free,
-and we answer within 30 days.
+and we answer within 30 days (KVKK Art. 13). You may also ask to receive the data we hold about your address, or to have it corrected or erased.
 
 ## 11. Requests from authorities
 
-If an authority sends a legal request, it must be in writing to the contact in section 1. We review it and
-answer only what the law requires. What could exist: the sender and recipient addresses, times and ciphertext
-of messages queued in the last 30 days, attachment sizes and expiry times. What does not exist and cannot be
+If an authority (a court, a prosecutor, a regulator or a foreign authority) sends a legal request, it must be in writing to the contact in section 1. We check that it is valid and that the sender has the power to ask, and we answer only what the law requires and only about what we hold. We do not tell the person concerned if the law forbids it, and otherwise we may. We publish no transparency report yet. What we hold at most: the sender and recipient addresses, times and ciphertext
+of messages queued in the last 30 days (and in the last 7 daily backups), attachment sizes and expiry times, and whatever you wrote to us. What does not exist and cannot be
 handed over: message plaintext, contact lists, profile names, the identity behind an address, or past IP
 addresses from the relay (it does not log them). Cloudflare and the host hold their own data and answer for it.
-We do not add backdoors or weaken the encryption.
+We do not add backdoors or weaken the encryption. Because of end-to-end encryption we cannot decrypt anything, so even a valid order cannot make us hand over message content.
 
 ## 12. Children
 
@@ -155,4 +155,38 @@ requires. To report a security problem see [SECURITY.md](https://github.com/Vniv
 If this policy changes, the new version appears here with a new date. Older versions stay in the public source
 history on GitHub.
 
-Prepared by an independent developer; legal review in progress.
+## 15. Turkish law: hosting, logs and messaging rules
+
+The relay runs in Turkey, so Turkish rules may apply to it. In plain words, and without legal advice:
+
+- **Law No. 5651 (internet publications).** A "hosting provider" must keep traffic records of the services it
+  hosts (the law sets a period of at least one and at most two years, details in the regulation), must remove content
+  that a court or the authority orders removed, and must answer lawful requests. MIGA's relay stores only encrypted
+  messages for at most 30 days, writes no access log and keeps no IP addresses on disk (sections 3 and 4). We have not
+  decided whether MIGA counts as a hosting provider or an access provider under this law. If it does or a competent
+  authority says so, this policy will be changed before any logging starts (section 8). Cloudflare and the server host
+  keep their own records.
+- **Electronic communications rules (Law No. 5809, BTK).** MIGA is an internet-based messenger and the operator is not a
+  telecom operator. Whether BTK rules for messaging services (for example authorization, notification or a local
+  representative) apply is not settled for a small open-source service. We have not applied for any authorization.
+- **KVKK (Law No. 6698).** The operator does not currently register in VERBİS, because we believe the exemption for small
+  controllers applies; this is to be confirmed. The notice, your rights and how to apply are on the
+  [KVKK page](/kvkk).
+
+## 16. Use in countries that restrict encrypted messengers
+
+MIGA does not hide that you use it, and it is not designed to avoid censorship. In some countries (for example
+Turkmenistan) encrypted messengers, VPNs and some foreign services are blocked, monitored or punished, and devices can
+be inspected. Using MIGA, or having it on your phone, may put you at risk. Decide for yourself; do not rely on it where
+your safety depends on it. The operator cannot protect you from local law or from a device search.
+
+## 17. Encryption software and export rules
+
+MIGA contains encryption and is published as open-source source code that anyone can download. Under the United States
+Export Administration Regulations (EAR), publicly available encryption source code is generally not subject to the EAR;
+the e-mail notification in EAR 742.15(b) is needed only for "non-standard" cryptography, and MIGA uses standard,
+published algorithms. Similar exemptions for publicly available software exist in EU dual-use rules. You are
+responsible for following the import, export and use rules of your own country. This is our understanding, not a
+guarantee.
+
+Prepared by an independent developer. Not legal advice; not yet reviewed by a lawyer.
