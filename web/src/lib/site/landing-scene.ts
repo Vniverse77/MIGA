@@ -28,11 +28,11 @@ import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.j
 import { SVGLoader } from 'three/examples/jsm/loaders/SVGLoader.js';
 import { ICON_SVG } from './icon-svg';
 
-const BG = 0x070b14;
-const PANEL = 0x0d1525;
-const PRIMARY = 0x1a6bbf;
-const SECONDARY = 0x378add;
-const TEXT = 0xe8f0fe;
+const BG = 0x111112;
+const PANEL = 0x191b1f;
+const PRIMARY = 0x226bff;
+const SECONDARY = 0x78a8ff;
+const TEXT = 0xf5f6f8;
 
 export type SceneHandle = { destroy(): void };
 

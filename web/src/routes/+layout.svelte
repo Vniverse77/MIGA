@@ -142,24 +142,24 @@
 			animation: none;
 		}
 	}
-	/* Design tokens shared with vniverse77.com so the two sites read as one family. */
+	/* Design tokens shared with vniverse77.com (V5 Design System) so the ecosystem reads as one family. */
 	:global(:root) {
-		--bg: #070b14;
-		--panel: #0d1525;
-		--panel-2: #13203a;
-		--line: rgba(26, 107, 191, 0.2);
-		--line-strong: rgba(55, 138, 221, 0.45);
-		--text: #c8d8f0;
-		--heading: #e8f0fe;
-		--muted: #4a7ab5;
-		--dim: #4a7ab5;
-		--accent: #1a6bbf;
-		--accent-2: #378add;
-		--link: #378add;
+		--bg: #111112;
+		--panel: #191b1f;
+		--panel-2: #21242b;
+		--line: rgba(255, 255, 255, 0.08);
+		--line-strong: rgba(255, 255, 255, 0.16);
+		--text: #c9cdd6;
+		--heading: #f5f6f8;
+		--muted: #9398a3;
+		--dim: #9398a3;
+		--accent: #226bff;
+		--accent-2: #78a8ff;
+		--link: #78a8ff;
 		--accent-ink: #ffffff;
-		--mine: #123a66;
+		--mine: #1648b8;
 		--danger: #f0766b;
-		--radius: 6px;
+		--radius: 8px;
 		--gm-0: #5cc8b0;
 		--gm-1: #e6a15c;
 		--gm-2: #8aa8ff;
@@ -168,7 +168,10 @@
 		--gm-5: #9ed36a;
 		--gm-6: #e8c46a;
 		--gm-7: #5cc3e8;
-		--radius-lg: 12px;
+		--radius-lg: 14px;
+		--font-sans: 'Inter', 'Helvetica Neue', Arial, system-ui, -apple-system, sans-serif;
+		--font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
+		--font-serif: Georgia, 'Times New Roman', serif;
 		/* Type scale by input type: dense for mouse and keyboard, larger for touch. */
 		--fs-body: 14px;
 		--fs-small: 12px;
@@ -185,19 +188,19 @@
 		}
 	}
 	:global(:root[data-theme='light']) {
-		--bg: #f0f4ff;
+		--bg: #f4f2ea;
 		--panel: #ffffff;
-		--panel-2: #e0eaff;
-		--line: rgba(24, 95, 165, 0.28);
-		--line-strong: rgba(24, 95, 165, 0.5);
-		--text: #0d1525;
-		--heading: #0d1525;
-		--muted: #3a6a9a;
-		--dim: #3a6a9a;
-		--accent: #185fa5;
-		--accent-2: #378add;
-		--link: #185fa5;
-		--mine: #b9d3f5;
+		--panel-2: #eae7dd;
+		--line: rgba(17, 17, 18, 0.12);
+		--line-strong: rgba(17, 17, 18, 0.24);
+		--text: #2c2e33;
+		--heading: #111112;
+		--muted: #565961;
+		--dim: #565961;
+		--accent: #1b5bff;
+		--accent-2: #226bff;
+		--link: #1b5bff;
+		--mine: #d7e5ff;
 		--danger: #b3261e;
 		--gm-0: #0f7f6b;
 		--gm-1: #b5651d;

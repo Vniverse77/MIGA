@@ -17,7 +17,7 @@ function apply(): void {
 	const root = document.documentElement;
 	root.dataset.theme = light ? 'light' : 'dark';
 	// The system bars take the header colour (--panel), so the status bar and the top bar read as one surface.
-	const color = light ? '#ffffff' : '#0d1525';
+	const color = light ? '#f4f2ea' : '#191b1f';
 	document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color);
 	platform.setChrome?.(color, light);
 }

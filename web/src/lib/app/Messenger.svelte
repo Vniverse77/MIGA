@@ -189,7 +189,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let profile = $state<Profile>({ name: '', share: true });
 	let devices = $state<Device[]>([]);
 	/** Abuse contact of the operator; same address as in the Privacy Policy and Terms. */
-	const ABUSE_MAIL = 'root@vniverse77.com';
+	const ABUSE_MAIL = 'support@vniverse77.com';
 	/** First-run acceptance of the Terms (Google Play User Generated Content policy). */
 	let agreed = $state(false);
 	let blocked = $state<string[]>([]);
@@ -749,7 +749,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			// Image viewer: both bars black. First-run screen (no header): the top bar takes the page colour.
 			const light = document.documentElement.dataset.theme === 'light';
 			const page = hexOf(getComputedStyle(document.body).backgroundColor);
-			platform.setChrome(viewer ? '#08080a' : ready && !identity && page ? page : light ? '#ffffff' : '#0d1525', viewer ? false : light);
+			platform.setChrome(viewer ? '#08080a' : ready && !identity && page ? page : light ? '#f4f2ea' : '#191b1f', viewer ? false : light);
 		}
 		if (!platform.setBottom) return;
 		tick().then(() => {
