@@ -28,7 +28,10 @@
 			<span class="ver" title={VERSION_TITLE}>{VERSION_LABEL}</span>
 		</a>
 		<nav aria-label="Main">
-			<a class="link eco" href="https://vniverse77.com/">Vniverse77 ↗</a>
+			<a class="link eco" href="https://vniverse77.com/">
+				<img class="eco-mascot" src="/santa-v77.webp" alt="Santa V77 seasonal mascot" width="22" height="22" />
+				<span>Vniverse77 ↗</span>
+			</a>
 			<a class="link" href="https://forum.vniverse77.com/">Forum</a>
 			<a class="link" href="https://github.com/Vniverse77/MIGA">{t('nav_source')}</a>
 			<LangSelect />
@@ -110,7 +113,18 @@
 		transition: color 0.15s ease;
 	}
 	.link.eco {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.42rem;
 		color: var(--text);
+	}
+	.eco-mascot {
+		width: 22px;
+		height: 22px;
+		border-radius: 999px;
+		object-fit: cover;
+		border: 1.5px solid var(--accent);
+		flex-shrink: 0;
 	}
 	.link:hover {
 		color: var(--link);

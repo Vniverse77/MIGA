@@ -164,7 +164,10 @@
 		<!-- HERO -->
 		<section class="hero wrap" data-stage>
 			<div class="pitch">
-				<p class="badge">{t('badge')}</p>
+				<p class="badge">
+					<img class="badge-mascot" src="/santa-v77.webp" alt="Santa V77 seasonal mascot" width="22" height="22" />
+					<span>{t('badge')}</span>
+				</p>
 				<h1>MIGA</h1>
 				<p class="sub">Make Internet Great Again</p>
 				<p class="lead">{t('lead')}</p>
@@ -576,10 +579,10 @@
 		align-items: center;
 		gap: 0.55rem;
 		margin: 0 0 1.15rem;
-		padding: 0.34rem 0.78rem;
+		padding: 0.28rem 0.85rem 0.28rem 0.34rem;
 		border: 1px solid var(--line-strong);
 		border-radius: 999px;
-		background: color-mix(in srgb, var(--panel) 85%, transparent);
+		background: color-mix(in srgb, var(--panel) 88%, transparent);
 		color: var(--link);
 		font-family: var(--font-mono);
 		font-size: 0.72rem;
@@ -587,13 +590,13 @@
 		letter-spacing: 0.11em;
 		text-transform: uppercase;
 	}
-	.badge::before {
-		content: '';
-		width: 7px;
-		height: 7px;
-		border-radius: 50%;
-		background: var(--accent);
-		box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent);
+	.badge-mascot {
+		width: 24px;
+		height: 24px;
+		border-radius: 999px;
+		object-fit: cover;
+		border: 1.5px solid #ffffff;
+		flex-shrink: 0;
 	}
 	h1 {
 		margin: 0 0 0.55rem;
