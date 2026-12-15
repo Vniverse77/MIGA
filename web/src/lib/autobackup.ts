@@ -12,6 +12,7 @@
 import { randomBytes } from '@noble/hashes/utils';
 import { DEFAULT_KDF, KIND_FILE, SALT, deriveKey, openWithKey, sealWithKey, type Kdf } from './backup';
 import { backupFileName, buildBackup, cleanBackup, decodeBackup, type Snapshot } from './backup-data';
+import { backupGroups } from './group-backup';
 import { bytesToHex, hexToBytes, type Identity } from './crypto';
 import { BackupWriteError, type BackupPlace, type BackupTarget } from './platform/types';
 import type { AutoBackupConfig } from './storage';
@@ -89,7 +90,8 @@ export async function verifyFile(bytes: Uint8Array, identity: Identity, config: 
 
 /** Size in bytes of the message history alone, for "include chats (about 2.1 MB)". Attachments are not part of a backup. */
 export function chatsSize(data: Snapshot): number {
-	return new TextEncoder().encode(JSON.stringify(data.chats)).length;
+	const groups = data.groups?.length ? JSON.stringify(backupGroups(data.groups, data.groupChats ?? {}).groupChats) : '';
+	return new TextEncoder().encode(JSON.stringify(data.chats) + groups).length;
 }
 
 export class AutoBackup {

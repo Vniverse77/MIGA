@@ -390,8 +390,8 @@ export function onDataSaved(listener: SavedListener): () => void {
 	savedListeners.add(listener);
 	return () => savedListeners.delete(listener);
 }
-/** Other stores (photo.ts) call this after they saved something a backup holds. */
-export const notifyDataSaved = (): void => changed();
+/** Other stores (photo.ts, the groups) call this after they saved something a backup holds. */
+export const notifyDataSaved = (what: 'data' | 'chats' = 'data'): void => changed(what);
 function changed(what: 'data' | 'chats' = 'data'): void {
 	for (const l of savedListeners) {
 		try {

@@ -10,6 +10,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import RestoreDialog, { type Restored } from './RestoreDialog.svelte';
 	import { dismissSheet, sheetOpen } from './Sheet.svelte';
 	import { mergeContacts, type Snapshot } from '../backup-data';
+	import { restoreGroups } from '../group-backup';
+	import { IdbGroupStore } from '../group-store';
 	import QrCode from './QrCode.svelte';
 	import Attachment from './Attachment.svelte';
 	import Viewer from './Viewer.svelte';
@@ -2849,7 +2851,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
 			photo = { type: ownPhoto.blob.type || 'image/webp', data: btoa(bin) };
 		}
+		const groups = await gc?.forBackup();
 		return {
+			...groups,
 			photo,
 			pins: $state.snapshot(pins),
 			profile: $state.snapshot(profile),
@@ -2905,6 +2909,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				for (const [peer, list] of Object.entries(content.chats)) mergeMessages((merged[peer] ??= []), list);
 				saveChats(merged);
 			}
+			if (content.groups?.length) await restoreGroups(identityFromSecret(secret), new IdbGroupStore(), content.groups, content.groupChats);
 		}
 		saveBackupInfo({ ts: Date.now(), kind: 'restored' });
 		await flushWrites();

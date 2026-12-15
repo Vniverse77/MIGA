@@ -5,7 +5,7 @@ import { GroupEngine, type GroupEvent, type GroupTransport, type Notify } from '
 import { IdbGroupStore } from '../group-store';
 import type { Identity, Plain } from '../crypto';
 import type { GroupMessage, GroupRecord, GroupSync } from '../groups';
-import type { Contact } from '../storage';
+import { notifyDataSaved, type Contact } from '../storage';
 import { TYPING_EXPIRE_MS } from '../typing';
 
 const KEY_UNREAD = 'miga.gunread';
@@ -60,7 +60,7 @@ export class GroupsController {
 	constructor(private h: GroupHost) {
 		this.engine = new GroupEngine({
 			me: h.me,
-			store: new IdbGroupStore(),
+			store: new IdbGroupStore(notifyDataSaved),
 			transport: { send: h.send, sendLive: h.sendLive, ready: h.ready, syncAll: h.syncAll },
 			contactOf: (a) => h.contactOf(a),
 			isBlocked: (a) => h.isBlocked(a),
@@ -206,6 +206,14 @@ export class GroupsController {
 	async snapshot(): Promise<GroupSync[]> {
 		await this.ready;
 		return this.engine.snapshot();
+	}
+	/** Records and messages for a backup file. */
+	async forBackup(): Promise<{ groups: GroupRecord[]; groupChats: Record<string, GroupMessage[]> }> {
+		await this.ready;
+		const groups = this.engine.list();
+		const groupChats: Record<string, GroupMessage[]> = {};
+		for (const { state } of groups) groupChats[state.id] = await this.engine.timeline(state.id);
+		return { groups, groupChats };
 	}
 	resend(): void {
 		this.engine.resendPending();

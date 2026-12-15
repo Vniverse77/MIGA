@@ -23,6 +23,8 @@ export interface GroupStore {
 	deleteGroup(gid: string): Promise<void>;
 	getMessage(gid: string, id: string): Promise<GroupMessage | undefined>;
 	putMessage(m: GroupMessage): Promise<void>;
+	/** Many at once (restoring a backup). */
+	putMessages(list: GroupMessage[]): Promise<void>;
 	listMessages(gid: string): Promise<GroupMessage[]>;
 	deleteMessage(gid: string, id: string): Promise<void>;
 	loadOut(): Promise<OutItem[]>;
@@ -54,6 +56,9 @@ export class MemoryGroupStore implements GroupStore {
 	async putMessage(m: GroupMessage) {
 		this.messages.set(this.k(m.gid, m.id), structuredClone(m));
 	}
+	async putMessages(list: GroupMessage[]) {
+		for (const m of list) await this.putMessage(m);
+	}
 	async listMessages(gid: string) {
 		return [...this.messages.values()].filter((m) => m.gid === gid).sort((a, b) => a.ts - b.ts).map((m) => structuredClone(m));
 	}
@@ -74,6 +79,8 @@ export class MemoryGroupStore implements GroupStore {
 /** IndexedDB stores `groups` (key `gid`), `gmessages` (key [gid, id]) and `gout` (key `wid`); see db.ts. */
 export class IdbGroupStore implements GroupStore {
 	private dbp: Promise<IDBDatabase> | null = null;
+	/** `saved` runs after a write that a backup would hold, so the automatic backup knows to run. */
+	constructor(private saved: (what: 'data' | 'chats') => void = () => {}) {}
 	private db = () => (this.dbp ??= openDb());
 
 	async loadGroups() {
@@ -84,6 +91,7 @@ export class IdbGroupStore implements GroupStore {
 	async putGroup(rec: GroupRecord) {
 		const db = await this.db();
 		await tx(db, ['groups'], 'readwrite', (t) => void t.objectStore('groups').put({ ...rec, gid: rec.state.id }));
+		this.saved('data');
 	}
 	async deleteGroup(gid: string) {
 		const db = await this.db();
@@ -93,6 +101,7 @@ export class IdbGroupStore implements GroupStore {
 			const out = (await req(t.objectStore('gout').getAll())) as OutItem[];
 			for (const o of out) if (o.gid === gid) t.objectStore('gout').delete(o.wid);
 		});
+		this.saved('data');
 	}
 	async getMessage(gid: string, id: string) {
 		const db = await this.db();
@@ -101,6 +110,15 @@ export class IdbGroupStore implements GroupStore {
 	async putMessage(m: GroupMessage) {
 		const db = await this.db();
 		await tx(db, ['gmessages'], 'readwrite', (t) => void t.objectStore('gmessages').put(m));
+		this.saved('chats');
+	}
+	async putMessages(list: GroupMessage[]) {
+		if (!list.length) return;
+		const db = await this.db();
+		await tx(db, ['gmessages'], 'readwrite', (t) => {
+			for (const m of list) t.objectStore('gmessages').put(m);
+		});
+		this.saved('chats');
 	}
 	async listMessages(gid: string) {
 		const db = await this.db();
@@ -112,6 +130,7 @@ export class IdbGroupStore implements GroupStore {
 	async deleteMessage(gid: string, id: string) {
 		const db = await this.db();
 		await tx(db, ['gmessages'], 'readwrite', (t) => void t.objectStore('gmessages').delete([gid, id]));
+		this.saved('chats');
 	}
 	async loadOut() {
 		const db = await this.db();

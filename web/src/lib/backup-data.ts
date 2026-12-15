@@ -4,6 +4,8 @@
 import { BackupError, KIND_FILE, open, seal } from './backup';
 import { MAX_TEXT, bytesToHex, hexToBytes, identityFromSecret, isAddress, type Identity } from './crypto';
 import { cleanBlocked, cleanContact, cleanMessage, cleanProfile } from './devices';
+import { backupGroups, cleanGroupChats, cleanGroupRecords, type GroupChats } from './group-backup';
+import type { GroupRecord } from './groups';
 import { cleanPinState, type PinState } from './pins';
 import type { Chats, Contact, NotifyMode, Profile } from './storage';
 
@@ -25,6 +27,9 @@ export type BackupContent = {
 	/** Own profile photo (256x256 image, base64) and pins. Added after the first release; older files lack them. */
 	photo?: { type: string; data: string };
 	pins?: PinState;
+	/** Groups (signed records) and their messages. Added in 0.10.5; older files lack them, older apps ignore them. */
+	groups?: GroupRecord[];
+	groupChats?: GroupChats;
 };
 
 /** What this device holds right now; the backup dialog picks from it. */
@@ -37,10 +42,12 @@ export type Snapshot = {
 	settings: BackupSettings;
 	photo?: { type: string; data: string } | null;
 	pins?: PinState;
+	groups?: GroupRecord[];
+	groupChats?: GroupChats;
 };
 
 export type Choice = {
-	/** Contacts, profile, block and mute lists, settings. */
+	/** Contacts, groups, profile, block and mute lists, settings. */
 	extras: boolean;
 	/** Message history. Attachments are not included (they are not stored in the page data). */
 	history: boolean;
@@ -65,6 +72,12 @@ export function buildBackup(identity: Identity, data: Snapshot, choice: Choice, 
 			if (keep.length) chats[peer] = keep;
 		}
 		content.chats = chats;
+	}
+	// Messages of a group are useless without its record, so either choice brings the records.
+	if (data.groups?.length && (choice.extras || choice.history)) {
+		const { groups, groupChats } = backupGroups(data.groups, data.groupChats ?? {});
+		if (groups.length) content.groups = groups;
+		if (choice.history && Object.keys(groupChats).length) content.groupChats = groupChats;
 	}
 	return content;
 }
@@ -96,8 +109,9 @@ export function cleanBackup(value: unknown): BackupContent {
 	if (raw.v !== 1 || typeof raw.secret !== 'string' || !/^[0-9a-f]{64}$/.test(raw.secret)) {
 		throw new BackupError('format');
 	}
+	let me: string;
 	try {
-		identityFromSecret(hexToBytes(raw.secret));
+		me = identityFromSecret(hexToBytes(raw.secret)).address;
 	} catch {
 		throw new BackupError('format');
 	}
@@ -140,6 +154,11 @@ export function cleanBackup(value: unknown): BackupContent {
 			const messages = list.map((m) => cleanMessage(m, MAX_TEXT)).filter((m) => m !== null);
 			if (messages.length) out.chats[peer] = messages;
 		}
+	}
+	if (Array.isArray(raw.groups)) {
+		out.groups = cleanGroupRecords(raw.groups, me);
+		const groupChats = cleanGroupChats(raw.groupChats, out.groups);
+		if (Object.keys(groupChats).length) out.groupChats = groupChats;
 	}
 	return out;
 }

@@ -8,11 +8,26 @@ on the device; **a backup is never uploaded** by MIGA, and the relay never sees 
 
 | Kind | What it holds | Form |
 | --- | --- | --- |
-| Backup file (`.miga`) | secret key; optionally contacts, profile, block/mute lists, settings and message history | file saved by the person |
+| Backup file (`.miga`) | secret key; optionally contacts, groups, profile, block/mute lists, settings and message history | file saved by the person |
 | Recovery code | the secret key only (32 bytes) | QR code and a grouped text code (`ABCDE-FGHJK-...`) |
 
 The own profile photo (256x256 image, base64 in `photo: { type, data }`) and the pins (`pins: { m, c }`: pinned messages per chat, pinned chats) are part of the profile choice and are optional fields, so v0.9.3 and older files still restore and the payload stays `v: 1`. Attachments are not included in a backup file (they are not stored in the page data). Restoring on a new
 device brings back the same address; chats of contacts then resync as usual.
+
+### Groups (since 0.10.5)
+
+`groups` holds the signed group records (with the profile choice, or with the history, because messages need their
+record). `groupChats` holds the group messages and system lines by group id, only when the history is included. Both are
+optional and the payload stays `v: 1`: older files still restore, and older apps ignore the fields.
+
+- Left out: groups the person has left, attachments, and the queue of copies that were not sent yet. A copy that was still
+  pending when the file was written is never sent by the restored device.
+- On restore every record must carry a valid signature and, for a group the person is in, list the restored account as a
+  member. Anything else is dropped. Group changes also start the automatic backup.
+- Merging follows the rules for linked devices: a newer signed state wins, being removed wins over "active", messages that
+  were deleted here stay deleted. Restoring sends nothing.
+- A file is a snapshot. If the group changed after it was written, the restored device shows the old member list until a
+  message with a newer state arrives; it then asks the admin for the current one.
 
 ## Container format (version 1)
 
@@ -39,7 +54,7 @@ offset  size  field
 - Default KDF: `logN 16, r 8, p 2` (64 MiB of memory), sized to run on a phone in about a second.
   Readers accept `logN` 12..18, `r` 1..16, `p` 1..4 and refuse anything else before running scrypt, so a
   crafted file cannot make a device allocate gigabytes.
-- Payload of a backup file: JSON `{ v: 1, created, secret (64 hex), profile?, contacts?, blocked?, muted?, settings?, chats?, photo?, pins? }`,
+- Payload of a backup file: JSON `{ v: 1, created, secret (64 hex), profile?, contacts?, blocked?, muted?, settings?, chats?, photo?, pins?, groups?, groupChats? }`,
   compressed when the platform supports it. A restored file is treated as untrusted input and every field
   is validated like data from another device.
 - Payload of a recovery code: the 32 raw secret bytes, not compressed. The code is the container in
