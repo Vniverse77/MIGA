@@ -40,6 +40,12 @@ for attr in 'dataExtractionRules=@xml/miga_data_extraction_rules' 'fullBackupCon
     sed -i "0,\\|<application|s||<application android:$name=\"${attr#*=}\"|" "$manifest"
   fi
 done
+# Play: RECEIVE_BOOT_COMPLETED comes only from tauri-plugin-notification's restore receiver (scheduled notifications,
+# which MIGA does not use on Android; the background service is started by the app, not at boot). Drop it from the merge.
+if ! grep -q 'RECEIVE_BOOT_COMPLETED" tools:node' "$manifest"; then
+  grep -q 'xmlns:tools=' "$manifest" || sed -i '0,/<manifest/s//<manifest xmlns:tools="http:\/\/schemas.android.com\/tools"/' "$manifest"
+  sed -i '0,/<application/s//<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" \/>\n    <application/' "$manifest"
+fi
 echo "patched $manifest"
 # Launcher icon: adaptive icon (background + foreground + monochrome for themed icons) and legacy PNG fallbacks.
 resdir="$here/../src-tauri/gen/android/app/src/main/res"
@@ -48,3 +54,8 @@ cp -r "$here/res/." "$resdir/"
 find "$resdir" -name 'ic_launcher*.webp' -delete
 rm -f "$resdir/drawable/ic_launcher_background.xml" "$resdir/drawable-v24/ic_launcher_foreground.xml"
 echo "patched $resdir (launcher icons)"
+# Google Play: pin compileSdk/targetSdk (Tauri's template follows the newest SDK; Play needs the API level we tested).
+gradle="$here/../src-tauri/gen/android/app/build.gradle.kts"
+sed -i -E 's/^(\s*compileSdk\s*=\s*)[0-9]+/\136/; s/^(\s*targetSdk\s*=\s*)[0-9]+/\136/' "$gradle"
+grep -q 'compileSdk = 36' "$gradle" && grep -q 'targetSdk = 36' "$gradle" || { echo "failed to pin SDK 36 in $gradle"; exit 1; }
+echo "patched $gradle (compileSdk 36, targetSdk 36)"
