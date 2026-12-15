@@ -31,7 +31,7 @@ export interface BackgroundControl {
 	/** Current state; `available` is false when this system cannot do it (desktop without a status area). */
 	state(): Promise<{ available: boolean; on: boolean }>;
 	set(on: boolean): Promise<void>;
-	/** Android only: opens the system prompt that exempts MIGA from battery optimisation. */
+	/** Android only: opens MIGA's system settings page, where battery use can be set to unrestricted. */
 	batteryExemption?(): Promise<void>;
 }
 

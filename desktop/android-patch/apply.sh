@@ -18,7 +18,7 @@ fi
 # Background connection: permissions and the foreground service declaration (see docs/NOTIFICATIONS.md).
 if ! grep -q MigaService "$manifest"; then
   perms=""
-  for p in POST_NOTIFICATIONS FOREGROUND_SERVICE FOREGROUND_SERVICE_REMOTE_MESSAGING WAKE_LOCK REQUEST_IGNORE_BATTERY_OPTIMIZATIONS; do
+  for p in POST_NOTIFICATIONS FOREGROUND_SERVICE FOREGROUND_SERVICE_REMOTE_MESSAGING WAKE_LOCK; do
     perms="$perms    <uses-permission android:name=\"android.permission.$p\" />\n"
   done
   sed -i "0,\\|<uses-permission|s||${perms}    <uses-permission|" "$manifest"

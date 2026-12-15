@@ -82,7 +82,6 @@ versionCode, targetSdk 36, and the merged permission list is printed. Review tha
 | Manifest entry | Play Console declaration |
 |---|---|
 | `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_REMOTE_MESSAGING`, service type `remoteMessaging` | Foreground service permissions form, type "Remote messaging": persistent connection that receives E2E messages without Google push (no FCM). Provide a short demo video showing the notification. |
-| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Permissions declaration form (restricted). Justify: messenger receiving messages in the background without FCM; the app only opens the system dialog, the user decides. If Play refuses, remove it and keep the link to the battery settings page. |
 | `POST_NOTIFICATIONS` | None (runtime permission, Android 13+). |
 | `CAMERA` (+ `uses-feature camera required=false`) | None; QR scanner only. Data safety: no photos or video collected or stored. |
 | `WAKE_LOCK`, `INTERNET` | None. |

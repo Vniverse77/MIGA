@@ -254,14 +254,15 @@ class MainActivity : TauriActivity() {
       runOnUiThread { applyBackground() }
     }
 
-    // Optional: lets the system keep the connection running in Doze. The system shows its own confirmation.
+    // Optional: opens MIGA's page in the system settings, where the person can set Battery to "Unrestricted" so Doze does
+    // not stop the connection. No permission: Play restricts REQUEST_IGNORE_BATTERY_OPTIMIZATIONS (the direct dialog).
     @JavascriptInterface
     fun batteryExemption() {
       runOnUiThread {
         try {
           val power = getSystemService(Context.POWER_SERVICE) as PowerManager
           if (!power.isIgnoringBatteryOptimizations(packageName)) {
-            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
           }
         } catch (e: Exception) {
           startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
