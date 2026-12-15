@@ -73,7 +73,7 @@ MIGA'nın verdiğinden fazla gizlilik varsaymayın:
   Metni, paylaşmayı seçtiğin adı ve bir adresin arkasındaki kişiyi göremez.
 - **Adresler sabit tanımlayıcıdır.** Adresini bilen herkes sana mesaj gönderebilir. İstenmeyen gönderenler için
   uygulamadaki "engelle" seçeneğini, kötüye kullanımı işleticiye bildirmek için sohbet menüsündeki "bildir" seçeneğini kullan.
-- **Bağlantı önizlemeleri (Android ve masaüstü uygulamaları):** ayar açıksa ve mesaj kutusuna bir bağlantı yazarsan veya yapıştırırsan cihazın o web
+- **Bağlantı önizlemeleri (Android ve masaüstü uygulamaları):** ayar açıksa ve mesaj kutusuna bir https bağlantısı yazarsan veya yapıştırırsan cihazın o web
   sayfasını (ve başka bir sitede olabilen resmini) kısa bir duraksamadan sonra, Gönder'e basmadan bile doğrudan yükler; bu siteler IP adresini görür. Biz görmeyiz, aktarıcımızdan geçmez. Önizleme sonra şifreli mesajın
   içinde gider. Ayarlar, Gizlilik'ten kapat.
 - Kilidi açık cihazını ya da gizli anahtarını ele geçiren kişi sohbetlerini okuyabilir.

@@ -5,7 +5,7 @@
 // `fetch_preview_image` (an image, at most 300 KB). Parsing, resizing and re-encoding happen in the page.
 //
 // Guard against server-side request forgery (a link that points into the sender's own network):
-//  * only http and https, at most 3 redirects, 5 second total timeout, no cookies, a generic User-Agent;
+//  * only https (redirects too), at most 3 redirects, 5 second total timeout, no cookies, a generic User-Agent;
 //  * the guard sits INSIDE name resolution (`GuardResolver`), so it covers the first request, every redirect and
 //    IP-literal hosts, and the address that was checked is the address that is connected to (no DNS rebinding);
 //  * any address in a loopback, private, link-local, shared (CGNAT), unique-local or otherwise non-public range
