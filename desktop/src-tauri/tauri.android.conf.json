@@ -1,9 +1,9 @@
 {
 	"$schema": "https://schema.tauri.app/config/2",
-	"version": "0.10.3",
+	"version": "0.10.4",
 	"build": { "frontendDist": "../../web/build-mobile" },
 	"bundle": {
 		"targets": "all",
-		"android": { "versionCode": 1003, "minSdkVersion": 24 }
+		"android": { "versionCode": 1004, "minSdkVersion": 24 }
 	}
 }
