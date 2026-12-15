@@ -569,7 +569,7 @@ may carry `"prev": {"url", "title", "desc", "site", "img"}` next to `text`, insi
 - Old clients ignore `prev` and show the text with the link. Messages with an attachment carry no `prev`.
 
 Fetching is done only by the desktop and Android apps (Rust commands `fetch_preview` and `fetch_preview_image`
-in `desktop/src-tauri/src/preview.rs`): http/https only, at most 3 redirects, 5 s total, HTML read up to 512 KB,
+in `desktop/src-tauri/src/preview.rs`): https only (redirects too), at most 3 redirects, 5 s total, HTML read up to 512 KB,
 images up to 300 KB, no cookies, generic User-Agent. An SSRF guard inside DNS resolution refuses loopback,
 private (10/8, 172.16/12, 192.168/16), link-local, 100.64/10, unique-local (fc00::/7), fe80::/10, multicast and
 other non-public addresses on every hop, for IP-literal hosts too; the checked address is the one connected to.

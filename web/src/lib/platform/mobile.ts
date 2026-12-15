@@ -201,7 +201,7 @@ export const platform: Platform = {
 	packaged: true,
 	relayUrl: () => PUBLIC_RELAY,
 	publicOrigin: () => PUBLIC_ORIGIN,
-	// The native shell hands https and mailto links to the system; window.open is the fallback.
+	// The native shell hands https, http and mailto links to the system; window.open is the fallback.
 	openExternal: (url) => {
 		if (native()?.openExternal?.(url)) return;
 		void window.open(url, '_blank', 'noopener,noreferrer');

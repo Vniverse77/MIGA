@@ -72,7 +72,7 @@ Please do not assume more privacy than MIGA gives:
 - **Metadata is visible to the relay:** which address sends to which address, when, when an address is online, and the size of the encrypted
   data. It cannot see the text, the name you chose to share, or who is behind an address.
 - **Addresses are stable identifiers.** Anyone who knows your address can send messages to you. Use "block" in the app for unwanted senders, and "report" (chat menu) to tell the operator about abuse.
-- **Link previews (Android and desktop apps):** if the setting is on and you type or paste a link in the message box, your device loads that
+- **Link previews (Android and desktop apps):** if the setting is on and you type or paste an https link in the message box, your device loads that
   web page (and its picture, which can sit on another site) directly after a short pause, even before you press Send, so those sites see your IP address. We do not see it and it does not pass through our relay.
   The preview then travels inside the encrypted message. Turn it off in Settings, Privacy.
 - A person who gets hold of your unlocked device, or your secret key, can read your chats.

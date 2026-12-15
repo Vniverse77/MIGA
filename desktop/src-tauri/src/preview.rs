@@ -109,7 +109,7 @@ impl Resolver for GuardResolver {
 
 fn agent() -> Agent {
     let config = Config::builder()
-        .https_only(false)
+        .https_only(true) // redirects too: a preview never travels in clear text
         .max_redirects(3)
         .timeout_global(Some(TIMEOUT))
         .user_agent(USER_AGENT)
@@ -123,8 +123,8 @@ fn agent() -> Agent {
 fn get(url: &str, accept: &str, limit: u64, want: fn(&str) -> bool) -> Result<(String, Vec<u8>), String> {
     let parsed: Uri = url.parse().map_err(|_| "bad url".to_string())?;
     match parsed.scheme_str() {
-        Some("http") | Some("https") => {}
-        _ => return Err("only http and https".into()),
+        Some("https") => {}
+        _ => return Err("only https".into()),
     }
     if url.len() > 2048 {
         return Err("url too long".into());
@@ -248,10 +248,12 @@ mod tests {
     fn rejects_other_schemes_and_ip_targets() {
         assert!(get("file:///etc/passwd", "*/*", 10, is_html).is_err());
         assert!(get("ftp://example.com/", "*/*", 10, is_html).is_err());
-        assert!(get("http://127.0.0.1:1/", "*/*", 10, is_html).is_err());
-        assert!(get("http://[::1]/", "*/*", 10, is_html).is_err());
-        assert!(get("http://localhost/", "*/*", 10, is_html).is_err());
-        assert!(get("http://192.168.1.1/", "*/*", 10, is_html).is_err());
+        assert_eq!(get("http://example.com/", "*/*", 10, is_html).unwrap_err(), "only https");
+        // https, so these reach the address guard and not just the scheme check.
+        for url in ["https://127.0.0.1:1/", "https://[::1]/", "https://localhost/", "https://192.168.1.1/"] {
+            let err = get(url, "*/*", 10, is_html).unwrap_err();
+            assert!(err.contains("host not found"), "{url}: {err}");
+        }
     }
 
     /// Live check against the owner's own public sites; skipped unless MIGA_LIVE_TEST=1.

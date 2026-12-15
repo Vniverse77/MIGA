@@ -270,12 +270,12 @@ class MainActivity : TauriActivity() {
       }
     }
 
-    // platform.openExternal: hands an https or mailto link to the system (browser or mail app). window.open
-    // is not reliable in this WebView. Only those two schemes are accepted; returns false when nothing could open it.
+    // platform.openExternal: hands an https, http or mailto link to the system (browser or mail app). window.open
+    // is not reliable in this WebView. Only those three schemes are accepted; returns false when nothing could open it.
     @JavascriptInterface
     fun openExternal(url: String): Boolean {
-      val uri = try { Uri.parse(url) } catch (e: Exception) { return false }
-      if (uri.scheme != "https" && uri.scheme != "mailto") return false
+      val uri = try { Uri.parse(url).normalizeScheme() } catch (e: Exception) { return false }
+      if (uri.scheme != "https" && uri.scheme != "http" && uri.scheme != "mailto") return false
       runOnUiThread {
         try {
           startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
