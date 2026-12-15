@@ -54,7 +54,7 @@ offset  size  field
 - Default KDF: `logN 16, r 8, p 2` (64 MiB of memory), sized to run on a phone in about a second.
   Readers accept `logN` 12..18, `r` 1..16, `p` 1..4 and refuse anything else before running scrypt, so a
   crafted file cannot make a device allocate gigabytes.
-- Payload of a backup file: JSON `{ v: 1, created, secret (64 hex), profile?, contacts?, blocked?, muted?, settings?, chats?, photo?, pins?, groups?, groupChats? }`,
+- Payload of a backup file: JSON `{ v: 1, created, secret (64 hex), profile?, contacts?, blocked?, muted?, settings?, chats?, photo?, pins?, groups?, groupChats?, wire? }`,
   compressed when the platform supports it. A restored file is treated as untrusted input and every field
   is validated like data from another device.
 - Payload of a recovery code: the 32 raw secret bytes, not compressed. The code is the container in
@@ -174,7 +174,7 @@ passphrase, tampered header and ciphertext, KDF limits and recovery code text ha
   stop using the old address; there is no remote logout.
 - The secret is held in memory while the dialog is open and is not written to logs or to the relay.
 - "Erase this device" warns when no backup exists, because after erasing the address is gone for good.
-- The backup format is unchanged by envelope v1 and holds no wire state (send counters, replay window,
-  negotiated `e1` / no-downgrade flags; see `PROTOCOL.md`). After a restore each contact is negotiated again: the
-  first messages are v0, then v1. Send counters follow the clock, so they never go backwards.
-  Later: wire state should be included in backups (feat/auto-backup owns the format).
+- Of the envelope v1 state (see `PROTOCOL.md`) the file holds only `wire`: which contacts and group members speak v1, and
+  whether v0 from them is refused (since 0.10.5). Without it a restored device starts in v0, and a member that refuses v0
+  drops its first group message. Send counters, replay windows and the device tag are not in the file; counters follow
+  the clock, so they never go backwards. Restoring only raises these flags. Files made before 0.10.5 negotiate again.

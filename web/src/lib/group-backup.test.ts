@@ -6,6 +6,7 @@ const { restoreGroups } = await import('./group-backup.ts');
 const { MemoryGroupStore } = await import('./group-store.ts');
 const { bytesToHex, newIdentity } = await import('./crypto.ts');
 const { chatsSize } = await import('./autobackup.ts');
+const { exportNegotiated, freshPeerWire, importNegotiated, MemoryWireStore, wireStore } = await import('./wire.ts');
 const { Client, Net } = await import('./group-testkit.test.ts');
 type C = InstanceType<typeof Client>;
 
@@ -50,6 +51,40 @@ Deno.test('a group and its messages survive uninstall and restore, and the group
 	await admin.engine.sendMessage(gid, { text: 'welcome back' });
 	await net.pump();
 	assert.ok((await fresh.messages(gid)).some((m) => m.text === 'welcome back'));
+});
+
+Deno.test('a restored device is heard by members that refuse the old envelope', async () => {
+	const { net, admin, bob, carol, gid } = await setup();
+	const peers = [admin.address, carol.address];
+	assert.equal(wireStore().get(admin.address, bob.address).min, 1); // admin refuses v0 from bob by now
+	const flags = exportNegotiated(bob.address, [...peers, bob.address]);
+	assert.deepEqual(Object.keys(flags).sort(), [...peers].sort());
+	const data = { ...(await snapshot(bob)), wire: { ...flags, junk: 1, [bob.address]: 1 } as never };
+	const back = await decodeBackup(await encodeBackup(buildBackup(bob.id, data, { extras: true, history: true }), PASS), PASS);
+	assert.deepEqual(back.wire, flags);
+
+	const restore = async () => {
+		for (const p of peers) wireStore().put(bob.address, p, freshPeerWire()); // the uninstall
+		const c = new Client(net, 'Bravo', bob.id);
+		await restoreGroups(bob.id, c.store, back.groups!, back.groupChats);
+		await c.engine.init();
+		return c;
+	};
+	const heard = async (text: string) => (await admin.messages(gid)).some((m) => m.text === text);
+	const without = await restore();
+	await without.engine.sendMessage(gid, { text: 'flags forgotten' });
+	await net.pump();
+	assert.equal(await heard('flags forgotten'), false); // what the flags are for
+	const fresh = await restore();
+	importNegotiated(bob.address, back.wire!);
+	await fresh.engine.sendMessage(gid, { text: 'flags restored' });
+	await net.pump();
+	assert.equal(await heard('flags restored'), true);
+
+	const s = new MemoryWireStore();
+	importNegotiated('me', { peer: 1 }, s);
+	importNegotiated('me', { peer: 0 }, s);
+	assert.equal(s.get('me', 'peer').min, 1); // a file never lowers it
 });
 
 Deno.test('a restored admin can still manage the group', async () => {

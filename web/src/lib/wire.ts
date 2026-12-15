@@ -144,6 +144,32 @@ export function mergeInto(into: PeerWire, other: PeerWire): void {
 	evict(into);
 }
 
+/**
+ * What a backup keeps of this state: which peers speak v1 (the keys) and whether v0 from them is refused (1). Without it a
+ * restored device starts in v0, and a peer that refuses v0 drops its first message. Counters, replay windows and the
+ * device tag stay out: a restored install gets its own tag and its counter follows the clock.
+ */
+export type Negotiated = Record<string, 0 | 1>;
+
+export function exportNegotiated(me: string, peers: Iterable<string>, from: WireStore = store): Negotiated {
+	const out: Negotiated = {};
+	for (const peer of peers) {
+		const st = peer === me ? null : from.get(me, peer);
+		if (st?.e1) out[peer] = st.min;
+	}
+	return out;
+}
+
+/** Only ever raises: what this device already negotiated is never lowered by a file. */
+export function importNegotiated(me: string, flags: Negotiated, to: WireStore = store): void {
+	for (const [peer, min] of Object.entries(flags)) {
+		const st = to.get(me, peer);
+		st.e1 = true;
+		if (min === 1) st.min = 1;
+		to.putNow(me, peer, st);
+	}
+}
+
 // ── localStorage-backed store for the app ─────────────────────────────────────────────────
 
 const PREFIX = 'miga.wire.';

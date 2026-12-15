@@ -34,7 +34,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { cleanPreview, firstLink, type Preview } from '../preview';
 	import { fetchLinkPreview, previewsAvailable, type Fetched } from '../previewfetch';
 	import LinkCard from './LinkCard.svelte';
-	import { eraseWireState, localWireStore, setWireStore } from '../wire';
+	import { eraseWireState, exportNegotiated, importNegotiated, localWireStore, setWireStore } from '../wire';
 	import { VERSION_LABEL, VERSION_TITLE } from '../version';
 	import { onMount, tick, untrack } from 'svelte';
 
@@ -2852,8 +2852,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			photo = { type: ownPhoto.blob.type || 'image/webp', data: btoa(bin) };
 		}
 		const groups = await gc?.forBackup();
+		const peers = new Set([...contacts.map((c) => c.address), ...(groups?.groups ?? []).flatMap((g) => g.state.members)]);
 		return {
 			...groups,
+			wire: identity ? exportNegotiated(identity.address, peers, localWireStore()) : undefined,
 			photo,
 			pins: $state.snapshot(pins),
 			profile: $state.snapshot(profile),
@@ -2909,6 +2911,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				for (const [peer, list] of Object.entries(content.chats)) mergeMessages((merged[peer] ??= []), list);
 				saveChats(merged);
 			}
+			if (content.wire) importNegotiated(identityFromSecret(secret).address, content.wire, localWireStore());
 			if (content.groups?.length) await restoreGroups(identityFromSecret(secret), new IdbGroupStore(), content.groups, content.groupChats);
 		}
 		saveBackupInfo({ ts: Date.now(), kind: 'restored' });

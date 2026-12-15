@@ -78,7 +78,7 @@ a fresh random id per message; group fan-out the per-recipient wire id (`wireId(
 
 **Send counter.** `seq` is per peer and direction, persisted (`miga.wire.<peer>` in local storage), strictly
 increasing, and defined as `max(last + 1, Date.now() in ms)`. Following the clock means a device that lost its state
-(a restore from backup, whose format does not contain wire state) still produces larger numbers than before.
+(a restore from backup, whose format does not contain counters) still produces larger numbers than before.
 
 **Replay window (receiver).** Per peer **and per sender device tag** (`dev`; at most 16 devices per peer, the least
 recently used is dropped) it keeps the 256 most recently accepted `(id, seq)` pairs and a `floor` (the highest `seq` that
@@ -128,15 +128,15 @@ true of v0, which has no protection at all).
    same id), so the ping receiver, once it has committed `e1` (the resend runs after the commit, so it goes out as v1), sends its
    recent messages to us that were relayed but not yet delivered/read again (same ids, at most 20 of the last 7 days, at
    most once per 5 minutes per peer; receivers de-duplicate), and everything after goes out as v1.
-   Wire state is not in the backup file; it should be added to backups later so a restore keeps
-   `minVer` and the windows (not done here: the backup format is unchanged in this branch).
+   Since 0.10.5 a backup file carries `e1` and `minVer` per peer (not the counters or windows), so a restored device
+   keeps sending v1 and keeps refusing v0. The resend after a ping covers one-to-one messages only, not group messages.
 4. Decrypt accepts both formats by prefix until `minVer` says otherwise. Mixed groups work per recipient: each
    fan-out copy is v1 or v0 according to that member.
 5. Device-to-device sync (same account, "Linked devices") is **unchanged**: it binds `aad = from || to` (the two device
    addresses; relay ids are not in its AAD) under its own sync key and has its own dedupe, so it stays on that scheme.
    Limitation: a newly linked device does not receive the sponsor's per-peer `e1` / `minVer` flags (they are not in the link
    bundle). Its first message to a peer that already refuses v0 is dropped; the capabilities ping (above) then teaches it, and
-   its retry goes out as v1. Carrying the flags in the bundle (or in backups) is later work.
+   its retry goes out as v1. A first **group** message is not retried, so it can be lost. Carrying the flags in the bundle is later work.
 
 **Size.** The relay refuses bodies over 24000 characters. v1 adds about 130 bytes of plaintext fields. When a message
 would not fit, optional extras are dropped in this order: the old-client copy of an attachment caption (`text` carries the

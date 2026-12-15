@@ -8,6 +8,7 @@ import { backupGroups, cleanGroupChats, cleanGroupRecords, type GroupChats } fro
 import type { GroupRecord } from './groups';
 import { cleanPinState, type PinState } from './pins';
 import type { Chats, Contact, NotifyMode, Profile } from './storage';
+import type { Negotiated } from './wire';
 
 export type BackupSettings = { receipts: boolean; live: boolean; notify: NotifyMode };
 
@@ -30,6 +31,8 @@ export type BackupContent = {
 	/** Groups (signed records) and their messages. Added in 0.10.5; older files lack them, older apps ignore them. */
 	groups?: GroupRecord[];
 	groupChats?: GroupChats;
+	/** Peers that speak envelope v1 (wire.ts). Added in 0.10.5. */
+	wire?: Negotiated;
 };
 
 /** What this device holds right now; the backup dialog picks from it. */
@@ -44,6 +47,7 @@ export type Snapshot = {
 	pins?: PinState;
 	groups?: GroupRecord[];
 	groupChats?: GroupChats;
+	wire?: Negotiated;
 };
 
 export type Choice = {
@@ -73,6 +77,7 @@ export function buildBackup(identity: Identity, data: Snapshot, choice: Choice, 
 		}
 		content.chats = chats;
 	}
+	if (data.wire && (choice.extras || choice.history) && Object.keys(data.wire).length) content.wire = data.wire;
 	// Messages of a group are useless without its record, so either choice brings the records.
 	if (data.groups?.length && (choice.extras || choice.history)) {
 		const { groups, groupChats } = backupGroups(data.groups, data.groupChats ?? {});
@@ -153,6 +158,12 @@ export function cleanBackup(value: unknown): BackupContent {
 			if (!Array.isArray(list) || !isAddress(peer)) continue;
 			const messages = list.map((m) => cleanMessage(m, MAX_TEXT)).filter((m) => m !== null);
 			if (messages.length) out.chats[peer] = messages;
+		}
+	}
+	if (raw.wire && typeof raw.wire === 'object' && !Array.isArray(raw.wire)) {
+		out.wire = {};
+		for (const [peer, min] of Object.entries(raw.wire).slice(0, 10_000)) {
+			if (isAddress(peer) && peer !== me && (min === 0 || min === 1)) out.wire[peer] = min;
 		}
 	}
 	if (Array.isArray(raw.groups)) {
