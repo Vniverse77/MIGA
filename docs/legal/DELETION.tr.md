@@ -52,7 +52,7 @@ sonra silinir. Anahtarın olmadan hiç kimse bunları okuyamaz. Temizlemeden ön
 
 ## 4. Aktarıcı verisi hakkında bize sor
 
-**root@vniverse77.com** adresine yazabilir, MIGA adresini (Ayarlar'da görünen uzun adres) ve neyin kaldırılmasını
+**support@vniverse77.com** adresine yazabilir, MIGA adresini (Ayarlar'da görünen uzun adres) ve neyin kaldırılmasını
 istediğini belirtebilirsin. Aktarıcıdaki her şey 30 gün içinde kendiliğinden silinir; bu yüzden erken silme sözü vermeyiz.
 Kendi takdirimizle ve hiçbir garanti vermeden, o adres için kuyrukta ne olduğuna elle bakıp kaldırabiliriz. Hesap
 olmadığı için kim olduğunu doğrulayamayız ve bir adres gizli değildir; bu yüzden reddedebilir veya adresin sana ait

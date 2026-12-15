@@ -18,7 +18,7 @@ değildir: herkese açık paylaşım, akış ya da aranabilir profil yoktur.
 
 ## 1. İşletici
 
-Vniverse77 (bağımsız bir geliştirici). Posta adresi: Yetkili makamlara ve ilgili kişilere, doğrulanmış başvuru üzerine root@vniverse77.com aracılığıyla bildirilir. İletişim: root@vniverse77.com. Ayrıca bkz.
+Vniverse77 (bağımsız bir geliştirici). Posta adresi: Yetkili makamlara ve ilgili kişilere, doğrulanmış başvuru üzerine support@vniverse77.com aracılığıyla bildirilir. İletişim: support@vniverse77.com. Ayrıca bkz.
 [Gizlilik Politikası](/privacy).
 
 ## 2. Kimler kullanabilir
@@ -67,7 +67,7 @@ bir adresi bildirebilir. Bildir, kullanıcının kendi e-posta uygulamasını i�
 hiçbir şey göndermez ve mesaj metni eklemez. Çocukların cinsel istismarı ve sömürülmesi
 [çocuk güvenliği sayfasında](/child-safety) anlatıldığı gibi ele alınır. İşletici, hizmeti korumak ya da kanuna uymak için, acil
 durumlarda haber vermeden hizmeti sınırlayabilir veya durdurabilir. Kötüye kullanımı bildirmek için:
-root@vniverse77.com.
+support@vniverse77.com.
 
 ## 7. Makam talepleri
 
@@ -86,7 +86,7 @@ Türkiye Cumhuriyeti kanunları; İstanbul mahkemeleri. <!-- pending legal revie
 
 ## 10. İletişim
 
-root@vniverse77.com. Güvenlik sorunları için:
+support@vniverse77.com. Güvenlik sorunları için:
 [SECURITY.md](https://github.com/Vniverse77/MIGA/blob/master/SECURITY.md).
 
 Bu metin bağımsız bir geliştirici tarafından hazırlanmıştır. Hukuki tavsiye değildir; henüz bir avukat incelemedi.

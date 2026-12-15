@@ -9,7 +9,7 @@ Last updated: 2026-11-30
 
 > **The short version**
 > We have zero tolerance for child sexual abuse and exploitation (CSAE), including child sexual abuse material
-> (CSAM). It is forbidden in MIGA. Report it in the app (Report) or write to root@vniverse77.com. We act on what we
+> (CSAM). It is forbidden in MIGA. Report it in the app (Report) or write to support@vniverse77.com. We act on what we
 > can see and we cooperate with the authorities. MIGA is encrypted, so we cannot scan or read messages; this page
 > says plainly what that means.
 
@@ -41,7 +41,7 @@ matter.
   group, open the menu of a message and choose Report. MIGA opens your e-mail app with a prepared message that names
   the reported address. Nothing is sent by MIGA itself, and no message text is attached unless you paste it. You may
   also block the person in the same step.
-- **By e-mail:** write to root@vniverse77.com. Name the address (the long address from the chat), the date, and what
+- **By e-mail:** write to support@vniverse77.com. Name the address (the long address from the chat), the date, and what
   happened.
 - If a child is in danger now, contact your local emergency number or police first.
 - Please do not forward images or videos of child abuse to us beyond what the authorities of your country tell you
@@ -62,7 +62,7 @@ We may keep a minimal record of a report and what we did about it.
 
 ## 5. Contact point for child safety
 
-**Child safety contact:** Vniverse77 (operator), root@vniverse77.com.
+**Child safety contact:** Vniverse77 (operator), support@vniverse77.com.
 
 ## 6. Laws and authorities
 

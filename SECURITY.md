@@ -9,7 +9,7 @@ Please report privately. Do not open a public issue or post details before a fix
 
 1. Preferred: GitHub private vulnerability reporting. Open the repository's **Security** tab, then
    **Report a vulnerability**. 
-2. Alternative: e-mail root@vniverse77.com. 
+2. Alternative: e-mail support@vniverse77.com. 
 
 Please include: affected component (relay, web, desktop, Android), version, steps to reproduce, and impact. Do not
 send real users' data. Do not test against other people's accounts or devices.

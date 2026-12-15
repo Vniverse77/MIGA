@@ -17,7 +17,7 @@ public posts, feeds or searchable profiles.
 
 ## 1. Operator
 
-Vniverse77 (an independent developer). Postal address: Provided to authorities and to data subjects with a verified request via root@vniverse77.com. Contact: root@vniverse77.com. See also the
+Vniverse77 (an independent developer). Postal address: Provided to authorities and to data subjects with a verified request via support@vniverse77.com. Contact: support@vniverse77.com. See also the
 [Privacy Policy](/privacy).
 
 ## 2. Who may use MIGA
@@ -63,7 +63,7 @@ Users can block addresses in the app, and can report an address with **Report** 
 group message). Report opens the user's own e-mail app with a prepared message to the operator; MIGA sends nothing by
 itself and attaches no message text. Child sexual abuse and exploitation are handled as described on the
 [child safety page](/child-safety). The operator may limit or stop the service to protect it or to comply with the
-law, without notice where urgent. To report abuse write to: root@vniverse77.com.
+law, without notice where urgent. To report abuse write to: support@vniverse77.com.
 
 ## 7. Requests from authorities
 
@@ -83,6 +83,6 @@ Laws of the Republic of Türkiye; Istanbul courts. <!-- pending legal review -->
 
 ## 10. Contact
 
-root@vniverse77.com. Security problems: see [SECURITY.md](https://github.com/Vniverse77/MIGA/blob/master/SECURITY.md).
+support@vniverse77.com. Security problems: see [SECURITY.md](https://github.com/Vniverse77/MIGA/blob/master/SECURITY.md).
 
 Prepared by an independent developer. Not legal advice; not yet reviewed by a lawyer.

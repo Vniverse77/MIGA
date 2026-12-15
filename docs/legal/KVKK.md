@@ -15,7 +15,7 @@ The Turkish text is the binding one. Full details of what is stored are in the [
 
 ## Controller
 
-Vniverse77 (data controller). Postal address and KEP: Provided to authorities and to data subjects with a verified request via root@vniverse77.com. An individual developer
+Vniverse77 (data controller). Postal address and KEP: Provided to authorities and to data subjects with a verified request via support@vniverse77.com. An individual developer
 publishing as Vniverse77.
 
 ## Data, purposes and retention
@@ -49,7 +49,7 @@ requires (at most 72 hours).
 
 You may ask whether data about you is processed, get information, learn the purpose and recipients, ask for correction,
 deletion or destruction, object to automated results, and claim compensation for unlawful processing. Write to
-root@vniverse77.com with your MIGA address. It is free; we answer within 30 days. How to delete data: [data deletion page](/data-deletion). You can complain
+support@vniverse77.com with your MIGA address. It is free; we answer within 30 days. How to delete data: [data deletion page](/data-deletion). You can complain
 to the [Personal Data Protection Board](https://www.kvkk.gov.tr).
 
 ## Age limit and changes

@@ -18,8 +18,8 @@ The relay server and the web app at miga.vniverse77.com are run by an individual
 the name Vniverse77. That person is the data controller (KVKK) and controller (GDPR) for this service.
 
 - Operator (data controller): Vniverse77
-- Address: Provided to authorities and to data subjects with a verified request via root@vniverse77.com
-- Contact for privacy requests: root@vniverse77.com
+- Address: Provided to authorities and to data subjects with a verified request via support@vniverse77.com
+- Contact for privacy requests: support@vniverse77.com
 - Representative in the EU or in Turkey, if one is required: None appointed
 
 MIGA is free software (AGPL-3.0-or-later). Anyone can run their own relay; this policy covers only the relay

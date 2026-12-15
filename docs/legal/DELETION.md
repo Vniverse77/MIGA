@@ -52,7 +52,7 @@ back messages that were not yet delivered, and delete attachments you sent, with
 
 ## 4. Ask us about relay data
 
-You can write to **root@vniverse77.com** and name your MIGA address (the long address shown in Settings) and what
+You can write to **support@vniverse77.com** and name your MIGA address (the long address shown in Settings) and what
 you want removed. Everything on the relay expires by itself within 30 days, so we do not promise early deletion.
 We may, at our discretion and without any guarantee, look by hand at what is queued for that address and remove
 it. Because we have no accounts, we cannot check who you are and an address is not a secret, so we may refuse,

@@ -9,7 +9,7 @@ Son güncelleme: 2026-11-30
 
 > **Kısaca**
 > Çocukların cinsel istismarına ve sömürülmesine (CSAE), çocuk istismarı materyaline (CSAM) karşı sıfır toleransımız
-> var. MIGA'da yasaktır. Uygulamadan bildir (Bildir) veya root@vniverse77.com adresine yaz. Görebildiğimiz şeye göre
+> var. MIGA'da yasaktır. Uygulamadan bildir (Bildir) veya support@vniverse77.com adresine yaz. Görebildiğimiz şeye göre
 > harekete geçeriz ve makamlarla iş birliği yaparız. MIGA şifreli olduğu için mesajları tarayamayız veya okuyamayız; bu
 > sayfa bunun ne anlama geldiğini açıkça söyler.
 
@@ -40,7 +40,7 @@ yoktur; biri her zaman yeni bir adres üretebilir. Bu yüzden kullanıcıların 
 - **Uygulamada:** sohbeti aç, menüye (üç nokta) dokun ve **Bildir**'i seç. Grupta bir mesajın
   menüsünü açıp Bildir'i seç. MIGA, bildirilen adresi içeren hazır bir iletiyle e-posta uygulamanı açar. MIGA kendisi hiçbir
   şey göndermez; kendin yapıştırmadıkça mesaj metni eklenmez. Aynı adımda kişiyi engelleyebilirsin.
-- **E-postayla:** root@vniverse77.com adresine yaz. Adresi (sohbetteki uzun adres), tarihi ve ne olduğunu belirt.
+- **E-postayla:** support@vniverse77.com adresine yaz. Adresi (sohbetteki uzun adres), tarihi ve ne olduğunu belirt.
 - Bir çocuk şu anda tehlikedeyse önce yerel acil numarayı veya polisi ara.
 - Lütfen çocuk istismarı görsellerini veya videolarını, ülkenin makamlarının söylediğinden öte bize iletme. Nerede olduğunu (adres, tarih) yaz; neler yapabileceğimize bakarız.
 
@@ -59,7 +59,7 @@ Bir bildirimin ve yaptığımızın en az düzeyde bir kaydını tutabiliriz.
 
 ## 5. Çocuk güvenliği iletişim noktası
 
-**Çocuk güvenliği iletişimi:** Vniverse77 (işletici), root@vniverse77.com.
+**Çocuk güvenliği iletişimi:** Vniverse77 (işletici), support@vniverse77.com.
 
 ## 6. Kanunlar ve makamlar
 

@@ -18,8 +18,8 @@ miga.vniverse77.com adresindeki aktarıcı sunucusu ve web uygulaması, Vniverse
 bir geliştirici tarafından işletilir. Bu kişi hizmetin veri sorumlusudur.
 
 - Veri sorumlusu: Vniverse77
-- Adres: Yetkili makamlara ve ilgili kişilere, doğrulanmış başvuru üzerine root@vniverse77.com aracılığıyla bildirilir
-- Gizlilik başvuruları için iletişim: root@vniverse77.com
+- Adres: Yetkili makamlara ve ilgili kişilere, doğrulanmış başvuru üzerine support@vniverse77.com aracılığıyla bildirilir
+- Gizlilik başvuruları için iletişim: support@vniverse77.com
 - Gerekiyorsa AB veya Türkiye temsilcisi: Atanmadı
 
 MIGA özgür yazılımdır (AGPL-3.0-or-later). Herkes kendi aktarıcısını çalıştırabilir; bu politika yalnızca yukarıda
