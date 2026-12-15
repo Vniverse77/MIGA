@@ -399,6 +399,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (sheetOpen()) return dismissSheet(), true;
 		if (protectOpen) return true;
 		if (viewer) return (viewer = null), true;
+		if (chatSheet) return (chatSheet = null), true;
 		if (msgMenu || gMenu || newMenu || ctx || menuOpen) {
 			msgMenu = null;
 			gMenu = null;
@@ -498,7 +499,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	// Navigation layers: sheet/picker/menu (1) > settings or other sub screen (1) > open chat (1) > list. One count drives the
 	// browser history (web at phone width), the native back state (Android) and the screen transitions.
-	const overlayCount = $derived((layers.lang || confirmOpen() || sheetOpen() || msgMenu || gMenu || newMenu || gCreateOpen || gSettingsOpen || ctx || menuOpen || viewer ? 1 : 0) + (emojiOpen || gifOpen ? 1 : 0));
+	const overlayCount = $derived((layers.lang || confirmOpen() || sheetOpen() || msgMenu || gMenu || newMenu || gCreateOpen || gSettingsOpen || ctx || menuOpen || viewer || chatSheet ? 1 : 0) + (emojiOpen || gifOpen ? 1 : 0));
 	const depth = $derived((active ? 1 : 0) + (view !== 'chat' ? 1 : 0) + (view === 'settings' && phoneLayout && setPage ? 1 : 0) + overlayCount);
 	const screen = $derived(view !== 'chat' ? 'sub' : active ? 'chat' : 'list');
 
@@ -2042,7 +2043,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		chatSheet = null;
 		const g = gc?.get(address);
 		if (g) return void gc?.engine.setMuted(address, !g.muted);
-		muted = muted.includes(address) ? muted.filter((a) => a !== address) : [...muted, address].slice(0, MAX_BLOCKED);
+		muted = muted.includes(address) ? muted.filter((a) => a !== address) : [...muted, address].slice(-MAX_BLOCKED);
 		saveMuted($state.snapshot(muted));
 		syncAll({ k: 'state', muted: $state.snapshot(muted) });
 	}
@@ -3224,7 +3225,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const ok = await ask({ body: t('q_block', { name: gName(admin) }), confirm: t('block'), danger: true });
 		if (!ok) return;
 		if (!blocked.includes(admin)) {
-			blocked = [...blocked, admin].slice(0, MAX_BLOCKED);
+			blocked = [...blocked, admin].slice(-MAX_BLOCKED);
 			saveBlocked($state.snapshot(blocked));
 			syncAll({ k: 'state', blocked: $state.snapshot(blocked) });
 		}
@@ -3501,7 +3502,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		});
 		if (!ok) return;
 		if (!blocked.includes(address)) {
-			blocked = [...blocked, address].slice(0, MAX_BLOCKED);
+			blocked = [...blocked, address].slice(-MAX_BLOCKED);
 			saveBlocked($state.snapshot(blocked));
 			syncAll({ k: 'state', blocked: $state.snapshot(blocked) });
 		}
@@ -3613,7 +3614,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				danger: true
 			});
 			if (!ok) return;
-			blocked = [...blocked, address].slice(0, MAX_BLOCKED);
+			blocked = [...blocked, address].slice(-MAX_BLOCKED);
 		} else {
 			blocked = blocked.filter((a) => a !== address);
 		}
@@ -3641,9 +3642,18 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			saveBlocked($state.snapshot(blocked));
 			syncAll({ k: 'state', blocked: $state.snapshot(blocked) });
 			denyRequest(address);
+			// Their pending group invites go too, as with "Block" on an invite.
+			for (const g of [...gInvites]) if (g.state.admin === address) await declineGroup(g.state.id);
 		}
 		const text = `Report about a MIGA address.\n\nReported address: ${address}\nDate: ${new Date().toISOString().slice(0, 10)}\nWhat happened (please write here; paste a message only if you choose to):\n\n`;
 		platform.openExternal(`mailto:${ABUSE_MAIL}?subject=${encodeURIComponent('MIGA report')}&body=${encodeURIComponent(text)}`);
+	}
+
+	/** Plain site links: a packaged app hands them to the system browser, its own web view never leaves the app. */
+	function leaveApp(e: MouseEvent & { currentTarget: HTMLAnchorElement }): void {
+		if (!platform.packaged) return;
+		e.preventDefault();
+		platform.openExternal(e.currentTarget.href);
 	}
 
 	/** Removes the contact and its conversation from this device. */
@@ -4148,8 +4158,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			</span>
 		{/if}
 		<nav aria-label="Main">
-			<a class="link" href="https://vniverse77.com/">Vniverse77</a>
-			<a class="link" href="https://forum.vniverse77.com/">Forum</a>
+			<a class="link" href="https://vniverse77.com/" onclick={leaveApp}>Vniverse77</a>
+			<a class="link" href="https://forum.vniverse77.com/" onclick={leaveApp}>Forum</a>
 			<span class="status {status}">{t(`status_${status}`)}</span>
 			<LangSelect />
 		</nav>
@@ -6301,9 +6311,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		display: grid;
 		grid-template-columns: repeat(4, auto);
 		justify-content: center;
-		gap: 0.5rem 1.1rem;
+		/* Shrinks on narrow phones (320 to 400 px) so the four columns never overflow. */
+		gap: 0.5rem clamp(0.5rem, 3vw, 1.1rem);
 		font-family: var(--mono, ui-monospace, monospace);
-		font-size: 1.25rem;
+		font-size: clamp(0.95rem, 4.6vw, 1.25rem);
 		letter-spacing: 0.06em;
 		color: var(--heading);
 	}

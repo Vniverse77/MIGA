@@ -35,12 +35,14 @@ export function swipeReply(node: HTMLElement, opts: { onreply: () => void; hapti
 
 	function down(e: PointerEvent): void {
 		if (e.pointerType !== 'touch') return;
-		if (id !== -1) {
+		if (!e.isPrimary) {
 			// A second finger: drop the reply gesture.
-			if (e.pointerId !== id) reset(false);
+			if (id !== -1) reset(false);
 			return;
 		}
-		if (!e.isPrimary) return;
+		// A new first finger while a gesture is still open: its pointerup went elsewhere (the shell captured a right
+		// swipe, or the finger lifted outside the bubble). Clean up and start over, or the next reply swipe is lost.
+		if (id !== -1) reset(false);
 		if ((e.target as Element | null)?.closest?.(IGNORE)) return;
 		id = e.pointerId;
 		x0 = e.clientX;

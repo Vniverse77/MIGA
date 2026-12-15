@@ -103,14 +103,14 @@ export function swipeNav(node: HTMLElement, opts: { rules: () => Rules | null; h
 	}
 	function down(e: PointerEvent): void {
 		if (e.pointerType !== 'touch') return;
-		// A second finger ends the single-finger gesture (pinch, two-thumb touch): nothing is navigated.
-		if (id !== -1 && e.pointerId !== id) {
+		// A second finger ends the single-finger gesture (pinch, two-thumb touch): nothing is navigated. A new first
+		// finger while one is still open means its pointerup was lost: the old gesture is dropped, the new one starts.
+		if (id !== -1) {
 			if (mode === 'drag') finish(false, true);
 			else id = -1;
 			mode = '';
-			return;
 		}
-		if (id !== -1 || !e.isPrimary) return;
+		if (!e.isPrimary) return;
 		// Asked on every touch, also for ignored targets: the app finishes a pending screen change before the touch acts.
 		rules = o.rules();
 		const target = e.target as Element | null;
