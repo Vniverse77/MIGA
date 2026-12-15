@@ -27,7 +27,9 @@ step() { # step "name" timeout_seconds function
   local name="$1" t="$2" fn="$3" rc=0
   printf '%-34s' "$name"
   { echo; echo "=== $(date +%T) $name"; } >>"$LOG"
-  timeout "$t" bash -c "set -euo pipefail; $fn" >>"$LOG" 2>&1 || rc=$?
+  # stdin must not be the terminal: timeout runs the step in a background process group, so a tool that reads the
+  # terminal (a freshly started Gradle does) is stopped by SIGTTIN and hangs until the timeout.
+  timeout "$t" bash -c "set -euo pipefail; $fn" >>"$LOG" 2>&1 </dev/null || rc=$?
   if [[ $rc -eq 0 ]]; then echo OK; else
     [[ $rc -eq 124 ]] && echo "FAIL (timeout ${t}s)" || echo "FAIL (exit $rc)"
     echo "log: $LOG"; exit 1
