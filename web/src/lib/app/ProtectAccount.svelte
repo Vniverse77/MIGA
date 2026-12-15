@@ -82,7 +82,7 @@
 				<input type="checkbox" bind:checked={chats} disabled={step !== 'form'} />
 				<span>
 					{t('prot_chats')}
-					<small>{history === null ? '' : history < 1024 ? t('prot_chats_none') : t('prot_chats_sub', { size: sizeOf(history) })}</small>
+					<small>{history === null ? '' : history <= 2 ? t('prot_chats_none') : t('prot_chats_sub', { size: sizeOf(history) })}</small>
 				</span>
 			</label>
 			<p class="where" class:note={!silent}>

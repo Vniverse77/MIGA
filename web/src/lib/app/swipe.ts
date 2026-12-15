@@ -99,7 +99,9 @@ export function swipeReply(node: HTMLElement, opts: { onreply: () => void; hapti
 		if (e.pointerId === id) reset(true);
 	}
 	function lost(e: PointerEvent): void {
-		if (e.pointerId === id) reset(true);
+		// Touch pointers start captured by the touched element (the text in the bubble). Our own setPointerCapture takes that
+		// over, and the child's "lost" event bubbles up here: only the bubble losing its capture ends the gesture.
+		if (e.target === node && e.pointerId === id) reset(true);
 	}
 
 	node.addEventListener('pointerdown', down);

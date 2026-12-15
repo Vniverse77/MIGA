@@ -89,7 +89,7 @@
 		<input type="checkbox" checked={s.chats} onchange={(e) => auto.engine.setChats(e.currentTarget.checked)} />
 		<span>
 			{t('prot_chats')}
-			<small>{history === null ? '' : history < 1024 ? t('prot_chats_none') : t('prot_chats_sub', { size: sizeOf(history) })}</small>
+			<small>{history === null ? '' : history <= 2 ? t('prot_chats_none') : t('prot_chats_sub', { size: sizeOf(history) })}</small>
 		</span>
 	</label>
 	<div class="row stack">
@@ -126,6 +126,32 @@
 {/if}
 
 <style>
+	/* Component styles are scoped, so the app's button look (Messenger.svelte) does not reach in here. */
+	button.with-icon,
+	button.quiet {
+		padding: 0.5rem 0.9rem;
+		border: 0.5px solid var(--line-strong);
+		border-radius: var(--radius);
+		background: transparent;
+		color: var(--link);
+		font-size: 0.85rem;
+		font-weight: 500;
+		cursor: pointer;
+	}
+	button.with-icon:hover:not(:disabled),
+	button.with-icon.primary {
+		border-color: var(--accent);
+		background: var(--accent);
+		color: var(--accent-ink);
+	}
+	button.with-icon.primary:hover:not(:disabled) {
+		border-color: var(--accent-2);
+		background: var(--accent-2);
+	}
+	button:disabled {
+		opacity: 0.45;
+		cursor: default;
+	}
 	.with-icon {
 		display: inline-flex;
 		align-items: center;
@@ -137,7 +163,7 @@
 		grid-template-columns: minmax(0, 1fr);
 		gap: 0.5rem;
 	}
-	.danger {
+	button.with-icon.danger {
 		border-color: var(--danger);
 		color: var(--danger);
 	}
@@ -206,9 +232,8 @@
 		color: var(--muted);
 		font-size: var(--fs-small);
 	}
-	.quiet {
+	button.quiet {
 		border-color: transparent;
-		background: transparent;
 		color: var(--muted);
 	}
 </style>

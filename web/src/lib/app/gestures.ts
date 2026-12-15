@@ -170,6 +170,8 @@ export function swipeNav(node: HTMLElement, opts: { rules: () => Rules | null; h
 	}
 	function cancel(e: PointerEvent): void {
 		if (e.pointerId !== id) return;
+		// A child losing its implicit touch capture to our setPointerCapture bubbles up here; that is not the end of the drag.
+		if (e.type === 'lostpointercapture' && e.target !== node) return;
 		if (mode === 'drag') finish(false, true);
 		else {
 			id = -1;
