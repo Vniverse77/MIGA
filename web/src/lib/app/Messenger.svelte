@@ -4332,6 +4332,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					<button
 						type="submit"
 						class="ibtn primary send-btn"
+						onmousedown={(e) => e.preventDefault()}
 						title={editing ? t('save_edit') : t('send')}
 						aria-label={editing ? t('save_edit') : t('send')}
 						disabled={!draft.trim() && !editing}
@@ -6387,6 +6388,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	/* Chat */
 	main {
+		background: var(--bg);
 		display: flex;
 		flex-direction: column;
 		min-width: 0;
@@ -8025,7 +8027,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			opacity 0.2s ease-out;
 	}
 	.fab:active {
-		background: var(--accent-2);
 		transform: scale(0.95);
 	}
 	.fab.away {
@@ -8317,6 +8318,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	@media (max-width: 760px) {
 		.shell:not(.desktop) .list-pane {
 			border-right: 0;
+		}
+		/* The strips behind the status and gesture bars match the header and the composer. */
+		:global(body:has(.shell)) {
+			background: var(--panel);
 		}
 		.shell:not(.desktop) .list-scroll {
 			padding-bottom: 88px;
