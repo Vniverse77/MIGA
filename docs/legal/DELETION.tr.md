@@ -4,12 +4,12 @@ AVUKAT İNCELEMESİ İÇİN TASLAK. Hukuki tavsiye değildir. MIGA kodundan (web
 -->
 # MIGA: Verilerini Sil
 
-Son güncelleme: 2026-11-30
+Son güncelleme: 2026-12-16
 
 > **Kısaca**
 > MIGA'da hesap yok, kapatılacak bir hesap da yok. Kimliğin cihazındaki bir anahtardır. Uygulamada cihazı temizlersen
 > üzerindeki her şey silinir. Sunucumuzda yalnızca teslim bekleyen şifreli iletiler durur ve en geç 30 günde kendiliğinden
-> silinir. Daha erken silinmesini yazılı olarak da isteyebilirsin.
+> silinir; Android uygulaması için bir de küçük bir bildirim kaydı vardır, o da en geç 90 günde silinir. Daha erken silinmesini yazılı olarak da isteyebilirsin.
 
 Bu sayfa, Google Play'deki Vniverse77 imzalı "MIGA" uygulaması ile web ve masaüstü uygulamaları içindir. Bkz.
 [Gizlilik Politikası](/privacy).
@@ -21,6 +21,7 @@ Bu sayfa, Google Play'deki Vniverse77 imzalı "MIGA" uygulaması ile web ve masa
 | Cihazın | Gizli anahtarın, adresin, kişilerin, sohbetlerin, resimlerin, ayarların | Sen, uygulamada (bölüm 2) veya uygulamayı kaldırarak |
 | Aktarıcımız (İstanbul) | Sana veya senin tarafından gönderilen, henüz teslim edilmemiş şifreli iletiler: gönderen ve alıcı adresi, zaman, şifreli metin | Alıcının uygulaması aldığını onayladığında, gönderen "Herkesten sil" dediğinde veya en geç 30 gün sonra kendiliğinden |
 | Aktarıcımız | Boyutu ve geçerlilik süresiyle şifreli ekler. Üzerlerinde adres yoktur; bu yüzden MIGA adresinle bulamayız | En geç 30 gün sonra kendiliğinden (indirilseler bile o zamana kadar durur) veya gönderen "Herkesten sil" dediğinde daha erken |
+| Aktarıcımız | Yalnızca Android uygulaması: bildirim kaydı (MIGA adresin, rastgele bir anahtarın geri çevrilemeyen özeti, son kullanım zamanı) | Çevrimiçiyken uygulamada cihazı temizlediğinde veya son kullanımdan 90 gün sonra kendiliğinden |
 | Sunucu yedekleri | Aktarıcı veritabanının günlük kopyaları | Son 7 tanesi tutulur, sonra üzerine yazılır. Silinen veri yedekte 7 gün daha kalabilir |
 | Cloudflare ve sunucu barındırıcısı | Kendi politikalarına göre teknik bağlantı verisi (örneğin IP adresi ve zaman) | Bizim denetimimiz dışında; Gizlilik Politikası bölüm 6'ya bak |
 | E-posta kutumuz | Bize yazarsan iletin ve e-posta adresin | Yanıtlamak ve asgari kaydı tutmak için gerektiği kadar saklanır; silmemizi isteyebilirsin |
@@ -45,7 +46,9 @@ dışa aktardığın bir yedek dosyasını silmek sana aittir; MIGA bir kopyası
 
 ## 3. Temizledikten sonra aktarıcıda ne olur
 
-Bir cihazı temizlemek, kuyruktaki iletileri silmek için aktarıcıyla iletişime geçmez. Adresin için bekleyen iletiler,
+Cihaz o anda çevrimiçiyse temizlemek, bildirim kaydını da aktarıcıdan siler; değilse kayıt son kullanımdan 90 gün sonra
+silinir. Uygulamayı temizlemeden kaldırırsan da bu süre geçerlidir. Temizlemek, kuyruktaki iletileri silmek için
+aktarıcıyla iletişime geçmez. Adresin için bekleyen iletiler,
 başka bir cihazına teslim edilene veya en geç 30 gün içinde süresi dolana kadar aktarıcıda kalır. Ekler en geç 30 gün
 sonra silinir. Anahtarın olmadan hiç kimse bunları okuyamaz. Temizlemeden önce, henüz teslim edilmemiş iletilerini geri
 çekebilir ve gönderdiğin ekleri sohbette "Herkesten sil" ile silebilirsin.
@@ -53,7 +56,8 @@ sonra silinir. Anahtarın olmadan hiç kimse bunları okuyamaz. Temizlemeden ön
 ## 4. Aktarıcı verisi hakkında bize sor
 
 **support@vniverse77.com** adresine yazabilir, MIGA adresini (Ayarlar'da görünen uzun adres) ve neyin kaldırılmasını
-istediğini belirtebilirsin. Aktarıcıdaki her şey 30 gün içinde kendiliğinden silinir; bu yüzden erken silme sözü vermeyiz.
+istediğini belirtebilirsin. Aktarıcıdaki iletiler ve ekler 30 gün, bildirim kayıtları 90 gün içinde kendiliğinden silinir; bu yüzden erken silme
+sözü vermeyiz.
 Kendi takdirimizle ve hiçbir garanti vermeden, o adres için kuyrukta ne olduğuna elle bakıp kaldırabiliriz. Hesap
 olmadığı için kim olduğunu doğrulayamayız ve bir adres gizli değildir; bu yüzden reddedebilir veya adresin sana ait
 olduğunu göstermeni (örneğin o adresten bir mesaj göndermeni) isteyebiliriz. Ekleri adresle bulamayız. 7 günlük yedekteki

@@ -4,12 +4,12 @@ Turkish version: DELETION.tr.md. Rendered at /data-deletion; this comment is not
 -->
 # MIGA: Delete Your Data
 
-Last updated: 2026-11-30
+Last updated: 2026-12-16
 
 > **The short version**
 > MIGA has no accounts, so there is no account to close. Your identity is a key on your device. Erase the device in
-> the app and everything on it is gone. The only thing on our server is encrypted mail waiting for delivery, and it
-> deletes itself within 30 days. You can also ask us in writing to delete it sooner.
+> the app and everything on it is gone. Our server only holds encrypted mail waiting for delivery, which
+> deletes itself within 30 days, and for the Android app a small notification record, which goes within 90 days. You can also ask us in writing to delete it sooner.
 
 This page is for the app "MIGA" by Vniverse77 on Google Play, and for the web and desktop apps. See also the
 [Privacy Policy](/privacy).
@@ -21,6 +21,7 @@ This page is for the app "MIGA" by Vniverse77 on Google Play, and for the web an
 | Your device | Your secret key, address, contacts, chats, pictures, settings | You, in the app (section 2) or by removing the app |
 | Our relay (Istanbul) | Encrypted messages that were sent to you or by you and are not yet delivered: sender and recipient address, time, ciphertext | Automatically when the recipient's app confirms receipt, when the sender uses "Delete for everyone", or after 30 days at the latest |
 | Our relay | Encrypted attachments with size and expiry time. They carry no address, so we cannot look them up by your MIGA address | Automatically after 30 days at the latest (they stay until then even after they were downloaded), or earlier when the sender uses "Delete for everyone" |
+| Our relay | Android app only: a notification record (your MIGA address, a one-way hash of a random token, time of last use) | When you use **Erase this device** while online, or automatically 90 days after it was last used |
 | Server backups | Daily copies of the relay database | The last 7 are kept, then overwritten. Deleted data can sit there for up to 7 more days |
 | Cloudflare and the server host | Technical connection data (for example IP address and time) under their own policies | Outside our control; see the Privacy Policy, section 6 |
 | Our e-mail inbox | If you write to us, your message and e-mail address | Kept as long as needed to answer and to keep a minimal record; ask us to delete it |
@@ -45,7 +46,9 @@ A backup file that you exported yourself is yours to delete; MIGA does not hold 
 
 ## 3. What happens on the relay after you erase
 
-Erasing a device does not contact the relay to delete queued mail. Messages still waiting for your address stay on
+Erasing a device removes its notification record from the relay if the device is online at that moment; otherwise the
+record goes 90 days after its last use. Removing the app without erasing first also leaves it to that limit.
+Erasing does not contact the relay to delete queued mail. Messages still waiting for your address stay on
 the relay until they are delivered to another of your devices or expire, 30 days at the latest. Attachments expire
 after 30 days at the latest. Nothing there can be read by anyone without your key. Before you erase, you can take
 back messages that were not yet delivered, and delete attachments you sent, with "Delete for everyone" in the chat.
@@ -53,7 +56,8 @@ back messages that were not yet delivered, and delete attachments you sent, with
 ## 4. Ask us about relay data
 
 You can write to **support@vniverse77.com** and name your MIGA address (the long address shown in Settings) and what
-you want removed. Everything on the relay expires by itself within 30 days, so we do not promise early deletion.
+you want removed. Messages and attachments on the relay expire by themselves within 30 days and notification records
+within 90 days, so we do not promise early deletion.
 We may, at our discretion and without any guarantee, look by hand at what is queued for that address and remove
 it. Because we have no accounts, we cannot check who you are and an address is not a secret, so we may refuse,
 or ask you to show that the address is yours (for example by sending a message from it). We cannot find attachments by

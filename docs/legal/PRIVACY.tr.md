@@ -5,7 +5,7 @@ incelemedi; aşağıda "pending legal review" işaretli maddeler açıktır.
 -->
 # MIGA Gizlilik Politikası
 
-Son güncelleme: 2026-12-09
+Son güncelleme: 2026-12-16
 
 > **Kısaca**
 > Hesap yok, telefon numarası yok, e-posta yok, reklam yok, analitik yok ve verilerin satılmaz. Aktarıcı (relay)
@@ -44,11 +44,13 @@ biz dahil, hesabını kurtaramaz.
 |---|---|---|---|
 | Alıcı adresi, gönderen adresi, mesaj kimliği, gönderim zamanı ve şifreli mesaj | Çevrimdışı alıcıya mesajı ulaştırmak | İstanbul'daki aktarıcı veritabanı (disk) | Alıcı aldığını onaylayana, sen mesaj hâlâ kuyruktayken onu geri alana ("Herkesten sil") ya da 30 güne kadar, hangisi önce olursa. Alıcı başına en fazla 1000 mesaj ve 8 MiB bekler |
 | Şifreli ek dosyası (en fazla yaklaşık 25 MiB), rastgele bir kimlikle, boyutu, oluşturma ve bitiş zamanı, silme anahtarının özeti. Aktarıcı dosyayı kimin yüklediğini veya indirdiğini kaydetmez | Alıcının dosyayı indirmesi | Aktarıcı diski (dosya) ve veritabanı (kayıt) | En fazla 30 gün veya silinene kadar |
-| Günlük veritabanı yedekleri (o günkü bekleyen mesajları ve ek kayıtlarını içerir, ek dosyalarını içermez) | Arıza sonrası kurtarma | Sunucu diski | Son 7 yedek tutulur; silinen bir mesaj yedekte 7 gün daha kalabilir |
+| Yalnızca Android uygulaması: bildirim kaydı. MIGA adresin, telefonunda üretilen rastgele bir anahtarın geri çevrilemeyen özeti ve son kullanıldığı zaman | Uygulama kapalıyken telefonuna bekleyen bir mesaj olduğunu haber vermek. Telefon bu kayıtla yalnızca kimin ne zaman yazdığını öğrenebilir; mesaj alamaz, gönderemez, silemez. Bunun için Google'ın bildirim hizmetini kullanmayız | İstanbul'daki aktarıcı veritabanı | Uygulamada cihazı temizleyene kadar ya da son kullanımdan 90 gün sonrasına kadar. Adres başına en fazla 16 |
+| Bekleyen her mesajda tek bir işaret: bildirim gerektirip gerektirmediği | Okundu bilgisi gibi arka plan trafiğinin telefonunu uyandırmaması | İstanbul'daki aktarıcı veritabanı | Mesajın kendisi kadar |
+| Günlük veritabanı yedekleri (o günkü bekleyen mesajları, ek kayıtlarını ve bildirim kayıtlarını içerir, ek dosyalarını içermez) | Arıza sonrası kurtarma | Sunucu diski | Son 7 yedek tutulur; silinen bir mesaj yedekte 7 gün daha kalabilir |
 | Aktarıcının teknik hata mesajları | Arızaları gidermek | Sunucu günlüğü (sistem günlüğü, 14 gün / 200 MB ile sınırlı; PM2 günlük dosyaları, 7 günlük döndürme) | Mesaj içeriği ve istemci IP adresi içermez; yalnızca başlatma ve hata satırları |
 
 Silinen kayıtlar veritabanından çıkarılır, ancak baytları üzerine yazılana kadar boş veritabanı sayfalarında
-kalabilir. Sunucuda sana ait başka hiçbir şey saklanmaz: kullanıcı tablosu, oturum veya cihaz listesi yoktur.
+kalabilir. Sunucuda sana ait başka hiçbir şey saklanmaz: kullanıcı tablosu ve oturum yoktur; yukarıdaki bildirim kayıtları dışında cihaz listesi de yoktur.
 
 ## 4. Yalnızca bellekte işlenenler
 
@@ -119,7 +121,7 @@ veremeyiz, çünkü okuyamıyoruz. Bölüm 1'deki iletişime yaz. Ücretsizdir v
 
 ## 11. Makam talepleri
 
-Bir makam (mahkeme, savcılık, düzenleyici kurum veya yabancı makam) yasal talep gönderirse, bu talep bölüm 1'deki iletişime yazılı olmalıdır. Talebin geçerli olduğunu ve gönderenin yetkisini kontrol eder, yalnızca kanunun gerektirdiği kadarını ve yalnızca elimizde olanı yanıtlarız. Kanun yasaklıyorsa ilgili kişiye haber vermeyiz, yasaklamıyorsa verebiliriz. Henüz şeffaflık raporu yayımlamıyoruz. Elimizde en fazla bulunabilecekler: son 30 günde bekleyen mesajların (ve son 7 günlük yedeğin) gönderen ve alıcı adresleri, zamanları ve şifreli metni; ek dosyası boyutları ve bitiş zamanları; ve bize yazdıkların. Bulunmayan ve verilemeyenler: mesaj düz metni,
+Bir makam (mahkeme, savcılık, düzenleyici kurum veya yabancı makam) yasal talep gönderirse, bu talep bölüm 1'deki iletişime yazılı olmalıdır. Talebin geçerli olduğunu ve gönderenin yetkisini kontrol eder, yalnızca kanunun gerektirdiği kadarını ve yalnızca elimizde olanı yanıtlarız. Kanun yasaklıyorsa ilgili kişiye haber vermeyiz, yasaklamıyorsa verebiliriz. Henüz şeffaflık raporu yayımlamıyoruz. Elimizde en fazla bulunabilecekler: son 30 günde bekleyen mesajların (ve son 7 günlük yedeğin) gönderen ve alıcı adresleri, zamanları ve şifreli metni; bir adresin Android bildirim kaydı; ek dosyası boyutları ve bitiş zamanları; ve bize yazdıkların. Bulunmayan ve verilemeyenler: mesaj düz metni,
 kişi listeleri, profil adları, bir adresin arkasındaki kimlik veya aktarıcıdan geçmiş IP adresleri (kaydedilmez).
 Cloudflare ve barındırıcı kendi verilerinden kendileri sorumludur. Arka kapı eklemeyiz, şifrelemeyi zayıflatmayız. Uçtan uca şifreleme nedeniyle hiçbir şeyin şifresini çözemeyiz; geçerli bir emir bile mesaj içeriğini vermemizi sağlayamaz.
 
@@ -132,7 +134,7 @@ karşı standartlarımız ve nasıl bildirileceği [çocuk güvenliği sayfasın
 ## 12a. Verilerini ve "hesabını" silme
 
 MIGA'da hesap yoktur, dolayısıyla kapatılacak bir hesap da yoktur. Kimliğin cihazındaki bir anahtardır; Ayarlar'daki
-"Bu cihazı temizle" onu ve kişilerini, sohbetlerini ve ayarların çoğunu cihazdan siler. Aktarıcıdaki veri 30 gün içinde kendiliğinden, istek üzerine
+"Bu cihazı temizle" onu ve kişilerini, sohbetlerini ve ayarların çoğunu cihazdan siler. Aktarıcıdaki veri 30 gün (Android bildirim kaydı 90 gün) içinde kendiliğinden, istek üzerine
 daha erken silinir; yedekler en çok 7 gün içinde döner. Ayrıntılar: [veri silme sayfası](/data-deletion).
 
 ## 13. Güvenlik ve sınırlar

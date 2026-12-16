@@ -4,7 +4,7 @@ Not legal advice; no lawyer has reviewed it yet.
 -->
 # KVKK Information Notice (English summary)
 
-Last updated: 2026-12-09
+Last updated: 2026-12-16
 
 > **The short version**
 > Turkish law (KVKK, Law No. 6698, Art. 10) requires a notice in Turkish. This is a summary. MIGA asks for no account,
@@ -24,6 +24,8 @@ publishing as Vniverse77.
 - Sender and recipient addresses, message id, time, encrypted message: to deliver to offline recipients.
   Until delivered, unsent or 30 days.
 - Encrypted attachments with size and expiry: up to 30 days.
+- Android app only, notification record (MIGA address, one-way hash of a random token, time of last use): to announce a
+  waiting message while the app is closed. Until you erase the device, or 90 days after the last use.
 - Daily database backups: the last 7 are kept.
 - Registration: not registered in VERBİS (we believe the exemption for small controllers applies; to be confirmed).
 - E-mail address and correspondence, if you write to us: to answer your request, for as long as needed.

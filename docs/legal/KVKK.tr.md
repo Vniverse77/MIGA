@@ -3,7 +3,7 @@ Hukuki tavsiye değildir; henüz bir avukat incelemedi. 6698 sayılı Kanun m. 1
 -->
 # KVKK Aydınlatma Metni
 
-Son güncelleme: 2026-12-09
+Son güncelleme: 2026-12-16
 
 > **Kısaca**
 > MIGA hesap, telefon veya e-posta istemez. İşlenen kişisel veri çok azdır: IP adresin (yalnızca bellekte), gönderen ve
@@ -28,6 +28,7 @@ Hizmet, Vniverse77 takma adıyla yayın yapan bireysel bir geliştirici tarafın
 |---|---|---|
 | IP adresi (Cloudflare başlığından) | Bağlantının yürütülmesi, bağlantı ve mesaj hız sınırlarıyla kötüye kullanımın önlenmesi | Yalnızca bellekte: bağlıyken ve hız sınırı penceresi boyunca (saniyeler-dakikalar, en fazla yaklaşık bir saat); aktarıcı tarafından diske yazılmaz, kaydedilmez |
 | Gönderen adresi, alıcı adresi (açık anahtarlar), mesaj kimliği, gönderim zamanı, şifreli mesaj | Çevrimdışı alıcıya mesajın ulaştırılması | Teslim onayına, geri almaya veya en fazla 30 güne kadar |
+| Yalnızca Android uygulaması, bildirim kaydı: MIGA adresi, rastgele bir anahtarın geri çevrilemeyen özeti, son kullanım zamanı | Uygulama kapalıyken bekleyen mesajın haber verilmesi | Cihaz uygulamadan temizlenene veya son kullanımdan 90 gün sonrasına kadar |
 | Şifreli ek dosyası, boyutu, oluşturma ve bitiş zamanı | Alıcının dosyayı indirmesi | En fazla 30 gün |
 | Veritabanı yedekleri | Arıza sonrası kurtarma | Son 7 günlük yedek |
 | İletişim e-postası ve yazışma (bize yazarsan) | Talebin yanıtlanması | Yazışma gerekli olduğu sürece |

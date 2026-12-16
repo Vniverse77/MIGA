@@ -5,7 +5,7 @@ Turkish version: PRIVACY.tr.md. Turkish KVKK notice: KVKK.tr.md. Rendered at /pr
 -->
 # MIGA Privacy Policy
 
-Last updated: 2026-12-09
+Last updated: 2026-12-16
 
 > **The short version**
 > No accounts, no phone number, no e-mail, no ads, no analytics, and your data is never sold. The relay cannot read
@@ -44,11 +44,13 @@ nobody, including us, can recover your account.
 |---|---|---|---|
 | Recipient address, sender address, message id, send time and the encrypted message | To deliver a message to a recipient who is offline | Relay database (disk) in Istanbul | Until the recipient confirms receipt, you take the message back while it is still queued ("Delete for everyone"), or 30 days, whichever is first. At most 1000 messages and 8 MiB queued per recipient |
 | Encrypted attachment file (up to about 25 MiB), under a random id, its size, creation and expiry time, and a hash of its delete token. The relay does not record who uploaded or downloaded it | To let the recipient download a file | Relay disk (file) and relay database (record) | Up to 30 days, or until deleted |
-| Daily database backups (they contain the queued messages and attachment records of that day, not attachment files) | Recovery after a fault | Server disk | The last 7 are kept, so a deleted message can remain in a backup for up to 7 more days |
+| Android app only: a notification record. It holds your MIGA address, a one-way hash of a random token made on your phone, and the time it was last used | To tell your phone that a message is waiting while the app is closed. With it the phone can only learn who wrote and when; it cannot fetch, send or delete messages. We do not use Google's push service for this | Relay database in Istanbul | Until you erase the device in the app, or 90 days after it was last used. At most 16 per address |
+| One mark on each queued message: whether it should cause a notification | So that receipts and other background traffic do not wake your phone | Relay database in Istanbul | As long as the message itself |
+| Daily database backups (they contain the queued messages, attachment records and notification records of that day, not attachment files) | Recovery after a fault | Server disk | The last 7 are kept, so a deleted message can remain in a backup for up to 7 more days |
 | Technical error messages of the relay | To fix faults | Server log (system journal, capped at 14 days / 200 MB; PM2 log files, 7 daily rotations) | Contain no message content and no client IP addresses; start-up and error lines only |
 
 Deleted rows are removed from the database but their bytes may stay in free database pages until they are
-overwritten. Nothing else is stored on the server about you: no user table, no sessions, no device list.
+overwritten. Nothing else is stored on the server about you: no user table, no sessions, and no list of devices other than the notification records above.
 
 ## 4. What is only processed in memory
 
@@ -122,7 +124,7 @@ and we answer within 30 days (KVKK Art. 13). You may also ask to receive the dat
 ## 11. Requests from authorities
 
 If an authority (a court, a prosecutor, a regulator or a foreign authority) sends a legal request, it must be in writing to the contact in section 1. We check that it is valid and that the sender has the power to ask, and we answer only what the law requires and only about what we hold. We do not tell the person concerned if the law forbids it, and otherwise we may. We publish no transparency report yet. What we hold at most: the sender and recipient addresses, times and ciphertext
-of messages queued in the last 30 days (and in the last 7 daily backups), attachment sizes and expiry times, and whatever you wrote to us. What does not exist and cannot be
+of messages queued in the last 30 days (and in the last 7 daily backups), the Android notification record of an address, attachment sizes and expiry times, and whatever you wrote to us. What does not exist and cannot be
 handed over: message plaintext, contact lists, profile names, the identity behind an address, or past IP
 addresses from the relay (it does not log them). Cloudflare and the host hold their own data and answer for it.
 We do not add backdoors or weaken the encryption. Because of end-to-end encryption we cannot decrypt anything, so even a valid order cannot make us hand over message content.
@@ -138,7 +140,7 @@ Our standards against child sexual abuse and exploitation, and how to report it,
 
 MIGA has no accounts, so there is no account to close. Your identity is a key on your device; "Erase this device"
 in Settings removes it and your contacts, chats and most settings from the device. Data on the relay is deleted automatically within
-30 days and sooner on request; backups rotate within 7 more days. Details: [data deletion page](/data-deletion).
+30 days (the Android notification record within 90 days) and sooner on request; backups rotate within 7 more days. Details: [data deletion page](/data-deletion).
 
 ## 13. Security and limits
 

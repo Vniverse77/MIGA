@@ -59,9 +59,7 @@ code and there is no second protocol client to maintain. Message notifications a
 setting; a tap brings the app forward and the page opens that chat. `POST_NOTIFICATIONS` is requested from the
 "Turn on notifications" button only. Settings > Notifications has "Background connection" (default on) and an
 optional "Allow unrestricted battery use" button (Doze can still delay a connection without it).
-Limit: swiping the app away from recent apps destroys the web view that holds the connection, so the service stops
-itself (no stale "connected" notification) and messages wait on the relay until MIGA is opened again. Receiving
-after a swipe would need a native relay client holding the identity key, which was rejected for now.
+Swiping the app away destroys the web view and stops this service; `MigaWatchService` (above) takes over from there.
 Tested on the API 36 emulator: home, then a message from a second identity gives a notification; tapping opens the chat.
 
 **Desktop: tray.** Closing the window hides it to the tray (setting "Keep running in the tray when closed", default
