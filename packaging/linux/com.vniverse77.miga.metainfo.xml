@@ -13,7 +13,8 @@
     <p>Features:</p>
     <ul>
       <li>Messages are encrypted on your device and can only be read by the person you write to</li>
-      <li>Reply to a message, delete messages for yourself or for everyone</li>
+      <li>Private chats and small groups, with photos, GIFs and videos</li>
+      <li>Reply to, edit and pin messages, delete them for yourself or for everyone</li>
       <li>Delete and block contacts</li>
       <li>Link another device or share your contact with a QR code, with a built-in scanner</li>
     </ul>
@@ -40,11 +41,21 @@
       <caption>Share your contact as a QR code</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/Vniverse77/MIGA/master/packaging/flathub/screenshots/03-link-device.png</image>
-      <caption>Link another device</caption>
+      <image>https://raw.githubusercontent.com/Vniverse77/MIGA/master/packaging/flathub/screenshots/03-themes.png</image>
+      <caption>Themes, accent colors and message text size</caption>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.10.9" date="2026-12-16">
+      <description>
+        <ul>
+          <li>New look: plain black with blue and white, one layout on phone, web and desktop</li>
+          <li>Themes: six looks, eight accent colors and message text size</li>
+          <li>Long chats open at once, older messages load while you scroll</li>
+          <li>Info pages for people and groups, group photos</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-11-13">
       <description>
         <ul>

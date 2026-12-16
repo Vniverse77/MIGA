@@ -6850,7 +6850,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 
 	/* Desktop: compact, quiet controls in the spirit of macOS apps. Web and mobile keep their sizes. */
-	.shell.desktop button:not(.contact) {
+	/* Buttons with two lines of text (quotes, search hits, the pin bar) grow with their content. */
+	.shell.desktop button:not(.contact):not(:where(.quote, .ghit, .pin-main)) {
 		min-height: 0;
 		height: 28px;
 		padding: 0 0.7rem;
@@ -8305,7 +8306,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			padding: 10px 6px;
 			line-height: 24px;
 		}
-		.shell.desktop button:not(.contact):not(.ibtn):not(.me-btn):not(.clear):not(.head-who) {
+		.shell.desktop button:not(.contact):not(.ibtn):not(.me-btn):not(.clear):not(.head-who):not(:where(.quote, .ghit, .pin-main)) {
 			height: auto;
 			min-height: 40px;
 		}
@@ -8367,6 +8368,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		.shell:not(.desktop) .settings .card {
 			max-width: none;
 			border-radius: 0;
+		}
+		.shell:not(.desktop) .settings > .hint {
+			margin: 0;
+			padding: 0.9rem 1rem 0.2rem;
 		}
 		.shell:not(.desktop) .messages {
 			padding-inline: 8px;

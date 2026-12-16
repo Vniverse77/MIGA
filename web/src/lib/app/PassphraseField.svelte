@@ -54,6 +54,7 @@
 <style>
 	.field {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0.3rem;
 		min-width: 0;
 	}
@@ -76,6 +77,7 @@
 	}
 	input {
 		flex: 1;
+		width: 100%;
 		min-width: 0;
 		height: 2.5rem;
 		padding: 0 0.7rem;
