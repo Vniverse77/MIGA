@@ -3429,6 +3429,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		active = address;
 	}
 
+	/** Moves a menu that was opened at the pointer back into the window, by its real size. */
+	function inView(el: HTMLElement): void {
+		const x = Math.min(el.offsetLeft, innerWidth - el.offsetWidth - 8);
+		const y = Math.min(el.offsetTop, innerHeight - el.offsetHeight - 8);
+		el.style.left = `${Math.max(8, x)}px`;
+		el.style.top = `${Math.max(8, y)}px`;
+	}
+
 	/** Right click (mouse) opens the menu at the pointer; a long press on a phone opens the sheet. */
 	function rowContext(event: MouseEvent, address: string): void {
 		if (wide) return openMenu(event, address);
@@ -3666,7 +3674,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		tick().then(() => {
 			const el = gMenuEl;
 			if (!el || !gMenu) return;
-			const { width, height } = el.getBoundingClientRect();
+			// Not the bounding box: the opening animation scales it.
+			const { offsetWidth: width, offsetHeight: height } = el;
 			const vw = document.documentElement.clientWidth;
 			const vh = document.documentElement.clientHeight;
 			const nx = Math.max(8, Math.min(x, vw - width - 8));
@@ -4030,7 +4039,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		tick().then(() => {
 			const el = msgMenuEl;
 			if (!el || !msgMenu) return;
-			const { width, height } = el.getBoundingClientRect();
+			// Not the bounding box: the opening animation scales it.
+			const { offsetWidth: width, offsetHeight: height } = el;
 			const vw = document.documentElement.clientWidth;
 			const vh = document.documentElement.clientHeight;
 			// Keep the menu inside the window, and open upwards when there is no room below the anchor.
@@ -5444,7 +5454,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 </div>
 
 {#if ctx}
-	<div class="menu ctx" role="menu" style:left="{ctx.x}px" style:top="{ctx.y}px">
+	<div class="menu ctx" role="menu" use:inView style:left="{ctx.x}px" style:top="{ctx.y}px">
 	{#if gc?.get(ctx.address)}
 		{@const gr = gc.get(ctx.address)}
 		<button type="button" role="menuitem" onclick={() => ctx && togglePinnedChat(ctx.address)}>
@@ -6193,10 +6203,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.notice {
 		margin: 0;
 		padding: 0.6rem 0.75rem;
-		border: 1px solid var(--line-strong);
-		border-left: 2px solid var(--accent-2);
 		border-radius: var(--radius);
-		background: var(--panel);
+		background: var(--panel-2);
 		font-size: 0.85rem;
 	}
 
@@ -6267,20 +6275,16 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		display: flex;
 		align-items: center;
 		gap: 0.4rem;
-		margin: 0 0 0.6rem;
 		padding: 0.5rem 0.5rem 0.5rem 0.75rem;
-		border: 1px solid var(--line-strong);
-		border-radius: var(--radius-lg);
-		background: var(--panel);
+		border-radius: 12px;
+		background: var(--panel-2);
 	}
 	.hx-banner {
 		display: grid;
 		gap: 0.4rem;
-		margin: 0 0 0.6rem;
 		padding: 0.65rem 0.75rem;
-		border: 1px solid var(--line-strong);
-		border-radius: var(--radius-lg);
-		background: var(--panel);
+		border-radius: 12px;
+		background: var(--panel-2);
 	}
 	.hx-banner p {
 		margin: 0;
@@ -6604,10 +6608,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-	}
-	.msg-menu {
-		position: fixed;
-		min-width: 12rem;
 	}
 	.blocked-bar button {
 		flex: none;
@@ -6981,12 +6981,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		position: fixed;
 		top: 0.75rem;
 		right: 0.75rem;
-	}
-	.ctx {
-		position: fixed;
-		right: auto;
-		min-width: 12rem;
-		z-index: 90;
 	}
 
 	/* Icon buttons: 44 px hit area, same on web, mobile and desktop. */
@@ -8256,6 +8250,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.menu button.danger:hover:not(:disabled),
 	.menu button.danger :global(.icon) {
 		color: var(--danger);
+	}
+	/* Placed at the pointer by an inline left and top. */
+	.ctx,
+	.msg-menu {
+		position: fixed;
+		right: auto;
+		z-index: 90;
+		transform-origin: top left;
 	}
 	.newmenu {
 		position: fixed;
