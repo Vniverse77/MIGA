@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { platform } from '../platform';
+	import { inFront } from '../platform/front';
 	import { clipboardAvailable, copyText, imagesFrom, nativeImage } from '../clipboard';
 import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './ConfirmDialog.svelte';
 	import BackupDialog from './BackupDialog.svelte';
@@ -2115,7 +2116,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		}
 		if (!notify || muted.includes(peer) || blocked.includes(peer)) return;
 		// Reading with the window in front of the user: no alert.
-		if (reading && document.hasFocus()) return;
+		if (reading && inFront()) return;
 		const name = contacts.find((c) => c.address === peer)?.name ?? shortAddress(peer);
 		const generic = t('notif_new_message');
 		platform.notifier.show({
@@ -2131,7 +2132,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	/** A request never shows its sender or text in a notification, and it never counts as an unread chat. */
 	function noteRequest(): void {
-		if (document.hasFocus()) return;
+		if (inFront()) return;
 		platform.notifier.show({
 			tag: 'requests',
 			title: 'MIGA',

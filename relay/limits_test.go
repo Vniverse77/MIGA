@@ -353,7 +353,7 @@ func TestLimitsFromEnvDefaults(t *testing.T) {
 
 func TestBackupDB(t *testing.T) {
 	s, _ := testServer(t)
-	s.db.Exec(`INSERT INTO messages VALUES ('r','s','i','body',1)`)
+	s.db.Exec(`INSERT INTO messages (rcpt, sender, id, body, ts) VALUES ('r','s','i','body',1)`)
 	var path string
 	s.db.QueryRow(`PRAGMA database_list`).Scan(new(int), new(string), &path)
 	dest := filepath.Join(t.TempDir(), "b.db")

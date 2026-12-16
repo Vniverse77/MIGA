@@ -134,6 +134,7 @@ class MainActivity : TauriActivity() {
       }
     } else {
       stopService(intent)
+      stopService(Intent(this, MigaWatchService::class.java))
     }
   }
 
@@ -159,7 +160,6 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     MigaService.ensureChannels(this)
-    MigaService.setUiState(MigaService.UiState.FOREGROUND)
     routeTap(intent)
     applyBackground()
     window.setBackgroundDrawable(backdrop)
@@ -177,35 +177,41 @@ class MainActivity : TauriActivity() {
 
   override fun onResume() {
     super.onResume()
-    MigaService.setUiState(MigaService.UiState.FOREGROUND)
-    if (prefs().getBoolean("bg", true)) {
-      try {
-        startService(Intent(this, MigaService::class.java).setAction(MigaService.ACTION_UI_FOREGROUND))
-      } catch (_: Exception) {
-      }
-    }
+    tellWatcher(MigaWatchService.ACTION_UI_FOREGROUND)
   }
 
   override fun onPause() {
-    MigaService.setUiState(MigaService.UiState.BACKGROUND)
-    if (prefs().getBoolean("bg", true)) {
-      try {
-        startService(Intent(this, MigaService::class.java).setAction(MigaService.ACTION_UI_BACKGROUND))
-      } catch (_: Exception) {
-      }
-    }
+    tellWatcher(MigaWatchService.ACTION_UI_BACKGROUND)
     super.onPause()
   }
 
   override fun onDestroy() {
-    MigaService.setUiState(MigaService.UiState.DESTROYED)
-    if (prefs().getBoolean("bg", true)) {
-      try {
-        startService(Intent(this, MigaService::class.java).setAction(MigaService.ACTION_UI_DESTROYED))
-      } catch (_: Exception) {
-      }
-    }
+    tellWatcher(MigaWatchService.ACTION_UI_DESTROYED)
     super.onDestroy()
+  }
+
+  // MigaWatchService lives in another process, so it is told everything by intent. The last settings are kept here to
+  // hand them over again when "Background connection" is switched back on.
+  @Volatile private var watchUrl = ""
+  @Volatile private var watchAddress = ""
+  @Volatile private var watchToken = ""
+  @Volatile private var watchQuiet: String? = null
+
+  private fun tellWatcher(action: String, id: String? = null) {
+    if (!prefs().getBoolean("bg", true) && action != MigaWatchService.ACTION_CLEAR) return
+    val intent = Intent(this, MigaWatchService::class.java).setAction(action)
+    if (id != null) intent.putExtra(MigaWatchService.EXTRA_ID, id)
+    if (action == MigaWatchService.ACTION_CONFIGURE) {
+      intent.putExtra(MigaWatchService.EXTRA_URL, watchUrl)
+        .putExtra(MigaWatchService.EXTRA_ADDRESS, watchAddress)
+        .putExtra(MigaWatchService.EXTRA_TOKEN, watchToken)
+        .putExtra(MigaWatchService.EXTRA_QUIET, watchQuiet)
+    }
+    try {
+      startService(intent)
+    } catch (_: Exception) {
+      // Not allowed from the background on this device right now; the next opening of the app says it again.
+    }
   }
 
   // Back is handled by the page first: it steps back inside the app and answers false only on the list.
@@ -291,6 +297,7 @@ class MainActivity : TauriActivity() {
     fun setBackground(on: Boolean) {
       prefs().edit().putBoolean("bg", on).apply()
       runOnUiThread { applyBackground() }
+      if (on) tellWatcher(MigaWatchService.ACTION_CONFIGURE)
     }
 
     // Optional: opens MIGA's page in the system settings, where the person can set Battery to "Unrestricted" so Doze does
@@ -508,41 +515,30 @@ class MainActivity : TauriActivity() {
 
     @JavascriptInterface
     fun configureWatch(url: String, address: String, token: String) {
-      MigaService.saveWatchConfig(this@MainActivity, url, address, token)
-      if (prefs().getBoolean("bg", true)) {
-        try {
-          ContextCompat.startForegroundService(
-            this@MainActivity,
-            Intent(this@MainActivity, MigaService::class.java)
-              .setAction(MigaService.ACTION_CONFIGURE_WATCH)
-              .putExtra(MigaService.EXTRA_URL, url)
-              .putExtra(MigaService.EXTRA_ADDRESS, address)
-              .putExtra(MigaService.EXTRA_TOKEN, token)
-          )
-        } catch (_: Exception) {
-        }
-      }
+      watchUrl = url
+      watchAddress = address
+      watchToken = token
+      tellWatcher(MigaWatchService.ACTION_CONFIGURE)
     }
 
     @JavascriptInterface
     fun clearWatch() {
-      MigaService.clearWatchConfig(this@MainActivity)
-      if (prefs().getBoolean("bg", true)) {
-        try {
-          startService(Intent(this@MainActivity, MigaService::class.java).setAction(MigaService.ACTION_CLEAR_WATCH))
-        } catch (_: Exception) {
-        }
-      }
+      watchUrl = ""
+      watchAddress = ""
+      watchToken = ""
+      watchQuiet = null
+      tellWatcher(MigaWatchService.ACTION_CLEAR)
     }
 
     @JavascriptInterface
     fun markHandled(id: String) {
-      MigaService.markHandled(id)
+      tellWatcher(MigaWatchService.ACTION_HANDLED, id)
     }
 
     @JavascriptInterface
     fun setWatchQuiet(addresses: String) {
-      MigaService.saveQuiet(this@MainActivity, addresses)
+      watchQuiet = addresses
+      tellWatcher(MigaWatchService.ACTION_CONFIGURE)
     }
 
     @JavascriptInterface

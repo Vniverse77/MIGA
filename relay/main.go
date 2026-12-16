@@ -32,6 +32,7 @@ const (
 	messageTTL            = 30 * 24 * time.Hour
 	watchTokenTTL         = 90 * 24 * time.Hour
 	maxWatchTokensPerUser = 16
+	maxPendingWakes       = 50
 	idleTimeout           = 90 * time.Second
 	writeTimeout          = 5 * time.Second
 	rateWindow            = 10 * time.Second
@@ -89,20 +90,7 @@ func main() {
 		log.Fatalf("open database: %v", err)
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS messages (
-		rcpt   TEXT NOT NULL,
-		sender TEXT NOT NULL,
-		id     TEXT NOT NULL,
-		body   TEXT NOT NULL,
-		ts     INTEGER NOT NULL,
-		PRIMARY KEY (rcpt, sender, id)
-	);
-	CREATE TABLE IF NOT EXISTS watch_tokens (
-		rcpt       TEXT NOT NULL,
-		token_hash TEXT NOT NULL,
-		ts         INTEGER NOT NULL,
-		PRIMARY KEY (rcpt, token_hash)
-	)`); err != nil {
+	if err := createSchema(db); err != nil {
 		log.Fatalf("create table: %v", err)
 	}
 
@@ -434,8 +422,8 @@ func (s *server) accept(c *websocket.Conn, from, ip string, f frame) {
 		}
 	}
 	ts := time.Now().UnixMilli()
-	res, err := s.db.Exec(`INSERT OR IGNORE INTO messages (rcpt, sender, id, body, ts) VALUES (?,?,?,?,?)`,
-		f.To, from, f.ID, f.Body, ts)
+	res, err := s.db.Exec(`INSERT OR IGNORE INTO messages (rcpt, sender, id, body, ts, silent) VALUES (?,?,?,?,?,?)`,
+		f.To, from, f.ID, f.Body, ts, f.Silent)
 	if err != nil {
 		log.Printf("store message: %v", err)
 		return
@@ -509,6 +497,33 @@ func (s *server) register(addr string, c *websocket.Conn) {
 		s.clients[addr] = map[*websocket.Conn]struct{}{}
 	}
 	s.clients[addr][c] = struct{}{}
+}
+
+// createSchema creates the tables and adds what older databases lack.
+func createSchema(db *sql.DB) error {
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS messages (
+		rcpt   TEXT NOT NULL,
+		sender TEXT NOT NULL,
+		id     TEXT NOT NULL,
+		body   TEXT NOT NULL,
+		ts     INTEGER NOT NULL,
+		PRIMARY KEY (rcpt, sender, id)
+	);
+	CREATE TABLE IF NOT EXISTS watch_tokens (
+		rcpt       TEXT NOT NULL,
+		token_hash TEXT NOT NULL,
+		ts         INTEGER NOT NULL,
+		PRIMARY KEY (rcpt, token_hash)
+	)`); err != nil {
+		return err
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name='silent'`).Scan(&n); err != nil || n > 0 {
+		return err
+	}
+	// Rows queued before this column existed count as silent: nobody is woken for old, unknown traffic.
+	_, err := db.Exec(`ALTER TABLE messages ADD COLUMN silent INTEGER NOT NULL DEFAULT 1`)
+	return err
 }
 
 func (s *server) unregister(addr string, c *websocket.Conn) {
@@ -589,6 +604,25 @@ func (s *server) unregisterWatcher(addr string, c *websocket.Conn) {
 	}
 }
 
+// pendingWakes returns a wake for the newest waiting message of each sender, oldest first.
+func (s *server) pendingWakes(rcpt string) []frame {
+	rows, err := s.db.Query(`SELECT sender, id, MAX(ts) AS t FROM messages WHERE rcpt=? AND silent=0 GROUP BY sender ORDER BY t DESC LIMIT ?`, rcpt, maxPendingWakes)
+	if err != nil {
+		log.Printf("pending wakes: %v", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []frame
+	for rows.Next() {
+		f := frame{T: "wake"}
+		if rows.Scan(&f.From, &f.ID, &f.TS) != nil {
+			break
+		}
+		out = append([]frame{f}, out...)
+	}
+	return out
+}
+
 // handleWatch handles read-only wake subscriptions authenticated by an opaque watch token.
 // Watchers receive only {t:"wake", from, id, ts} (never bodies or queued messages) and cannot write or ack.
 func (s *server) handleWatch(ctx context.Context, c *websocket.Conn, a frame) {
@@ -605,6 +639,12 @@ func (s *server) handleWatch(ctx context.Context, c *websocket.Conn, a frame) {
 	defer s.unregisterWatcher(addr, c)
 	if send(c, frame{T: "watch_ok"}) != nil {
 		return
+	}
+	// What came in while the watcher was away (no signal, service restart) must not stay unannounced.
+	for _, w := range s.pendingWakes(addr) {
+		if send(c, w) != nil {
+			return
+		}
 	}
 	for {
 		var f frame

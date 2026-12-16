@@ -4,8 +4,8 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 dest="$here/../src-tauri/gen/android/app/src/main/java/com/vniverse77/miga"
-cp "$here/MainActivity.kt" "$here/MigaService.kt" "$dest/"
-echo "patched $dest (MainActivity, MigaService)"
+cp "$here/MainActivity.kt" "$here/MigaService.kt" "$here/MigaWatchService.kt" "$dest/"
+echo "patched $dest (MainActivity, MigaService, MigaWatchService)"
 # Opt in to predictive back: at the list (no page layer open) the system plays its back-to-home preview.
 manifest="$here/../src-tauri/gen/android/app/src/main/AndroidManifest.xml"
 if ! grep -q enableOnBackInvokedCallback "$manifest"; then
@@ -21,11 +21,10 @@ for p in ACCESS_NETWORK_STATE POST_NOTIFICATIONS FOREGROUND_SERVICE FOREGROUND_S
     sed -i "0,\\|<uses-permission|s||    <uses-permission android:name=\"android.permission.$p\" />\n    <uses-permission|" "$manifest"
   fi
 done
-if ! grep -q MigaService "$manifest"; then
-  sed -i 's#</application>#    <service android:name=".MigaService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="remoteMessaging" />\n    </application>#' "$manifest"
-elif ! grep -q 'stopWithTask=' "$manifest"; then
-  sed -i 's/android:name=".MigaService"/android:name=".MigaService" android:stopWithTask="false"/' "$manifest"
-fi
+# MigaService keeps the open app's connection alive; MigaWatchService announces messages while the app is closed and has
+# its own process, because closing the window ends the app's process. Rewritten on every run so old trees are updated.
+sed -i '/android:name="\.Miga\(Watch\)\?Service"/d' "$manifest"
+sed -i 's#</application>#    <service android:name=".MigaService" android:exported="false" android:foregroundServiceType="remoteMessaging" />\n        <service android:name=".MigaWatchService" android:process=":watch" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="remoteMessaging" />\n    </application>#' "$manifest"
 # No Android backup of app data (adb backup, Auto Backup to Google, device transfer): the account key and the chats
 # live in the app's storage and the owner's own encrypted backup file is the only supported copy (docs/BACKUP.md).
 # The two rule files come from res/xml (copied below); they exclude everything for API levels that ignore allowBackup.

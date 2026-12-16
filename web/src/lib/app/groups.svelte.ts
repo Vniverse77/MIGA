@@ -7,6 +7,7 @@ import { IdbGroupStore } from '../group-store';
 import type { Identity, Plain } from '../crypto';
 import type { GroupMessage, GroupRecord, GroupSync } from '../groups';
 import { notifyDataSaved, type Contact } from '../storage';
+import { inFront } from '../platform/front';
 import { TYPING_EXPIRE_MS } from '../typing';
 
 const KEY_UNREAD = 'miga.gunread';
@@ -175,7 +176,7 @@ export class GroupsController {
 						this.unread[e.gid] = { n: u.n + 1, at: u.at || !!e.message.mentionsMe };
 						this.persistUnread();
 					}
-					if (e.notify !== 'silent' && !(seen && document.hasFocus())) this.h.announce(rec, e.message, e.notify);
+					if (e.notify !== 'silent' && !(seen && inFront())) this.h.announce(rec, e.message, e.notify);
 				}
 			}
 		}

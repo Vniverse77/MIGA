@@ -31,8 +31,7 @@ func testServer(t *testing.T) (*server, string) {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { db.Close() })
-	if _, err := db.Exec(`CREATE TABLE messages (rcpt TEXT NOT NULL, sender TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (rcpt, sender, id));
-	CREATE TABLE watch_tokens (rcpt TEXT NOT NULL, token_hash TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (rcpt, token_hash))`); err != nil {
+	if err := createSchema(db); err != nil {
 		t.Fatal(err)
 	}
 	s := &server{db: db, clients: map[string]map[*websocket.Conn]struct{}{}, watchers: map[string]map[*websocket.Conn]string{}}
@@ -384,5 +383,79 @@ func TestWatchNotificationsReadOnlyAndSilent(t *testing.T) {
 	var closedRead frame
 	if err := wsjson.Read(ctx, wConn, &closedRead); err == nil {
 		t.Fatalf("expected active watcher to close after watch_del, got %+v", closedRead)
+	}
+}
+
+func TestWatchReportsWhatArrivedWhileAway(t *testing.T) {
+	_, url := testServer(t)
+	alice, carol, bob := dial(t, url), dial(t, url), dial(t, url)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	tok := strings.Repeat("a", 48)
+	var f frame
+	if wsjson.Write(ctx, bob.c, frame{T: "watch_reg", Token: tok}) != nil || wsjson.Read(ctx, bob.c, &f) != nil || f.T != "watch_ok" {
+		t.Fatalf("watch_reg: %+v", f)
+	}
+	bob.c.CloseNow() // the phone lost its connection: neither page nor watcher is online
+
+	for _, m := range []struct {
+		from *tc
+		f    frame
+	}{
+		{alice, frame{ID: "a1"}}, {alice, frame{ID: "a2"}}, {alice, frame{ID: "ctl", Silent: true}}, {carol, frame{ID: "c1"}},
+	} {
+		m.f.T, m.f.To, m.f.Body = "send", bob.addr, "x"
+		f = frame{}
+		if wsjson.Write(ctx, m.from.c, m.f) != nil || wsjson.Read(ctx, m.from.c, &f) != nil || f.T != "sent" {
+			t.Fatalf("send %s: %+v", m.f.ID, f)
+		}
+		time.Sleep(3 * time.Millisecond)
+	}
+
+	w, _, err := websocket.Dial(ctx, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.CloseNow()
+	f = frame{}
+	if err := wsjson.Read(ctx, w, &f); err != nil {
+		t.Fatal(err)
+	}
+	if err := wsjson.Write(ctx, w, frame{T: "watch", Pub: bob.addr, Token: tok}); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for range 3 {
+		f = frame{}
+		if err := wsjson.Read(ctx, w, &f); err != nil {
+			t.Fatal(err)
+		}
+		if f.Body != "" {
+			t.Fatal("a watcher must never see a body")
+		}
+		got = append(got, f.T+":"+f.ID)
+	}
+	if strings.Join(got, " ") != "watch_ok: wake:a2 wake:c1" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestSchemaUpgradeKeepsOldQueueQuiet(t *testing.T) {
+	db, err := sql.Open("sqlite", "file:"+t.TempDir()+"/old.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE messages (rcpt TEXT NOT NULL, sender TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (rcpt, sender, id));
+		INSERT INTO messages VALUES ('r','s','1','b',1)`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // a second start must not fail
+		if err := createSchema(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w := (&server{db: db}).pendingWakes("r"); len(w) != 0 {
+		t.Fatalf("old rows must stay quiet, got %v", w)
 	}
 }
