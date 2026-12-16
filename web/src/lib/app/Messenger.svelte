@@ -7418,6 +7418,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		border-radius: var(--radius);
 		font-size: 13px;
 	}
+	.shell.desktop .check input {
+		height: 1rem;
+		padding: 0;
+	}
 	.shell.desktop .card,
 	.shell.desktop .onboard .card {
 		padding: 0.85rem 1rem;
