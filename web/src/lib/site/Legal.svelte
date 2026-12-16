@@ -16,7 +16,7 @@
 
 	let { doc }: { doc: 'privacy' | 'terms' | 'kvkk' | 'deletion' | 'child' } = $props();
 
-	// Only English and Turkish texts exist; Turkmen and Russian readers get English.
+	// Only English and Turkish texts exist; Turkmen readers get English.
 	// The KVKK notice is binding in Turkish; a link switches between the Turkish text and the English summary.
 	const texts = { privacy: [privacyEn, privacyTr], terms: [termsEn, termsTr], kvkk: [kvkkEn, kvkkTr], deletion: [deletionEn, deletionTr], child: [childEn, childTr] } as const;
 	let swap = $state(false);

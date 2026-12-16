@@ -3,21 +3,12 @@
 	import Logo from '../Logo.svelte';
 	import LangSelect from '../LangSelect.svelte';
 	import { t } from '../i18n.svelte';
-	import { getTheme, setTheme } from '../theme.svelte';
+	import { isLight, shownPalette, toggleTheme } from '../theme.svelte';
 
 	// Shared top bar of the public pages. The D key opens /download (see +layout.svelte).
 	let { current = '' }: { current?: 'download' | '' } = $props();
 
-	let isLight = $derived(
-		getTheme() === 'light' ||
-			(getTheme() === 'system' &&
-				typeof matchMedia === 'function' &&
-				matchMedia('(prefers-color-scheme: light)').matches)
-	);
-
-	function toggleTheme() {
-		setTheme(isLight ? 'dark' : 'light');
-	}
+	const light = $derived(isLight(shownPalette()));
 </script>
 
 <header class="top">
@@ -39,11 +30,11 @@
 				type="button"
 				class="theme-pill"
 				onclick={toggleTheme}
-				aria-label={isLight ? 'Switch to dark theme' : 'Switch to light theme'}
-				title={isLight ? 'Switch to dark theme' : 'Switch to light theme'}
+				aria-label={light ? 'Switch to dark theme' : 'Switch to light theme'}
+				title={light ? 'Switch to dark theme' : 'Switch to light theme'}
 			>
 				<span class="dot" aria-hidden="true"></span>
-				<span>{isLight ? 'ON' : 'OFF'}</span>
+				<span>{light ? 'ON' : 'OFF'}</span>
 			</button>
 			<a
 				class="btn outline small"

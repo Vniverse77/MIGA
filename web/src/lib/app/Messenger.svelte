@@ -118,7 +118,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { pwa, promptInstall, setUnreadBadge } from '../pwa.svelte';
 	import BackgroundSetting from './BackgroundSetting.svelte';
 	import { closeTopLayer, layers, onShortcutKey, shortcutsOn, type ShortcutActions } from './shortcuts.svelte';
-	import { getTheme, setTheme, type Theme } from '../theme.svelte';
+	import { getTheme, isLight, panelColor, shownPalette, toggleTheme } from '../theme.svelte';
+	import Appearance from './Appearance.svelte';
 	import { getLanguage, languages, t, type MessageKey } from '../i18n.svelte';
 	import { isEmojiOnly } from '../emoji';
 	import type { Component } from 'svelte';
@@ -328,6 +329,26 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (p === 'devices') return String(devices.length + 1);
 		if (p === 'key' && needsBackup) return t('set_backup_short');
 		return '';
+	}
+	/** Sun/moon button: the new look grows out of the button in a circle where the browser can do it. */
+	function switchLight(e: MouseEvent): void {
+		if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return toggleTheme();
+		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		const x = r.left + r.width / 2;
+		const y = r.top + r.height / 2;
+		const far = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+		const change = document.startViewTransition(async () => {
+			toggleTheme();
+			await tick();
+		});
+		change.ready
+			.then(() =>
+				document.documentElement.animate(
+					{ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${far}px at ${x}px ${y}px)`] },
+					{ duration: 360, easing: 'ease-out', pseudoElement: '::view-transition-new(root)' }
+				)
+			)
+			.catch(() => {});
 	}
 	function settingsBack(): void {
 		if (phoneLayout && setPage) setPage = '';
@@ -759,12 +780,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	// Android: the navigation bar takes the colour of what is at the bottom of this screen (composer panel in a chat, page elsewhere).
 	$effect(() => {
 		void screen;
-		void getTheme();
+		const light = isLight(shownPalette());
 		if (platform.setChrome) {
 			// Image viewer: both bars black. First-run screen (no header): the top bar takes the page colour.
-			const light = document.documentElement.dataset.theme === 'light';
 			const page = hexOf(getComputedStyle(document.body).backgroundColor);
-			platform.setChrome(viewer ? '#08080a' : ready && !identity && page ? page : light ? '#ffffff' : '#17181b', viewer ? false : light);
+			platform.setChrome(viewer ? '#08080a' : ready && !identity && page ? page : panelColor(), viewer ? false : light);
 		}
 		if (!platform.setBottom) return;
 		tick().then(() => {
@@ -4193,7 +4213,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	const initial = (name: string) => [...name.trim()][0] ?? '?';
 	const shortAddress = (a: string) => a.slice(0, 8) + '…' + a.slice(-6);
-	/** Times follow the app language: 24 hour for Turkish, Turkmen and Russian. */
+	/** Times follow the app language: 24 hour for Turkish and Turkmen. */
 	const timeOf = (ts: number) =>
 		new Date(ts).toLocaleTimeString(getLanguage() === 'en' ? [] : getLanguage() === 'tk' ? 'tr' : getLanguage(), {
 			hour: '2-digit',
@@ -4650,6 +4670,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				<header class="chat-head">
 					<button type="button" class="ibtn back" title={t('back')} aria-label={t('back')} onclick={settingsBack}><Icon name="back" /></button>
 					<div class="who title">{#if !phoneLayout}<Icon name="settings" size={18} />{/if}<strong>{phoneLayout && setPage ? t(setTitle[setPage]) : t('settings')}</strong></div>
+					{#if !phoneLayout || !setPage || setPage === 'appearance'}
+						{@const label = t(isLight(shownPalette()) ? 'theme_to_dark' : 'theme_to_light')}
+						<button type="button" class="ibtn" data-theme-toggle title={label} aria-label={label} onclick={switchLight}><Icon name={isLight(shownPalette()) ? 'moon' : 'sun'} /></button>
+					{/if}
 					<button type="button" class="ibtn close" aria-label={t('close')} title={t('close')} onclick={() => (view = 'chat')}>
 						<Icon name="close" />
 					</button>
@@ -4700,16 +4724,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					</section>
 
 							{:else if curPage === 'appearance'}
-					<section class="card">
-						<h2>{t('set_theme')}</h2>
-						<div class="seg" role="group" aria-label={t('set_theme')}>
-							{#each ['dark', 'light', 'system'] as const as choice (choice)}
-								<button type="button" aria-pressed={getTheme() === choice} onclick={() => setTheme(choice as Theme)}>
-									{t(`theme_${choice}`)}
-								</button>
-							{/each}
-						</div>
-					</section>
+					<Appearance />
 
 							{:else if curPage === 'language'}
 					<LanguageList />
@@ -5952,8 +5967,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		overflow: hidden;
 		border-radius: var(--radius-lg);
 		background: var(--panel);
+		box-shadow: 0 0 0 1px var(--edge, transparent);
 	}
 	.set.two .set-rows {
+		box-shadow: none;
 		gap: 2px;
 		border: 0;
 		border-radius: 0;
@@ -6078,6 +6095,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.settings .card {
 		display: grid;
 		gap: 0.7rem;
+		box-shadow: 0 0 0 1px var(--edge, transparent);
 		width: 100%;
 		max-width: 40rem;
 	}
@@ -6656,6 +6674,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 	.bubble p {
 		margin: 0 0 0.15rem;
+		font-size: var(--fs-msg);
 		color: var(--heading);
 		overflow-wrap: anywhere;
 		white-space: pre-wrap;
@@ -7174,7 +7193,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 	.bubble.mine small,
 	.bubble.mine .ticks {
-		color: color-mix(in srgb, var(--text) 70%, transparent);
+		color: color-mix(in srgb, var(--text) 84%, transparent);
 	}
 	.bubble.mine .ticks.read {
 		color: var(--accent-2);

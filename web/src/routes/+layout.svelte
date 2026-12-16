@@ -3,9 +3,9 @@
 	import '@fontsource-variable/inter/wght.css';
 	import '@fontsource-variable/jetbrains-mono/wght.css';
 	import { onMount } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { initLanguage, t } from '../lib/i18n.svelte';
-	import { initTheme } from '../lib/theme.svelte';
+	import { applyLook, initTheme } from '../lib/theme.svelte';
 	import { platform } from '../lib/platform';
 	import { markUpdateSeen, newerBuildOnServer } from '../lib/version';
 	import type { LayoutProps } from './$types';
@@ -63,10 +63,16 @@
 		goto('/download/');
 	}
 
+	let themed = false;
+	afterNavigate(() => {
+		if (themed) applyLook();
+	});
+
 	onMount(() => {
 		platform.setupWindow();
 		initLanguage();
 		initTheme();
+		themed = true;
 		newerBuildOnServer().then((id) => id && showUpdate(id));
 		return () => clearTimeout(hideTimer);
 	});
@@ -144,7 +150,8 @@
 		}
 	}
 	/* Design tokens shared with vniverse77.com (V5 Design System) so the ecosystem reads as one family. */
-	:global(:root) {
+	:global(:root),
+	:global([data-theme='dark']) {
 		--bg: #111112;
 		--panel: #17181b;
 		--panel-2: #1f2127;
@@ -161,7 +168,6 @@
 		--mine: #193f8f;
 		--bubble-in: #1c1e22;
 		--danger: #f0766b;
-		--radius: 8px;
 		--gm-0: #68a4ff;
 		--gm-1: #e5a95c;
 		--gm-2: #64c2d9;
@@ -170,12 +176,18 @@
 		--gm-5: #8fb8e8;
 		--gm-6: #c79a74;
 		--gm-7: #a5b4c7;
+		color-scheme: dark;
+	}
+	:global(:root) {
+		--radius: 8px;
 		--radius-lg: 14px;
 		--font-sans: 'Inter Variable', 'Inter', 'Helvetica Neue', Arial, system-ui, -apple-system, sans-serif;
 		--font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
 		--font-serif: Georgia, 'Times New Roman', serif;
 		/* Type scale by input type: dense for mouse and keyboard, larger for touch. */
 		--fs-body: 14px;
+		/* Message text: the body size plus the step chosen in Settings > Appearance. */
+		--fs-msg: calc(var(--fs-body) + var(--msg-step, 0) * 1px);
 		--fs-small: 12px;
 		--fs-row: 13px;
 		--fs-cap: 11px;
@@ -185,7 +197,6 @@
 		--icon-btn: 34px;
 		--menu-row: 28px;
 		--line-row: 38px;
-		color-scheme: dark;
 	}
 	/* Dark is the default, as on vniverse77.com. Light applies only when asked for explicitly. */
 	@media (pointer: coarse), (hover: none) {
@@ -201,7 +212,7 @@
 			--fs-cap: 12px;
 		}
 	}
-	:global(:root[data-theme='light']) {
+	:global([data-theme='light']) {
 		--bg: #f4f2ea;
 		--panel: #ffffff;
 		--panel-2: #ece9df;
@@ -212,7 +223,7 @@
 		--muted: #565961;
 		--dim: #565961;
 		--accent: #1b5bff;
-		--accent-2: #226bff;
+		--accent-2: #1b5bff;
 		--link: #1b5bff;
 		--mine: #e2ecff;
 		--bubble-in: #ffffff;
@@ -226,6 +237,134 @@
 		--gm-6: #7c4a26;
 		--gm-7: #4a5568;
 		color-scheme: light;
+	}
+	/* Palettes and accents. Plain attributes, not :root: the cards in Settings > Appearance show every look with its real colours. */
+	:global([data-palette='dim']) {
+		--bg: #1d1f24;
+		--panel: #272a30;
+		--panel-2: #31353d;
+		--bubble-in: #2e3138;
+		--text: #d3d7df;
+		--muted: #a2a8b3;
+		--dim: #a2a8b3;
+	}
+	:global([data-palette='black']) {
+		--bg: #000000;
+		--panel: #0b0b0d;
+		--panel-2: #191a1e;
+		--bubble-in: #18191d;
+	}
+	:global([data-palette='day']) {
+		/* White on white: settings groups get a hairline. */
+		--edge: var(--line);
+		--bg: #ffffff;
+		--panel: #ffffff;
+		--panel-2: #edeff3;
+		--bubble-in: #edeff3;
+	}
+	:global([data-accent='sky']) {
+		--accent: #0a78b0;
+		--accent-2: #5cc3f5;
+		--link: #5cc3f5;
+		--accent-ink: #ffffff;
+		--mine: #0d4767;
+	}
+	:global([data-theme='light'][data-accent='sky']) {
+		--accent: #0a70a6;
+		--accent-2: #0a70a6;
+		--link: #0a70a6;
+		--accent-ink: #ffffff;
+		--mine: #d9effb;
+	}
+	:global([data-accent='teal']) {
+		--accent: #0b7d76;
+		--accent-2: #4fd1c5;
+		--link: #4fd1c5;
+		--accent-ink: #ffffff;
+		--mine: #0c4a47;
+	}
+	:global([data-theme='light'][data-accent='teal']) {
+		--accent: #0a7069;
+		--accent-2: #0a7069;
+		--link: #0a7069;
+		--accent-ink: #ffffff;
+		--mine: #d5f2ee;
+	}
+	:global([data-accent='green']) {
+		--accent: #1d7f43;
+		--accent-2: #5fd38d;
+		--link: #5fd38d;
+		--accent-ink: #ffffff;
+		--mine: #17502f;
+	}
+	:global([data-theme='light'][data-accent='green']) {
+		--accent: #1a743c;
+		--accent-2: #1a743c;
+		--link: #1a743c;
+		--accent-ink: #ffffff;
+		--mine: #daf4e1;
+	}
+	:global([data-accent='amber']) {
+		--accent: #f0b429;
+		--accent-2: #f2bd4b;
+		--link: #f2bd4b;
+		--accent-ink: #1a1200;
+		--mine: #5a430d;
+	}
+	:global([data-theme='light'][data-accent='amber']) {
+		--accent: #f0b429;
+		--accent-2: #7d5700;
+		--link: #7d5700;
+		--accent-ink: #1a1200;
+		--mine: #fdf0cf;
+	}
+	:global([data-accent='orange']) {
+		--accent: #c2500c;
+		--accent-2: #ff9d5c;
+		--link: #ff9d5c;
+		--accent-ink: #ffffff;
+		--mine: #693312;
+	}
+	:global([data-theme='light'][data-accent='orange']) {
+		--accent: #b84c0a;
+		--accent-2: #a94508;
+		--link: #a94508;
+		--accent-ink: #ffffff;
+		--mine: #fde6d6;
+	}
+	:global([data-accent='violet']) {
+		--accent: #6a48f5;
+		--accent-2: #b3a1ff;
+		--link: #b3a1ff;
+		--accent-ink: #ffffff;
+		--mine: #3d3185;
+	}
+	:global([data-theme='light'][data-accent='violet']) {
+		--accent: #6443f0;
+		--accent-2: #5b3ae0;
+		--link: #5b3ae0;
+		--accent-ink: #ffffff;
+		--mine: #e9e4ff;
+	}
+	:global([data-accent='graphite']) {
+		--accent: #dfe2e8;
+		--accent-2: #d3d6dc;
+		--link: #d3d6dc;
+		--accent-ink: #111112;
+		--mine: #3a3d45;
+	}
+	:global([data-theme='light'][data-accent='graphite']) {
+		--accent: #2c2e33;
+		--accent-2: #3a3d44;
+		--link: #3a3d44;
+		--accent-ink: #ffffff;
+		--mine: #e3e5e9;
+	}
+	/* The sun/moon button uncovers the new look in a growing circle (Messenger.svelte). */
+	:global(::view-transition-old(root)),
+	:global(::view-transition-new(root)) {
+		animation: none;
+		mix-blend-mode: normal;
 	}
 	:global(*) {
 		box-sizing: border-box;

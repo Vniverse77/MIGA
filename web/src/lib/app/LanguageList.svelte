@@ -35,6 +35,7 @@
 		overflow: hidden;
 		border-radius: var(--radius-lg);
 		background: var(--panel);
+		box-shadow: 0 0 0 1px var(--edge, transparent);
 		outline: none;
 	}
 	.langs > button[role='radio'][data-lang] {

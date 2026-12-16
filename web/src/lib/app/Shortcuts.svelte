@@ -202,7 +202,7 @@
 	}
 	.kb-x:hover {
 		color: var(--heading);
-		background: rgba(26, 107, 191, 0.12);
+		background: color-mix(in srgb, var(--accent-2) 12%, transparent);
 	}
 	.kb-list {
 		list-style: none;
@@ -233,7 +233,7 @@
 		cursor: pointer;
 	}
 	.kb-item.on {
-		background: rgba(26, 107, 191, 0.18);
+		background: color-mix(in srgb, var(--accent-2) 18%, transparent);
 		color: var(--heading);
 	}
 	.kb-av {
@@ -264,7 +264,7 @@
 		text-overflow: ellipsis;
 	}
 	.kb-main mark {
-		background: rgba(26, 107, 191, 0.3);
+		background: color-mix(in srgb, var(--accent-2) 30%, transparent);
 		color: var(--heading);
 		border-radius: 3px;
 	}

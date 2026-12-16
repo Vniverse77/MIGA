@@ -70,7 +70,7 @@
 		margin-top: 0.6rem;
 		padding: 0.5rem 0.8rem;
 		background: transparent;
-		color: var(--accent);
+		color: var(--accent-2);
 		border: 1px solid var(--line, currentColor);
 		border-radius: 0.5rem;
 		font: inherit;
