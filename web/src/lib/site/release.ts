@@ -14,7 +14,7 @@ export const URLS = {
 	flatpak: `${BASE}/${FLATPAK_FILE}`,
 	apk: `${BASE}/MIGA_${RELEASE_VERSION}-beta_android.apk`,
 	sha: `${BASE}/sha256sums.txt`,
-	aur: 'https://aur.archlinux.org/packages/miga-messenger'
+	aur: 'https://aur.archlinux.org/packages/miga-messenger-bin'
 };
-export const YAY = 'yay -S miga-messenger';
+export const YAY = 'yay -S miga-messenger-bin';
 export const FLATPAK_CMD = `flatpak install --user ./${FLATPAK_FILE}`;
