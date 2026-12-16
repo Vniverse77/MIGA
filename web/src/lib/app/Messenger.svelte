@@ -7466,6 +7466,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		font-size: 12px;
 		height: 26px;
 	}
+	/* The desktop sidebar has no padding of its own, so its notices bring their margin. */
+	.shell.desktop .side > :global(.rem),
+	.shell.desktop .side > .hx-banner,
+	.shell.desktop .side > .notify-banner {
+		margin: 0.6rem 0.6rem 0;
+	}
 	.shell.desktop .side-list .empty {
 		justify-items: start;
 	}
