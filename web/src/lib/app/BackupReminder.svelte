@@ -59,7 +59,7 @@
 		align-items: center;
 		flex-wrap: wrap;
 		gap: 0.65rem;
-		padding: 10px 10px 10px 14px;
+		padding: 8px 8px 8px 12px;
 		border-radius: 12px;
 		background: var(--panel-2);
 	}
@@ -88,7 +88,7 @@
 	button {
 		flex: none;
 		margin-left: auto;
-		min-height: 2.25rem;
+		min-height: var(--ctl);
 		padding: 0 0.75rem;
 		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);

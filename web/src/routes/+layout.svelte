@@ -179,7 +179,12 @@
 		--fs-small: 12px;
 		--fs-row: 13px;
 		--fs-cap: 11px;
-		--bar-h: 56px;
+		--bar-h: 52px;
+		/* Control heights: small for a mouse, finger-sized on touch screens (below). */
+		--ctl: 26px;
+		--icon-btn: 34px;
+		--menu-row: 28px;
+		--line-row: 38px;
 		color-scheme: dark;
 	}
 	/* Dark is the default, as on vniverse77.com. Light applies only when asked for explicitly. */
@@ -188,6 +193,11 @@
 			--fs-body: 16px;
 			--fs-small: 13px;
 			--fs-row: 15px;
+			--bar-h: 56px;
+			--ctl: 38px;
+			--icon-btn: 44px;
+			--menu-row: 46px;
+			--line-row: 48px;
 			--fs-cap: 12px;
 		}
 	}

@@ -331,7 +331,7 @@
 		align-items: center;
 		gap: 20px;
 		width: 100%;
-		min-height: 48px;
+		min-height: var(--line-row);
 		padding: 4px 18px;
 		border: 0;
 		border-radius: 0;
@@ -382,8 +382,8 @@
 		align-items: center;
 		justify-content: center;
 		gap: 0.45rem;
-		min-height: 2.5rem;
-		padding: 0 1rem;
+		min-height: max(var(--ctl), 32px);
+		padding: 0 0.9rem;
 		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: transparent;

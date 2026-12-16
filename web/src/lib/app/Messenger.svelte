@@ -6314,7 +6314,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.notify-banner button {
 		flex: none;
 		width: auto;
-		min-height: 2.25rem;
+		min-height: var(--ctl);
 		padding: 0 0.7rem;
 		font-size: 0.8rem;
 	}
@@ -6988,9 +6988,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		display: inline-grid;
 		flex: none;
 		place-items: center;
-		width: 2.75rem;
-		height: 2.75rem;
-		min-height: 2.75rem;
+		width: var(--icon-btn);
+		height: var(--icon-btn);
+		min-height: var(--icon-btn);
 		padding: 0;
 		border-color: transparent;
 		border-radius: 50%;
@@ -8169,7 +8169,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		display: flex;
 		flex: none;
 		align-items: flex-end;
-		min-height: 48px;
+		min-height: 44px;
 		padding: 4px 6px;
 		border-top: 1px solid var(--line);
 		background: var(--panel);
@@ -8183,9 +8183,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.shell .composer button.emoji-btn.emoji-btn,
 	.shell .composer button.attach-btn.attach-btn,
 	.shell .composer button.send-btn.send-btn {
-		width: 40px;
-		height: 40px;
-		min-height: 40px;
+		width: 36px;
+		height: 36px;
+		min-height: 36px;
 		border: 0;
 		border-radius: 50%;
 		background: transparent;
@@ -8199,10 +8199,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		color: var(--accent-2);
 	}
 	.shell .composer textarea.composer-input.composer-input {
-		min-height: 40px;
-		padding: 9px 6px;
+		min-height: 36px;
+		padding: 8px 6px;
 		font-size: var(--fs-body);
-		line-height: 22px;
+		line-height: 20px;
 	}
 
 	/* Menus: plain text on a floating panel. */
@@ -8211,9 +8211,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		top: calc(100% + 4px);
 		right: 0;
 		z-index: 5;
-		min-width: 13rem;
-		padding: 5px;
-		border-radius: 12px;
+		min-width: 11rem;
+		padding: 4px;
+		border-radius: 10px;
 		background: var(--panel-2);
 		box-shadow:
 			0 0 0 1px var(--line),
@@ -8225,16 +8225,16 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.menu button {
 		display: flex;
 		align-items: center;
-		gap: 14px;
+		gap: 10px;
 		width: 100%;
 		height: auto;
-		min-height: 36px;
-		padding: 0 12px;
+		min-height: var(--menu-row);
+		padding: 0 10px;
 		border: 0;
-		border-radius: 8px;
+		border-radius: 6px;
 		background: transparent;
 		color: var(--text);
-		font-size: var(--fs-body);
+		font-size: var(--fs-row);
 		font-weight: 400;
 		text-align: left;
 		white-space: nowrap;
@@ -8284,8 +8284,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			width: 54px;
 			height: 54px;
 		}
+		.menu {
+			min-width: 13rem;
+			border-radius: 12px;
+		}
 		.menu button {
-			min-height: 46px;
+			gap: 14px;
+			padding: 0 12px;
+			font-size: var(--fs-body);
 		}
 		.shell .composer button.emoji-btn.emoji-btn,
 		.shell .composer button.attach-btn.attach-btn,
