@@ -208,6 +208,7 @@
 	}
 	@media (max-width: 820px) {
 		.link,
+		.link.eco,
 		kbd {
 			display: none;
 		}
@@ -243,17 +244,22 @@
 			flex-shrink: 0;
 		}
 		nav > :global(*) {
-			min-width: 0;
+			flex-shrink: 0;
+		}
+		/* The page itself has the big download button. */
+		.btn.outline {
+			display: none;
 		}
 		.btn {
-			flex: 0 1 auto;
-			min-width: 0;
-			min-height: 2.75rem;
-			padding: 0.3rem 0.6rem;
+			min-height: 2.25rem;
+			padding: 0.3rem 0.8rem;
 			font-size: 0.8rem;
-			line-height: 1.15;
-			text-align: center;
-			white-space: normal;
+		}
+	}
+	/* The narrowest phones keep only the dot of the theme switch. */
+	@media (max-width: 380px) {
+		.theme-pill .dot + span {
+			display: none;
 		}
 	}
 </style>
