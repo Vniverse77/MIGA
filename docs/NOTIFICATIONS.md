@@ -37,7 +37,7 @@ privacy rules and F-Droid), with a clear first-run screen for battery optimisati
 opt-in second step for people who want a quieter phone. Do not build FCM unless a Play Store flavour is
 required later, and then keep it a separate flavour with empty payloads.
 
-## Closed-app Android wake notifications (v0.10.8)
+## Closed-app Android wake notifications (v0.10.9)
 
 **Read-only `watch` protocol (no Google/FCM, private key stays inside the WebView).**
 1. The page generates an opaque per-device watch token (`miga.watchToken`) and registers its SHA-256 hash on the relay (`{t:"watch_reg", token}`) over its authenticated Ed25519 socket; account wipe revokes it (`{t:"watch_del", token}`).
@@ -45,7 +45,7 @@ required later, and then keep it a separate flavour with empty payloads.
 3. A `watch` connection is read-only: the relay never delivers message bodies and refuses `send`/`ack`/`unsend` on it. For every non-`silent` message it sends `{t:"wake", from, id, ts}`. On connect it also sends one wake per sender for what is still waiting, so a message that came in while the phone had no signal is announced later. The service remembers the newest announced `ts` and never announces the same message twice.
 4. `MainActivity` talks to the service by intent only: window state, `HANDLED` (the page took the message), the watch settings, and the list of muted and blocked addresses. Window closed: the generic "New message" notification is shown at once. App in the background or in front: only if the page did not take the message within 2.5 s or 6 s.
 
-Limits: a muted **group** still causes the generic notification while the app is closed (the relay and the service only see the sender, not the group). Contacts on versions before 0.10.8 do not mark receipts as `silent`, so a receipt from them can cause a "New message" while the app is closed. After a phone restart the app must be opened once. Some vendors (Xiaomi, Huawei, Samsung) stop background services unless the user allows autostart or unrestricted battery use for MIGA.
+Limits: a muted **group** still causes the generic notification while the app is closed (the relay and the service only see the sender, not the group). Contacts on versions before 0.10.9 do not mark receipts as `silent`, so a receipt from them can cause a "New message" while the app is closed. After a phone restart the app must be opened once. Some vendors (Xiaomi, Huawei, Samsung) stop background services unless the user allows autostart or unrestricted battery use for MIGA.
 
 ## Background and tray (v0.8.x, P1-c)
 
