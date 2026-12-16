@@ -7068,12 +7068,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		justify-content: start;
 	}
 	.empty-box {
+		max-width: 22rem;
 		margin: auto;
-		padding: 1rem 1.25rem;
-		border: 1px dashed var(--line-strong);
-		border-radius: var(--radius-lg);
+		padding: 10px 16px;
+		border-radius: 14px;
+		background: var(--panel-2);
 		color: var(--muted);
-		font-size: 0.85rem;
+		font-size: var(--fs-row);
+		line-height: 1.5;
 		text-align: center;
 	}
 	.devices li.empty {
@@ -7332,7 +7334,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			grid-area: 1 / 1;
 			z-index: 1;
 			background: var(--bg);
-			box-shadow: 0 0 24px rgb(0 0 0 / 0.35);
+			box-shadow: -1px 0 0 var(--line-strong);
 		}
 		.shell:global(.swiping):global(.under):not(.desktop) aside {
 			display: flex;
@@ -8001,7 +8003,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		border-radius: 50%;
 		background: var(--accent);
 		color: var(--accent-ink);
-		box-shadow: 0 4px 14px rgb(0 0 0 / 0.35);
 		transition:
 			transform 0.2s ease-out,
 			opacity 0.2s ease-out;
@@ -8196,9 +8197,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		padding: 4px;
 		border-radius: 10px;
 		background: var(--panel-2);
-		box-shadow:
-			0 0 0 1px var(--line),
-			0 10px 32px rgb(0 0 0 / 0.4);
+		/* A hairline, no blurred shadow: on black some phones draw the blur as a solid halo. */
+		box-shadow: 0 0 0 1px var(--line-strong);
 		transform-origin: top right;
 		animation: menu-in 0.12s ease-out;
 	}

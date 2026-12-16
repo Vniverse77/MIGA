@@ -105,7 +105,7 @@
 		border: 0;
 		border-radius: var(--radius-lg);
 		background: var(--panel);
-		box-shadow: 0 16px 48px rgb(0 0 0 / 0.45);
+		box-shadow: 0 0 0 1px var(--line);
 		overflow-y: auto;
 		overscroll-behavior: contain;
 		color: var(--text);
