@@ -89,6 +89,8 @@ export interface WatchBridge {
 	configure(cfg: { url: string; address: string; token: string }): void;
 	clear(): void;
 	markHandled(id: string): void;
+	/** Muted and blocked addresses: the service stays quiet for them while the page is closed. Kept on the device. */
+	setQuiet(addresses: string[]): void;
 	consumePendingTap(): string | null;
 	onFallbackTap?(cb: (tag: string) => void): void;
 }

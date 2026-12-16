@@ -541,6 +541,11 @@ class MainActivity : TauriActivity() {
     }
 
     @JavascriptInterface
+    fun setWatchQuiet(addresses: String) {
+      MigaService.saveQuiet(this@MainActivity, addresses)
+    }
+
+    @JavascriptInterface
     fun consumePendingTap(): String {
       val tag = pendingTapTag ?: return ""
       pendingTapTag = null

@@ -42,6 +42,7 @@ type Native = {
 	configureWatch?(url: string, address: string, token: string): void;
 	clearWatch?(): void;
 	markHandled?(id: string): void;
+	setWatchQuiet?(addresses: string): void;
 	consumePendingTap?(): string;
 };
 // MainActivity.kt registers this object; it is absent in a plain browser.
@@ -204,6 +205,7 @@ const watchBridge: WatchBridge = {
 	configure: (cfg) => native()?.configureWatch?.(cfg.url, cfg.address, cfg.token),
 	clear: () => native()?.clearWatch?.(),
 	markHandled: (id) => native()?.markHandled?.(id),
+	setQuiet: (addresses) => native()?.setWatchQuiet?.(addresses.join(',')),
 	consumePendingTap: () => native()?.consumePendingTap?.() || null,
 	onFallbackTap: (cb) => {
 		fallbackTap = cb;

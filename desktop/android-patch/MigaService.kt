@@ -281,7 +281,7 @@ class MigaService : Service() {
   }
 
   private fun handleWake(id: String, from: String) {
-    if (isHandledOrNotified(id)) return
+    if (isHandledOrNotified(id) || isQuiet(this, from)) return
     when (uiState) {
       UiState.FOREGROUND -> return
       UiState.DESTROYED -> postWakeNotification(id, from)
@@ -395,6 +395,14 @@ class MigaService : Service() {
         .putString("token", token)
         .apply()
     }
+
+    // Muted and blocked people, comma separated. Public addresses only; wiped together with the watch settings.
+    fun saveQuiet(context: Context, addresses: String) {
+      watchPrefs(context).edit().putString("quiet", addresses).apply()
+    }
+
+    private fun isQuiet(context: Context, from: String): Boolean =
+      from.isNotEmpty() && (watchPrefs(context).getString("quiet", "") ?: "").split(',').contains(from)
 
     fun clearWatchConfig(context: Context) {
       watchPrefs(context).edit().clear().apply()

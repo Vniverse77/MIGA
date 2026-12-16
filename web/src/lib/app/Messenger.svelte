@@ -2098,6 +2098,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		return view === 'chat' && active === peer && visible;
 	}
 
+	// The closed-app watcher cannot read messages, so it gets the list of people it must not announce.
+	$effect(() => {
+		if (identity) platform.watch?.setQuiet([...new Set([...muted, ...blocked])]);
+	});
+
 	/** A new incoming text message: count it unless the chat is being read, and notify unless muted. */
 	function noteIncoming(peer: string, text: string, notify: boolean): void {
 		const reading = chatInView(peer);
@@ -7655,6 +7660,17 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		gap: 0.35rem;
 		min-height: 1rem;
 		margin-top: 0.1rem;
+	}
+	/* The time sits at the end of the last line when it fits there, and drops below it when it does not. */
+	.bubble {
+		display: flow-root;
+	}
+	.bubble p {
+		display: inline;
+	}
+	.bubble:not(.media-only) .foot {
+		float: right;
+		margin: 0.42rem 0 -0.08rem 0.7rem;
 	}
 	.foot small {
 		display: inline-flex;
