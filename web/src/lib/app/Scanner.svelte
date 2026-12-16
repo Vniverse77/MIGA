@@ -171,7 +171,7 @@
 		width: 100%;
 		max-width: 26rem;
 		padding: 1.25rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius-lg);
 		background: var(--panel-2);
 	}
@@ -200,7 +200,7 @@
 	}
 	button {
 		padding: 0.5rem 0.9rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: transparent;
 		color: var(--link);
@@ -230,7 +230,7 @@
 		place-items: center;
 		min-height: 2.5rem;
 		padding: 0 0.9rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		color: var(--text);
 		text-align: center;

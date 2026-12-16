@@ -1,6 +1,7 @@
 // The group screens' state: one GroupEngine, its records and the open timeline as reactive state.
 // Messenger.svelte owns the relay and the account; this class owns everything that is only about groups.
 // Protocol and rules: docs/PROTOCOL.md, "Groups (v1)"; the engine does the work, this class mirrors it for the UI.
+import type { Att } from '../attach';
 import { GroupEngine, type GroupEvent, type GroupTransport, type Notify } from '../group-engine';
 import { IdbGroupStore } from '../group-store';
 import type { Identity, Plain } from '../crypto';
@@ -28,6 +29,8 @@ export type GroupHost = {
 	announce(rec: GroupRecord, message: GroupMessage, notify: Notify): void;
 	/** A group invite from someone who is not a contact (the Requests row and its notification). */
 	invited(rec: GroupRecord): void;
+	/** Group photo added, changed or removed. */
+	onGroupPhoto?(gid: string, att: Att | null): void;
 };
 
 const readUnread = (): Record<string, GroupUnread> => {
@@ -45,6 +48,8 @@ export class GroupsController {
 	records = $state.raw<GroupRecord[]>([]);
 	/** The open group's timeline: messages and system lines. */
 	timeline = $state.raw<GroupMessage[]>([]);
+	/** Group id whose `timeline` has finished loading from storage, or null while loading. */
+	loadedGid = $state<string | null>(null);
 	/** Newest message (not a system line) per group, for the chat list. */
 	last = $state.raw<Record<string, GroupMessage | undefined>>({});
 	/** Who is typing right now, per group (addresses). */
@@ -55,6 +60,7 @@ export class GroupsController {
 	/** Set by the host: the open chat (a gid or an address). */
 	open: string | null = null;
 	ready: Promise<void>;
+	private timelineSeq = 0;
 	private timers = new Map<string, ReturnType<typeof setTimeout>>();
 
 	constructor(private h: GroupHost) {
@@ -72,6 +78,7 @@ export class GroupsController {
 			// A group I left: its leave copies are on the wire; the record goes once they are out.
 			this.records = this.engine.list();
 			for (const rec of this.records) if (rec.status === 'left') this.tidy(rec.state.id);
+			if (this.open) await this.reloadTimeline();
 			await this.reloadLast();
 		});
 	}
@@ -106,9 +113,21 @@ export class GroupsController {
 		this.sharedNames = { ...this.sharedNames, ...names };
 	}
 
+	setOpen(gid: string | null): void {
+		if (this.open === gid) return;
+		this.open = gid;
+		this.timeline = [];
+		this.loadedGid = null;
+	}
+
 	async reloadTimeline(): Promise<void> {
+		const seq = ++this.timelineSeq;
 		const gid = this.open;
-		this.timeline = gid && this.get(gid) ? await this.engine.timeline(gid) : [];
+		const valid = !!(gid && this.get(gid));
+		const list = valid ? await this.engine.timeline(gid) : [];
+		if (seq !== this.timelineSeq || this.open !== gid) return;
+		this.timeline = list;
+		this.loadedGid = valid ? gid : null;
 	}
 
 	private persistUnread(): void {
@@ -141,6 +160,7 @@ export class GroupsController {
 		if (e.type === 'filtered') return;
 		if (e.type === 'typing') return this.setTyping(e.gid, e.from, e.on);
 		if (e.type === 'live') return this.setTyping(e.gid, e.from, e.text.length > 0);
+		if (e.type === 'photo') this.h.onGroupPhoto?.(e.gid, e.att);
 		if (e.type === 'message') {
 			if (e.message.name && !e.message.mine) this.sharedNames = { ...this.sharedNames, [e.message.from]: e.message.name };
 			if (!e.message.sys) {

@@ -15,6 +15,8 @@ export type RelayEvents = {
 	onSent(id: string): void;
 	/** Ephemeral frame (live typing). Never acknowledged, never stored. */
 	onLive?(frame: LiveIncoming): void;
+	/** Called once the relay has stored/acknowledged the watch token registration. */
+	onWatchOk?(): void;
 	onError(code: string, id?: string): void;
 };
 
@@ -52,6 +54,7 @@ export class RelayClient {
 	private lastFrameAt = 0;
 	private connectedAt = 0;
 	private listening = false;
+	private watchToken: string | null = null;
 	/** Set when an old relay refused an ephemeral frame (it does not know `eph`). */
 	private ephUnsupported = false;
 	private lastLiveAt = 0;
@@ -187,10 +190,22 @@ export class RelayClient {
 	}
 
 	/** Returns false when offline; the caller keeps the message pending. */
-	send(to: string, id: string, body: string): boolean {
+	send(to: string, id: string, body: string, silent = false): boolean {
 		if (!this.ready || !this.ws) return false;
-		this.ws.send(JSON.stringify({ t: 'send', to, id, body }));
+		this.ws.send(JSON.stringify({ t: 'send', to, id, body, ...(silent ? { silent: true } : {}) }));
 		return true;
+	}
+
+	/**
+	 * Registers (or revokes, when null) an opaque read-only watch token on the relay so the
+	 * Android foreground service can wake on incoming messages without ever touching identity keys.
+	 */
+	setWatchToken(token: string | null): void {
+		const prev = this.watchToken;
+		this.watchToken = token;
+		if (!this.ready || !this.ws) return;
+		if (token) this.ws.send(JSON.stringify({ t: 'watch_reg', token }));
+		else if (prev) this.ws.send(JSON.stringify({ t: 'watch_del', token: prev }));
 	}
 
 	/**
@@ -231,6 +246,10 @@ export class RelayClient {
 				this.pingTimer = setInterval(() => this.probe(ws, this.timing.pongMs), this.timing.pingMs);
 				this.events.onStatus('online');
 				this.events.onReady();
+				if (this.watchToken) ws.send(JSON.stringify({ t: 'watch_reg', token: this.watchToken }));
+				break;
+			case 'watch_ok':
+				if (this.watchToken) this.events.onWatchOk?.();
 				break;
 			case 'msg': {
 				if (frame.eph === true) {

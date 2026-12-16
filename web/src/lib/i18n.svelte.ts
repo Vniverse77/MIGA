@@ -572,7 +572,13 @@ const en = {
 	g_sys_banned: '{by} banned {who}',
 	g_sys_unbanned: '{by} unbanned {who}',
 	g_sys_renamed: '{by} renamed the group to "{name}"',
-	g_sys_admin: '{by} made {who} the admin'
+	g_sys_admin: '{by} made {who} the admin',
+	g_photo_change: 'Change photo',
+	g_photo_remove: 'Remove photo',
+	g_sys_photo: '{by} changed the group photo',
+	g_sys_photo_removed: '{by} removed the group photo',
+	date_today: 'Today',
+	date_yesterday: 'Yesterday'
 };
 
 export type MessageKey = keyof typeof en;
@@ -1146,7 +1152,13 @@ const tr: Dictionary = {
 	g_sys_banned: '{by}, {who} kişisini engelledi',
 	g_sys_unbanned: '{by}, {who} kişisinin engelini kaldırdı',
 	g_sys_renamed: '{by} grubun adını "{name}" yaptı',
-	g_sys_admin: '{by}, {who} kişisini yönetici yaptı'
+	g_sys_admin: '{by}, {who} kişisini yönetici yaptı',
+	g_photo_change: 'Fotoğrafı değiştir',
+	g_photo_remove: 'Fotoğrafı kaldır',
+	g_sys_photo: '{by} grup fotoğrafını değiştirdi',
+	g_sys_photo_removed: '{by} grup fotoğrafını kaldırdı',
+	date_today: 'Bugün',
+	date_yesterday: 'Dün'
 };
 
 // Turkmen: first draft, to be reviewed by a native speaker.
@@ -1719,7 +1731,13 @@ const tk: Dictionary = {
 	g_sys_banned: '{by} {who} agzany gadagan etdi',
 	g_sys_unbanned: '{by} {who} agzanyň gadaganlygyny aýyrdy',
 	g_sys_renamed: '{by} toparyň adyny "{name}" etdi',
-	g_sys_admin: '{by} {who} agzany dolandyryjy etdi'
+	g_sys_admin: '{by} {who} agzany dolandyryjy etdi',
+	g_photo_change: 'Suraty üýtget',
+	g_photo_remove: 'Suraty aýyr',
+	g_sys_photo: '{by} toparyň suratyny üýtgetdi',
+	g_sys_photo_removed: '{by} toparyň suratyny aýyrdy',
+	date_today: 'Şu gün',
+	date_yesterday: 'Düýn'
 };
 
 const ru: Dictionary = {
@@ -2291,7 +2309,13 @@ const ru: Dictionary = {
 	g_sys_banned: '{by} заблокировал {who}',
 	g_sys_unbanned: '{by} разблокировал {who}',
 	g_sys_renamed: '{by} переименовал группу в «{name}»',
-	g_sys_admin: '{by} назначил {who} администратором'
+	g_sys_admin: '{by} назначил {who} администратором',
+	g_photo_change: 'Сменить фото',
+	g_photo_remove: 'Удалить фото',
+	g_sys_photo: '{by} изменил фото группы',
+	g_sys_photo_removed: '{by} удалил фото группы',
+	date_today: 'Сегодня',
+	date_yesterday: 'Вчера'
 };
 
 const dictionaries = { en, tk, tr, ru } satisfies Record<string, Dictionary>;

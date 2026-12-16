@@ -120,14 +120,14 @@
 		gap: 0.4rem;
 		height: min(16rem, 38dvh);
 		padding: 0.6rem 1.25rem;
-		border-top: 0.5px solid var(--line);
+		border-top: 1px solid var(--line);
 		background: var(--panel);
 	}
 	.emoji-search {
 		flex: none;
 		width: 100%;
 		appearance: none;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: var(--bg);
 		color: var(--text);

@@ -15,9 +15,13 @@
 		me,
 		nameOf,
 		avSrc,
+		gavSrc,
+		hasPhoto = false,
 		muted,
 		addable,
 		onrename,
+		onphoto,
+		onremovephoto,
 		onmember,
 		onunban,
 		oninvite,
@@ -30,10 +34,14 @@
 		me: string;
 		nameOf: (address: string) => string;
 		avSrc: (address: string) => string;
+		gavSrc?: string;
+		hasPhoto?: boolean;
 		muted: boolean;
 		/** My contacts that could still be added (not members, not banned, not blocked). */
 		addable: Pick[];
 		onrename: (name: string) => Promise<void>;
+		onphoto?: (file: File) => Promise<void> | void;
+		onremovephoto?: () => Promise<void> | void;
 		onmember: (action: MemberAction, address: string) => Promise<void>;
 		onunban: (address: string) => Promise<void>;
 		oninvite: (address: string) => Promise<void>;
@@ -56,6 +64,7 @@
 	});
 	let adding = $state(false);
 	let busy = $state(false);
+	let photoInput = $state<HTMLInputElement | null>(null);
 	const full = $derived(st.members.length >= MAX_MEMBERS);
 	const nameChanged = $derived(name.trim() !== '' && name.trim().replace(/\s+/g, ' ') !== st.name);
 
@@ -92,7 +101,30 @@
 <Sheet title={t('g_settings')} {onclose} {busy}>
 	<div class="gs" data-group-settings>
 		<div class="top">
-			<img class="gav" src={groupAvatarUrl(st.id)} alt="" width="64" height="64" />
+			<div class="gav-wrap">
+				<img class="gav" class:px={!hasPhoto} src={gavSrc ?? groupAvatarUrl(st.id)} alt="" width="64" height="64" />
+				{#if live && onphoto}
+					<div class="gav-btns">
+						<button type="button" class="ic" data-group-photo-pick disabled={busy} title={t('g_photo_change')} aria-label={t('g_photo_change')} onclick={() => photoInput?.click()}><Icon name="camera" size={16} /></button>
+						{#if hasPhoto && onremovephoto}
+							<button type="button" class="ic danger" data-group-photo-remove disabled={busy} title={t('g_photo_remove')} aria-label={t('g_photo_remove')} onclick={() => run(async () => void (await onremovephoto()))}><Icon name="trash" size={16} /></button>
+						{/if}
+					</div>
+					<input
+						bind:this={photoInput}
+						class="hidden-file"
+						type="file"
+						accept="image/*"
+						tabindex="-1"
+						aria-hidden="true"
+						onchange={(e) => {
+							const f = e.currentTarget.files?.[0];
+							e.currentTarget.value = '';
+							if (f) void onphoto(f);
+						}}
+					/>
+				{/if}
+			</div>
 			{#if admin}
 				<form
 					class="rename"
@@ -186,13 +218,29 @@
 		align-items: center;
 		gap: 0.8rem;
 	}
+	.gav-wrap {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		flex: none;
+	}
+	.gav-btns {
+		display: flex;
+		align-items: center;
+	}
+	.hidden-file {
+		display: none;
+	}
 	.gav {
 		flex: none;
 		width: 64px;
 		height: 64px;
-		border-radius: 14px;
+		border-radius: 50%;
+		object-fit: cover;
+		border: 1px solid var(--line-strong);
+	}
+	.gav.px {
 		image-rendering: pixelated;
-		border: 0.5px solid var(--line-strong);
 	}
 	.gname {
 		color: var(--heading);
@@ -331,7 +379,7 @@
 		gap: 2px;
 		margin-top: 0.2rem;
 		padding-top: 0.4rem;
-		border-top: 0.5px solid var(--line);
+		border-top: 1px solid var(--line);
 	}
 	.hint {
 		margin: 0 0.5rem;

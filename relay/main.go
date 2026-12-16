@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -24,19 +25,24 @@ import (
 )
 
 const (
-	authPrefix    = "miga-auth-v0:"
-	maxBody       = 24000
-	maxFrameBytes = 32 << 10
-	maxQueue      = 1000
-	messageTTL    = 30 * 24 * time.Hour
-	idleTimeout   = 90 * time.Second
-	writeTimeout  = 5 * time.Second
-	rateWindow    = 10 * time.Second
-	rateLimit     = 30
-	ephLimit      = 10 // ephemeral frames per connection per second
+	authPrefix            = "miga-auth-v0:"
+	maxBody               = 24000
+	maxFrameBytes         = 32 << 10
+	maxQueue              = 1000
+	messageTTL            = 30 * 24 * time.Hour
+	watchTokenTTL         = 90 * 24 * time.Hour
+	maxWatchTokensPerUser = 16
+	idleTimeout           = 90 * time.Second
+	writeTimeout          = 5 * time.Second
+	rateWindow            = 10 * time.Second
+	rateLimit             = 30
+	ephLimit              = 10 // ephemeral frames per connection per second
 )
 
-var idPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var (
+	idPattern    = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	watchPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{32,128}$`)
+)
 
 type frame struct {
 	T     string `json:"t"`
@@ -52,7 +58,9 @@ type frame struct {
 	Found *bool  `json:"found,omitempty"`
 	// Eph marks an ephemeral frame (live typing): forwarded only to devices that are online right
 	// now, never queued or stored, never acknowledged.
-	Eph bool `json:"eph,omitempty"`
+	Eph    bool   `json:"eph,omitempty"`
+	Token  string `json:"token,omitempty"`
+	Silent bool   `json:"silent,omitempty"`
 }
 
 type server struct {
@@ -60,8 +68,9 @@ type server struct {
 	origins []string
 	g       *guard // per-IP and global limits; nil allows everything
 
-	mu      sync.RWMutex
-	clients map[string]map[*websocket.Conn]struct{}
+	mu       sync.RWMutex
+	clients  map[string]map[*websocket.Conn]struct{}
+	watchers map[string]map[*websocket.Conn]string // conn -> token_hash
 }
 
 func main() {
@@ -87,11 +96,21 @@ func main() {
 		body   TEXT NOT NULL,
 		ts     INTEGER NOT NULL,
 		PRIMARY KEY (rcpt, sender, id)
+	);
+	CREATE TABLE IF NOT EXISTS watch_tokens (
+		rcpt       TEXT NOT NULL,
+		token_hash TEXT NOT NULL,
+		ts         INTEGER NOT NULL,
+		PRIMARY KEY (rcpt, token_hash)
 	)`); err != nil {
 		log.Fatalf("create table: %v", err)
 	}
 
-	s := &server{db: db, clients: map[string]map[*websocket.Conn]struct{}{}}
+	s := &server{
+		db:       db,
+		clients:  map[string]map[*websocket.Conn]struct{}{},
+		watchers: map[string]map[*websocket.Conn]string{},
+	}
 	if o := os.Getenv("MIGA_ORIGINS"); o != "" {
 		s.origins = strings.Split(o, ",")
 	}
@@ -272,7 +291,15 @@ func (s *server) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var a frame
-	if read(ctx, c, &a, 15*time.Second) != nil || a.T != "auth" || !isAddr(a.Pub) {
+	if read(ctx, c, &a, 15*time.Second) != nil {
+		c.Close(websocket.StatusPolicyViolation, "auth expected")
+		return
+	}
+	if a.T == "watch" {
+		s.handleWatch(ctx, c, a)
+		return
+	}
+	if a.T != "auth" || !isAddr(a.Pub) {
 		c.Close(websocket.StatusPolicyViolation, "auth expected")
 		return
 	}
@@ -315,6 +342,22 @@ func (s *server) handleWS(w http.ResponseWriter, r *http.Request) {
 			if isAddr(f.From) && idPattern.MatchString(f.ID) {
 				s.db.Exec(`DELETE FROM messages WHERE rcpt=? AND sender=? AND id=?`, me, f.From, f.ID)
 			}
+		case "watch_reg":
+			if !watchPattern.MatchString(f.Token) {
+				send(c, frame{T: "error", Err: "bad_frame"})
+				continue
+			}
+			if err := s.registerWatchToken(me, f.Token); err != nil {
+				log.Printf("watch_reg: %v", err)
+				send(c, frame{T: "error", Err: "bad_frame"})
+				continue
+			}
+			send(c, frame{T: "watch_ok"})
+		case "watch_del":
+			if watchPattern.MatchString(f.Token) {
+				s.deleteWatchToken(me, f.Token)
+			}
+			send(c, frame{T: "watch_ok"})
 		case "unsend":
 			if now := time.Now(); now.Sub(windowStart) > rateWindow {
 				windowStart, sent = now, 0
@@ -406,9 +449,15 @@ func (s *server) accept(c *websocket.Conn, from, ip string, f frame) {
 	}
 
 	out := frame{T: "msg", From: from, ID: f.ID, Body: f.Body, TS: ts}
+	wake := frame{T: "wake", From: from, ID: f.ID, TS: ts}
 	s.mu.RLock()
 	for rc := range s.clients[f.To] {
 		go send(rc, out)
+	}
+	if !f.Silent {
+		for wc := range s.watchers[f.To] {
+			go send(wc, wake)
+		}
 	}
 	s.mu.RUnlock()
 }
@@ -471,6 +520,108 @@ func (s *server) unregister(addr string, c *websocket.Conn) {
 	}
 }
 
+func hashWatchToken(tok string) string {
+	sum := sha256.Sum256([]byte(tok))
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *server) registerWatchToken(rcpt, tok string) error {
+	h := hashWatchToken(tok)
+	now := time.Now().UnixMilli()
+	if _, err := s.db.Exec(
+		`INSERT INTO watch_tokens (rcpt, token_hash, ts) VALUES (?,?,?) ON CONFLICT(rcpt, token_hash) DO UPDATE SET ts=excluded.ts`,
+		rcpt, h, now,
+	); err != nil {
+		return err
+	}
+	_, _ = s.db.Exec(
+		`DELETE FROM watch_tokens WHERE rcpt=? AND token_hash NOT IN (SELECT token_hash FROM watch_tokens WHERE rcpt=? ORDER BY ts DESC LIMIT ?)`,
+		rcpt, rcpt, maxWatchTokensPerUser,
+	)
+	return nil
+}
+
+func (s *server) deleteWatchToken(rcpt, tok string) {
+	h := hashWatchToken(tok)
+	_, _ = s.db.Exec(`DELETE FROM watch_tokens WHERE rcpt=? AND token_hash=?`, rcpt, h)
+	s.mu.RLock()
+	var drop []*websocket.Conn
+	for wc, wh := range s.watchers[rcpt] {
+		if wh == h {
+			drop = append(drop, wc)
+		}
+	}
+	s.mu.RUnlock()
+	for _, wc := range drop {
+		go wc.Close(websocket.StatusNormalClosure, "revoked")
+	}
+}
+
+func (s *server) checkWatchToken(rcpt, tok string) (string, bool) {
+	if !isAddr(rcpt) || !watchPattern.MatchString(tok) {
+		return "", false
+	}
+	h := hashWatchToken(tok)
+	cutoff := time.Now().Add(-watchTokenTTL).UnixMilli()
+	var dummy int64
+	if err := s.db.QueryRow(`SELECT ts FROM watch_tokens WHERE rcpt=? AND token_hash=? AND ts >= ?`, rcpt, h, cutoff).Scan(&dummy); err != nil {
+		return "", false
+	}
+	_, _ = s.db.Exec(`UPDATE watch_tokens SET ts=? WHERE rcpt=? AND token_hash=?`, time.Now().UnixMilli(), rcpt, h)
+	return h, true
+}
+
+func (s *server) registerWatcher(addr string, c *websocket.Conn, tokenHash string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.watchers[addr] == nil {
+		s.watchers[addr] = map[*websocket.Conn]string{}
+	}
+	s.watchers[addr][c] = tokenHash
+}
+
+func (s *server) unregisterWatcher(addr string, c *websocket.Conn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.watchers[addr], c)
+	if len(s.watchers[addr]) == 0 {
+		delete(s.watchers, addr)
+	}
+}
+
+// handleWatch handles read-only wake subscriptions authenticated by an opaque watch token.
+// Watchers receive only {t:"wake", from, id, ts} (never bodies or queued messages) and cannot write or ack.
+func (s *server) handleWatch(ctx context.Context, c *websocket.Conn, a frame) {
+	addr := a.Pub
+	if addr == "" {
+		addr = a.From
+	}
+	tokHash, ok := s.checkWatchToken(addr, a.Token)
+	if !ok {
+		c.Close(websocket.StatusPolicyViolation, "bad watch token")
+		return
+	}
+	s.registerWatcher(addr, c, tokHash)
+	defer s.unregisterWatcher(addr, c)
+	if send(c, frame{T: "watch_ok"}) != nil {
+		return
+	}
+	for {
+		var f frame
+		if read(ctx, c, &f, idleTimeout) != nil {
+			return
+		}
+		switch f.T {
+		case "ping":
+			if send(c, frame{T: "pong"}) != nil {
+				return
+			}
+		default:
+			send(c, frame{T: "error", Err: "read_only"})
+		}
+	}
+}
+
 func (s *server) online(addr string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -495,6 +646,10 @@ func (s *server) purgeLoop() {
 		cutoff := time.Now().Add(-messageTTL).UnixMilli()
 		if _, err := s.db.Exec(`DELETE FROM messages WHERE ts < ?`, cutoff); err != nil {
 			log.Printf("purge: %v", err)
+		}
+		watchCutoff := time.Now().Add(-watchTokenTTL).UnixMilli()
+		if _, err := s.db.Exec(`DELETE FROM watch_tokens WHERE ts < ?`, watchCutoff); err != nil {
+			log.Printf("purge watch_tokens: %v", err)
 		}
 		s.refreshQueueTotal()
 		time.Sleep(time.Hour)

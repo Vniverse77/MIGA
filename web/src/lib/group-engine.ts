@@ -3,8 +3,8 @@
 // runs in the app and in tests with real relay clients and no browser. See docs/PROTOCOL.md, "Groups (v1)".
 import type { Att } from './attach';
 import { cleanAtt } from './attach';
-import { cleanReply, encryptGroup, encryptGroupLive, MAX_TEXT, randomId, type Identity, type Plain, type Reply } from './crypto';
-import { cleanGroupMessage, cleanGroupName, MAX_GONE, cleanMentions, cleanMsgIds, cleanRecord, GroupError, isGid, isMsgId, judgeState, newState, renamed, signState, sysId, systemLines, transferred, unbanned, wireId, withMember, withoutMember, type GroupMessage, type GroupRecord, type GroupState, type GroupSync } from './groups';
+import { cleanReply, editTime, encryptGroup, encryptGroupLive, isAddress, MAX_TEXT, randomId, type Identity, type Plain, type Reply } from './crypto';
+import { cleanGroupMessage, cleanGroupName, MAX_GONE, cleanMentions, cleanMsgIds, cleanRecord, GroupError, isGid, isMsgId, judgeState, newState, photoSysId, renamed, signState, sysId, systemLines, transferred, unbanned, wireId, withMember, withoutMember, type GroupMessage, type GroupRecord, type GroupState, type GroupSync, type SysLine } from './groups';
 import type { GroupStore, OutItem } from './group-store';
 import { afterSend, FAIL_AFTER_MS, nextStep, type Track } from './outbox';
 import type { Pow } from './pow';
@@ -13,7 +13,7 @@ import type { Contact } from './storage';
 
 export type GroupTransport = {
 	/** Queue a copy on the relay. False when offline (the engine keeps it and retries). */
-	send(to: string, id: string, body: string): boolean;
+	send(to: string, id: string, body: string, silent?: boolean): boolean;
 	/** Ephemeral frame, online members only, never queued. */
 	sendLive(to: string, body: string): boolean;
 	/** Optional: false while the relay connection is down, so nothing is sealed (sealing advances the send counter). */
@@ -43,6 +43,7 @@ export type GroupEvent =
 	| { type: 'filtered'; gid: string }
 	| { type: 'message'; gid: string; message: GroupMessage; notify: Notify }
 	| { type: 'edited' | 'deleted'; gid: string; ids: string[] }
+	| { type: 'photo'; gid: string; att: Att | null; by?: string }
 	| { type: 'typing'; gid: string; from: string; on: boolean }
 	| { type: 'live'; gid: string; from: string; text: string };
 
@@ -156,7 +157,9 @@ export class GroupEngine {
 		if (step !== 'send') return;
 		if (this.d.transport.ready && !this.d.transport.ready()) return;
 		const body = encryptGroup(this.d.me, item.to, item.wid, item.payload, item.pow);
-		if (this.d.transport.send(item.to, item.wid, body)) this.track.set(item.wid, afterSend(this.track.get(item.wid), now));
+		const p = item.payload as { group?: { op?: string }; g?: { t?: string } };
+		const notifyWorthy = p.g?.t === 'msg' || p.group?.op === 'invite';
+		if (this.d.transport.send(item.to, item.wid, body, !notifyWorthy)) this.track.set(item.wid, afterSend(this.track.get(item.wid), now));
 	}
 
 	private async fail(item: OutItem): Promise<void> {
@@ -211,6 +214,21 @@ export class GroupEngine {
 		return rec;
 	}
 
+	private async putPhotoSys(rec: GroupRecord, by: string, removed: boolean, ts: number): Promise<void> {
+		const gid = rec.state.id;
+		const id = photoSysId(gid, ts, by, removed);
+		if (rec.gone?.includes(id) || (await this.d.store.getMessage(gid, id))) return;
+		const line: SysLine = { k: removed ? 'photo_removed' : 'photo', by };
+		const msg: GroupMessage = { gid, id, from: by, mine: false, text: '', ts, sys: line };
+		await this.d.store.putMessage(msg);
+		this.onEvent({ type: 'message', gid, message: msg, notify: 'silent' });
+	}
+
+	private photoMeta(rec: GroupRecord): Record<string, unknown> {
+		if (!rec.photoTs) return {};
+		return { photoTs: rec.photoTs, ...(rec.photoAtt ? { photoAtt: rec.photoAtt } : {}) };
+	}
+
 	/** Signs `next`, stores it and sends it to its members and to `also` (removed addresses). */
 	private async publish(rec: GroupRecord, next: GroupState, op: string, also: string[] = [], pows: Record<string, Pow> = {}): Promise<GroupRecord> {
 		const sig = signState(this.d.me, next, rec.state.admin);
@@ -223,7 +241,7 @@ export class GroupEngine {
 			left: rec.left.filter((a) => next.members.includes(a))
 		};
 		await this.save(updated);
-		const payload = { group: { op, st: next, sig } };
+		const payload = { group: { op, st: next, sig, ...this.photoMeta(updated) } };
 		for (const to of [...next.members.filter((m) => m !== this.me), ...also]) {
 			await this.enqueue(to, next.id, payload, pows[to] ? { pow: pows[to] } : {});
 		}
@@ -435,6 +453,25 @@ export class GroupEngine {
 		});
 	}
 
+	/** Sets or removes the shared group photo. Any active member may change it (LWW by timestamp). */
+	setPhoto(gid: string, attInput: Att | null): Promise<void> {
+		return this.run(async () => {
+			const rec = this.activeOrThrow(gid);
+			const rawAtt = attInput ? cleanAtt({ ...attInput, del: undefined }, false) : null;
+			if (attInput && !rawAtt) throw new GroupError('bad_message');
+			const att = rawAtt ? { ...rawAtt, del: undefined } : null;
+			const ts = Math.max(this.now(), (rec.photoTs ?? 0) + 1);
+			const updated: GroupRecord = { ...rec, photoTs: ts };
+			if (att) updated.photoAtt = att;
+			else delete updated.photoAtt;
+			await this.putPhotoSys(updated, this.me, !att, ts);
+			await this.save(updated, false);
+			this.d.transport.syncAll({ k: 'gphoto', gid, att, ts, by: this.me });
+			await this.fanOut(updated, 'photo', { ...(att ? { att } : { off: true }), pts: ts });
+			this.onEvent({ type: 'photo', gid, att, by: this.me });
+		});
+	}
+
 	/** Delete for me: local only (also other devices), nothing is sent to the group. */
 	deleteForMe(gid: string, ids: string[]): Promise<void> {
 		return this.run(async () => {
@@ -522,7 +559,7 @@ export class GroupEngine {
 			} else await this.save(marked, false);
 		} else if (group.op === 'want') {
 			if (rec.state.admin === this.me && rec.status === 'active' && member) {
-				await this.enqueue(from, gid, { group: { op: 'update', st: rec.state, sig: rec.sig } });
+				await this.enqueue(from, gid, { group: { op: 'update', st: rec.state, sig: rec.sig, ...this.photoMeta(rec) } });
 			}
 		}
 	}
@@ -533,6 +570,9 @@ export class GroupEngine {
 		if (!verdict.ok) return;
 		const st = verdict.state;
 		const sig = group.sig as string;
+		const incomingPhotoTsRaw = Number(group.photoTs);
+		const incomingPhotoTs = Number.isFinite(incomingPhotoTsRaw) && incomingPhotoTsRaw > 0 ? editTime(incomingPhotoTsRaw, this.now()) : 0;
+		const incomingPhotoAtt = group.photoAtt ? (cleanAtt(group.photoAtt, false) ?? undefined) : undefined;
 		if (!st.members.includes(this.me)) {
 			// Removed or banned. An unknown group I was never in is not stored.
 			if (!known) return;
@@ -541,12 +581,17 @@ export class GroupEngine {
 		}
 		if (known) {
 			const back = known.status === 'removed' || known.status === 'banned' || known.status === 'left';
-			await this.save({
+			const newerPhoto = incomingPhotoTs > (known.photoTs ?? 0) && (group.photoAtt === undefined || !!incomingPhotoAtt);
+			const nextRec: GroupRecord = {
 				...known, state: st, sig, signer: known.state.admin,
 				status: back ? 'invited' : known.status,
 				accepted: known.accepted.filter((a) => st.members.includes(a)),
-				left: known.left.filter((a) => st.members.includes(a))
-			}, !viaSync);
+				left: known.left.filter((a) => st.members.includes(a)),
+				...(newerPhoto ? { photoTs: incomingPhotoTs, ...(incomingPhotoAtt ? { photoAtt: incomingPhotoAtt } : {}) } : {})
+			};
+			if (newerPhoto && !incomingPhotoAtt) delete nextRec.photoAtt;
+			await this.save(nextRec, !viaSync);
+			if (newerPhoto) this.onEvent({ type: 'photo', gid: st.id, att: incomingPhotoAtt ?? null });
 			return;
 		}
 		// A new invite. A stranger's goes through the same first-contact rules as a first message.
@@ -557,9 +602,11 @@ export class GroupEngine {
 		}
 		const rec: GroupRecord = {
 			state: st, sig, signer: st.admin, status: 'invited', accepted: [st.admin], left: [], since: this.now(),
+			...(incomingPhotoTs ? { photoTs: incomingPhotoTs, ...(incomingPhotoAtt ? { photoAtt: incomingPhotoAtt } : {}) } : {}),
 			...(verdictReq !== 'contact' ? { request: true } : {}), ...(verdictReq === 'unverified' ? { unverified: true } : {})
 		};
 		await this.save(rec, !viaSync);
+		if (incomingPhotoAtt) this.onEvent({ type: 'photo', gid: st.id, att: incomingPhotoAtt });
 		if (rec.request) this.onEvent({ type: 'request', gid: st.id });
 	}
 
@@ -613,6 +660,20 @@ export class GroupEngine {
 				this.d.transport.syncAll({ k: 'gdel', gid, ids: gone });
 				this.onEvent({ type: 'deleted', gid, ids: gone });
 			}
+		} else if (g.t === 'photo') {
+			const off = g.off === true;
+			const att = off ? null : cleanAtt(g.att, false);
+			if (!off && !att) return;
+			const ptsRaw = typeof g.pts === 'number' && Number.isFinite(g.pts) && g.pts > 0 ? g.pts : ts;
+			const pts = editTime(ptsRaw, this.now());
+			if (pts <= (rec.photoTs ?? 0)) return;
+			const updated: GroupRecord = { ...rec, photoTs: pts };
+			if (att) updated.photoAtt = { ...att, del: undefined };
+			else delete updated.photoAtt;
+			await this.putPhotoSys(updated, from, off, pts);
+			await this.save(updated, false);
+			this.d.transport.syncAll({ k: 'gphoto', gid, att: updated.photoAtt ?? null, ts: pts, by: from });
+			this.onEvent({ type: 'photo', gid, att: updated.photoAtt ?? null, by: from });
 		}
 	}
 
@@ -648,20 +709,37 @@ export class GroupEngine {
 				if (rec.state.epoch > known.state.epoch) {
 					// A newer state must chain from the admin this device already knows (own device: sender check skipped).
 					if (!judgeState(known, { st: rec.state, sig: rec.sig }, this.me, true).ok) return;
-					return void (await this.save({ ...rec, muted: known.muted ?? rec.muted }, false));
+					const keepKnownPhoto = (known.photoTs ?? 0) > (rec.photoTs ?? 0);
+					const nextRec: GroupRecord = {
+						...rec,
+						muted: known.muted ?? rec.muted,
+						...(keepKnownPhoto ? { photoTs: known.photoTs, ...(known.photoAtt ? { photoAtt: known.photoAtt } : {}) } : {})
+					};
+					if (keepKnownPhoto && !known.photoAtt) delete nextRec.photoAtt;
+					await this.save(nextRec, false);
+					if (!keepKnownPhoto && rec.photoAtt?.hash !== known.photoAtt?.hash) {
+						this.onEvent({ type: 'photo', gid: rec.state.id, att: rec.photoAtt ?? null });
+					}
+					return;
 				}
 				if (rec.state.epoch < known.state.epoch) return;
 				// Same state: merge the local facts. A way out (left/removed) and "active" win over "invited".
 				const rank = { invited: 0, active: 1, removed: 2, banned: 2, left: 2 } as const;
 				const status = rank[rec.status] > rank[known.status] ? rec.status : known.status;
+				const newerPhoto = (rec.photoTs ?? 0) > (known.photoTs ?? 0);
 				const merged: GroupRecord = {
 					...known, status,
 					accepted: [...new Set([...known.accepted, ...rec.accepted])].sort(),
 					left: [...new Set([...known.left, ...rec.left])].sort(),
-					...(rec.muted !== undefined || known.muted ? { muted: rec.muted } : {})
+					...(rec.muted !== undefined || known.muted ? { muted: rec.muted } : {}),
+					...(newerPhoto ? { photoTs: rec.photoTs, ...(rec.photoAtt ? { photoAtt: rec.photoAtt } : {}) } : {})
 				};
+				if (newerPhoto && !rec.photoAtt) delete merged.photoAtt;
 				if (merged.status !== 'invited') { delete merged.request; delete merged.unverified; }
-				if (JSON.stringify(merged) !== JSON.stringify(known)) await this.save(merged, false);
+				if (JSON.stringify(merged) !== JSON.stringify(known)) {
+					await this.save(merged, false);
+					if (newerPhoto) this.onEvent({ type: 'photo', gid: merged.state.id, att: merged.photoAtt ?? null });
+				}
 			} else if (m.k === 'gmsg') {
 				const rec = this.groups.get(String(m.gid));
 				if (!rec) return;
@@ -689,6 +767,21 @@ export class GroupEngine {
 				if (!isGid(m.gid) || !isMsgId(m.id) || typeof m.text !== 'string') return;
 				const have = await this.d.store.getMessage(m.gid, m.id);
 				if (have) await this.applyEdit(m.gid, m.id, have.from, m.text.trim().slice(0, MAX_TEXT), Number(m.ts) || this.now(), false);
+			} else if (m.k === 'gphoto') {
+				if (!isGid(m.gid)) return;
+				const rec = this.groups.get(m.gid);
+				if (!rec || (rec.status !== 'active' && rec.status !== 'invited')) return;
+				const att = m.att === null ? null : cleanAtt(m.att, false);
+				if (m.att !== null && !att) return;
+				const pts = editTime(Number(m.ts) || this.now(), this.now());
+				if (pts <= (rec.photoTs ?? 0)) return;
+				const by = typeof m.by === 'string' && isAddress(m.by) ? m.by : this.me;
+				const updated: GroupRecord = { ...rec, photoTs: pts };
+				if (att) updated.photoAtt = { ...att, del: undefined };
+				else delete updated.photoAtt;
+				await this.putPhotoSys(updated, by, !att, pts);
+				await this.save(updated, false);
+				this.onEvent({ type: 'photo', gid: m.gid, att: updated.photoAtt ?? null, by });
 			}
 		});
 	}

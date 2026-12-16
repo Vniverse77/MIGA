@@ -72,7 +72,7 @@
 		display: grid;
 		max-height: 80dvh;
 		padding-bottom: env(safe-area-inset-bottom);
-		border-top: 0.5px solid var(--line-strong);
+		border-top: 1px solid var(--line-strong);
 		border-radius: 12px 12px 0 0;
 		background: var(--panel);
 		color: var(--text);

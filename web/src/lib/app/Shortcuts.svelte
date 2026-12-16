@@ -158,7 +158,7 @@
 		max-height: 70vh;
 		display: flex;
 		flex-direction: column;
-		border: 0.5px solid var(--line);
+		border: 1px solid var(--line);
 		border-radius: var(--radius-lg);
 		background: var(--panel);
 		color: var(--text);
@@ -169,7 +169,7 @@
 		align-items: center;
 		gap: 0.6rem;
 		padding: 0.7rem 0.9rem;
-		border-bottom: 0.5px solid var(--line);
+		border-bottom: 1px solid var(--line);
 		color: var(--muted);
 	}
 	.kb-head input {
@@ -242,7 +242,7 @@
 		place-items: center;
 		width: 1.8rem;
 		height: 1.8rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		font-size: 0.8rem;
 		color: var(--link);
@@ -276,7 +276,7 @@
 	}
 	.kb-foot {
 		padding: 0.5rem 0.9rem;
-		border-top: 0.5px solid var(--line);
+		border-top: 1px solid var(--line);
 		color: var(--muted);
 		font-size: 0.72rem;
 	}
@@ -290,7 +290,7 @@
 		align-items: center;
 		gap: 1rem;
 		padding: 0.5rem 0;
-		border-bottom: 0.5px solid var(--line);
+		border-bottom: 1px solid var(--line);
 	}
 	.kb-rows > div:last-child {
 		border-bottom: 0;
@@ -313,7 +313,7 @@
 		display: inline-block;
 		min-width: 1.5rem;
 		padding: 0.1rem 0.4rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: var(--bg);
 		color: var(--heading);

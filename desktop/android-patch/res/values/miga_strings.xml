@@ -5,4 +5,5 @@
     <string name="miga_channel_service">Background connection</string>
     <string name="miga_channel_service_desc">Quiet notification shown while MIGA stays connected in the background. You can hide it here; messages still arrive.</string>
     <string name="miga_channel_messages">Messages</string>
+    <string name="miga_new_message">New message</string>
 </resources>

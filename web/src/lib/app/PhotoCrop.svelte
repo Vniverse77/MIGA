@@ -100,7 +100,7 @@
 		justify-self: center;
 		width: min(15rem, 100%);
 		aspect-ratio: 1;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: 50%;
 		background: var(--panel);
 		cursor: grab;
@@ -131,7 +131,7 @@
 		width: 2.8rem;
 		height: 2.4rem;
 		padding: 0;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: transparent;
 		color: var(--link);

@@ -234,7 +234,7 @@
 	.or::after {
 		content: '';
 		flex: 1;
-		height: 0.5px;
+		height: 1px;
 		background: var(--line-strong);
 	}
 	.field {
@@ -248,7 +248,7 @@
 	textarea {
 		width: 100%;
 		padding: 0.55rem 0.7rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: var(--bg);
 		color: var(--text);
@@ -271,7 +271,7 @@
 		align-items: center;
 		gap: 0.7rem;
 		padding: 0.65rem 0.75rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius-lg);
 		background: var(--bg);
 	}

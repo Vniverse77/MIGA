@@ -31,10 +31,11 @@ func testServer(t *testing.T) (*server, string) {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { db.Close() })
-	if _, err := db.Exec(`CREATE TABLE messages (rcpt TEXT NOT NULL, sender TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (rcpt, sender, id))`); err != nil {
+	if _, err := db.Exec(`CREATE TABLE messages (rcpt TEXT NOT NULL, sender TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (rcpt, sender, id));
+	CREATE TABLE watch_tokens (rcpt TEXT NOT NULL, token_hash TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (rcpt, token_hash))`); err != nil {
 		t.Fatal(err)
 	}
-	s := &server{db: db, clients: map[string]map[*websocket.Conn]struct{}{}}
+	s := &server{db: db, clients: map[string]map[*websocket.Conn]struct{}{}, watchers: map[string]map[*websocket.Conn]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", s.handleWS)
 	ts := httptest.NewServer(mux)
@@ -270,5 +271,118 @@ func TestNoDirectoryListing(t *testing.T) {
 		if rec.Code != want {
 			t.Fatalf("%s: %d, want %d (%s)", path, rec.Code, want, rec.Body.String())
 		}
+	}
+}
+
+func TestWatchNotificationsReadOnlyAndSilent(t *testing.T) {
+	_, url := testServer(t)
+	alice := dial(t, url)
+	bob := dial(t, url)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tok := strings.Repeat("a", 48)
+	if err := wsjson.Write(ctx, bob.c, frame{T: "watch_reg", Token: tok}); err != nil {
+		t.Fatal(err)
+	}
+	var ack frame
+	if err := wsjson.Read(ctx, bob.c, &ack); err != nil || ack.T != "watch_ok" {
+		t.Fatalf("watch_reg ack = %+v, err = %v", ack, err)
+	}
+
+	// Unregistered token must be rejected.
+	badConn, _, err := websocket.Dial(ctx, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer badConn.CloseNow()
+	var chBad frame
+	if err := wsjson.Read(ctx, badConn, &chBad); err != nil {
+		t.Fatal(err)
+	}
+	_ = wsjson.Write(ctx, badConn, frame{T: "watch", Pub: bob.addr, Token: strings.Repeat("b", 48)})
+	var badResp frame
+	if err := wsjson.Read(ctx, badConn, &badResp); err == nil {
+		t.Fatalf("expected close for bad token, got %+v", badResp)
+	}
+
+	// Registered token succeeds and does NOT dump existing queued messages.
+	wConn, _, err := websocket.Dial(ctx, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wConn.CloseNow()
+	var chW frame
+	if err := wsjson.Read(ctx, wConn, &chW); err != nil {
+		t.Fatal(err)
+	}
+	if err := wsjson.Write(ctx, wConn, frame{T: "watch", Pub: bob.addr, Token: tok}); err != nil {
+		t.Fatal(err)
+	}
+	var wOk frame
+	if err := wsjson.Read(ctx, wConn, &wOk); err != nil || wOk.T != "watch_ok" {
+		t.Fatalf("watch connect = %+v, err = %v", wOk, err)
+	}
+
+	// Watcher is strictly read-only: ping works, send/ack fail with read_only.
+	if err := wsjson.Write(ctx, wConn, frame{T: "ping"}); err != nil {
+		t.Fatal(err)
+	}
+	var pong frame
+	if err := wsjson.Read(ctx, wConn, &pong); err != nil || pong.T != "pong" {
+		t.Fatalf("watch ping = %+v, err = %v", pong, err)
+	}
+	if err := wsjson.Write(ctx, wConn, frame{T: "send", To: alice.addr, ID: "x1", Body: "nope"}); err != nil {
+		t.Fatal(err)
+	}
+	var ro frame
+	if err := wsjson.Read(ctx, wConn, &ro); err != nil || ro.Err != "read_only" {
+		t.Fatalf("expected read_only error, got %+v, err = %v", ro, err)
+	}
+
+	// Silent control message does NOT produce a wake frame; normal message produces {t:"wake", body:""}.
+	if err := wsjson.Write(ctx, alice.c, frame{T: "send", To: bob.addr, ID: "ctl-1", Body: "secret-ctl", Silent: true}); err != nil {
+		t.Fatal(err)
+	}
+	var sentCtl frame
+	if err := wsjson.Read(ctx, alice.c, &sentCtl); err != nil || sentCtl.T != "sent" {
+		t.Fatalf("alice sent ctl = %+v, err = %v", sentCtl, err)
+	}
+	if err := wsjson.Write(ctx, alice.c, frame{T: "send", To: bob.addr, ID: "msg-1", Body: "secret-cipher"}); err != nil {
+		t.Fatal(err)
+	}
+	var sentMsg frame
+	if err := wsjson.Read(ctx, alice.c, &sentMsg); err != nil || sentMsg.T != "sent" {
+		t.Fatalf("alice sent msg = %+v, err = %v", sentMsg, err)
+	}
+
+	var wake frame
+	if err := wsjson.Read(ctx, wConn, &wake); err != nil {
+		t.Fatal(err)
+	}
+	if wake.T != "wake" || wake.ID != "msg-1" || wake.From != alice.addr || wake.Body != "" {
+		t.Fatalf("unexpected wake frame: %+v", wake)
+	}
+
+	// Revocation with watch_del immediately closes the active watcher and prevents reconnect.
+	if err := wsjson.Write(ctx, bob.c, frame{T: "watch_del", Token: tok}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		var delOk frame
+		if err := wsjson.Read(ctx, bob.c, &delOk); err != nil {
+			t.Fatalf("watch_del err = %v", err)
+		}
+		if delOk.T == "msg" {
+			continue
+		}
+		if delOk.T != "watch_ok" {
+			t.Fatalf("watch_del = %+v", delOk)
+		}
+		break
+	}
+	var closedRead frame
+	if err := wsjson.Read(ctx, wConn, &closedRead); err == nil {
+		t.Fatalf("expected active watcher to close after watch_del, got %+v", closedRead)
 	}
 }

@@ -61,7 +61,7 @@
 		gap: 0.65rem;
 		margin: 0 0 0.6rem;
 		padding: 0.6rem 0.6rem 0.6rem 0.75rem;
-		border: 0.5px solid var(--danger);
+		border: 1px solid var(--danger);
 		border-radius: var(--radius-lg);
 		background: color-mix(in srgb, var(--danger) 8%, var(--panel));
 	}
@@ -101,7 +101,7 @@
 		margin-left: auto;
 		min-height: 2.25rem;
 		padding: 0 0.75rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: transparent;
 		color: var(--link);

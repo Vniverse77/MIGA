@@ -177,7 +177,7 @@
 		width: 8rem;
 		height: 8rem;
 		border-radius: 1.75rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		background: var(--panel);
 	}
 	.name {
@@ -218,10 +218,10 @@
 	.tabs {
 		display: flex;
 		gap: 1.75rem;
-		border-bottom: 0.5px solid var(--line);
+		border-bottom: 1px solid var(--line);
 	}
 	.tabs button {
-		margin-bottom: -0.5px;
+		margin-bottom: -1px;
 		padding: 0.6rem 0;
 		min-height: 2.75rem;
 		border: 0;
@@ -256,7 +256,7 @@
 		grid-template-columns: minmax(0, 1fr);
 		gap: 0.8rem;
 		padding: 1.25rem;
-		border: 0.5px solid var(--line);
+		border: 1px solid var(--line);
 		border-radius: var(--radius-lg);
 		background: var(--panel);
 	}
@@ -295,7 +295,7 @@
 	.arch {
 		margin-left: auto;
 		padding: 0.15rem 0.6rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		color: var(--muted);
 		font-size: 0.75rem;
@@ -316,7 +316,7 @@
 		gap: 0.6rem;
 		margin-top: 0.6rem;
 		padding-top: 1rem;
-		border-top: 0.5px solid var(--line);
+		border-top: 1px solid var(--line);
 	}
 	.sub .note {
 		margin: 0;
@@ -329,7 +329,7 @@
 		width: 100%;
 		min-height: 2.9rem;
 		padding: 0.6rem 1.25rem;
-		border: 0.5px solid var(--accent);
+		border: 1px solid var(--accent);
 		border-radius: var(--radius);
 		font-weight: 500;
 		text-decoration: none;
@@ -366,7 +366,7 @@
 		flex: 1;
 		min-width: 0;
 		padding: 0.75rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: var(--bg);
 		overflow-x: auto;

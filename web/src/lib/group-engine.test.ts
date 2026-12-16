@@ -675,3 +675,52 @@ Deno.test('nothing is sealed while the relay is down (the send counter does not 
 	assertEquals(net.queue.length, before);
 	assertEquals(a.engine.sendTyping([...a.engine.list()][0].state.id, true), 0);
 });
+
+const samplePhoto = (seed: string) => ({
+	blob: seed.repeat(32).slice(0, 32),
+	key: seed.repeat(64).slice(0, 64),
+	nonce: seed.repeat(48).slice(0, 48),
+	hash: seed.repeat(64).slice(0, 64),
+	mime: 'image/webp',
+	size: 1024,
+	w: 256,
+	h: 256,
+	thumb: ''
+});
+
+Deno.test('group photo: any active member can change/remove, non-members cannot, LWW resolves conflicts and invite carries photo', async () => {
+	const { net, cs, admin, rest, gid } = await makeGroup(3);
+	const [b, c] = rest;
+	const p1 = samplePhoto('1');
+	// Non-admin active member `b` sets the group photo.
+	await b.engine.setPhoto(gid, p1);
+	await net.pump();
+	assertEquals(admin.engine.get(gid)?.photoAtt?.hash, p1.hash);
+	assertEquals(c.engine.get(gid)?.photoAtt?.hash, p1.hash);
+	assert((await c.engine.timeline(gid)).some((m) => m.sys?.k === 'photo' && m.sys.by === b.address));
+	// A stale earlier photo frame from `c` is ignored by LWW.
+	const oldTs = (admin.engine.get(gid)?.photoTs ?? 0) - 10;
+	const stale = encryptGroup(c.id, admin.address, { g: { gid, epoch: 1, t: 'photo', att: samplePhoto('2'), pts: oldTs } });
+	await admin.engine.handle(c.address, decrypt(admin.id, c.address, stale)!, oldTs);
+	assertEquals(admin.engine.get(gid)?.photoAtt?.hash, p1.hash);
+	// Inviting a 4th member carries current `photoAtt`.
+	const d = net.client('Test Delta');
+	d.know(admin);
+	await admin.engine.invite(gid, d.address);
+	await net.pump();
+	assertEquals(d.engine.get(gid)?.photoAtt?.hash, p1.hash);
+	// Removing photo clears `photoAtt` while keeping `photoTs`, and non-member rejection works.
+	await c.engine.setPhoto(gid, null);
+	await net.pump();
+	assertEquals(admin.engine.get(gid)?.photoAtt, undefined);
+	assert((admin.engine.get(gid)?.photoTs ?? 0) > 0);
+	assert((await b.engine.timeline(gid)).some((m) => m.sys?.k === 'photo_removed' && m.sys.by === c.address));
+	assertEquals(await codeOf(d.engine.setPhoto(gid, samplePhoto('3'))), 'not_active');
+	// Linked-device sync `gphoto` updates a sibling device cleanly.
+	const photoSync = admin.syncOut.findLast((s) => s.k === 'gphoto');
+	assert(photoSync);
+	const sibling = net.client('Sibling', admin.id);
+	await sibling.engine.applySync({ k: 'grp', rec: { ...admin.engine.get(gid)!, photoAtt: p1, photoTs: (admin.engine.get(gid)?.photoTs ?? 1) - 1 } });
+	await sibling.engine.applySync(photoSync);
+	assertEquals(sibling.engine.get(gid)?.photoAtt, undefined);
+});

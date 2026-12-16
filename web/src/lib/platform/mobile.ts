@@ -11,6 +11,7 @@ import {
 	type NotifyPermission,
 	type BackupTarget,
 	type Platform,
+	type WatchBridge,
 	BackupWriteError
 } from './types';
 import { browserDownload } from './download';
@@ -37,6 +38,11 @@ type Native = {
 	readBackup?(uri: string): string;
 	checkBackup?(uri: string): string;
 	forgetBackup?(uri: string): void;
+	// Closed-app read-only watch bridge (MainActivity.kt).
+	configureWatch?(url: string, address: string, token: string): void;
+	clearWatch?(): void;
+	markHandled?(id: string): void;
+	consumePendingTap?(): string;
 };
 // MainActivity.kt registers this object; it is absent in a plain browser.
 const native = () => (window as unknown as { MigaNative?: Native }).MigaNative;
@@ -66,13 +72,15 @@ function saveFile(name: string, data: Uint8Array, mime: string): Promise<'saved'
 // web view. The page still decides when to notify, so privacy settings and mute apply unchanged. A tap comes back
 // through window.__migaTap(tag) and runs the click handler of the latest notification with that tag.
 const taps = new Map<string, () => void>();
+let fallbackTap: ((tag: string) => void) | null = null;
 let asking: ((p: NotifyPermission) => void) | null = null;
 if (typeof window !== 'undefined') {
 	const w = window as unknown as { __migaTap?: (tag: string) => void; __migaPerm?: (p: string) => void };
 	w.__migaTap = (tag) => {
 		const run = taps.get(tag);
 		taps.delete(tag);
-		run?.();
+		if (run) run();
+		else fallbackTap?.(tag);
 	};
 	w.__migaPerm = (p) => {
 		const done = asking;
@@ -192,8 +200,19 @@ const nativeBackupTarget: BackupTarget = {
 };
 const hasNativeBackup = (): boolean => typeof window !== 'undefined' && !!native()?.pickBackupFile;
 
+const watchBridge: WatchBridge = {
+	configure: (cfg) => native()?.configureWatch?.(cfg.url, cfg.address, cfg.token),
+	clear: () => native()?.clearWatch?.(),
+	markHandled: (id) => native()?.markHandled?.(id),
+	consumePendingTap: () => native()?.consumePendingTap?.() || null,
+	onFallbackTap: (cb) => {
+		fallbackTap = cb;
+	}
+};
+
 export const platform: Platform = {
 	background,
+	watch: watchBridge,
 	linkPreview,
 	target: 'mobile',
 	label: 'beta',

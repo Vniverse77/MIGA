@@ -27,3 +27,17 @@ Deno.test('a bad photo in a backup is dropped, not trusted', () => {
 	assert.equal(cleanBackup({ v: 1, created: 1, secret, photo: { type: 'text/html', data: 'QUJD' } }).photo, undefined);
 	assert.equal(cleanBackup({ v: 1, created: 1, secret, photo: { type: 'image/png', data: '<script>' } }).photo, undefined);
 });
+
+Deno.test('groupPhotos round-trip when matching a backed-up group and drop invalid/orphaned entries', async () => {
+	const { newState, signState } = await import('./groups.ts');
+	const st = { ...newState(id.address, 'Team', 1, 'a'.repeat(32)), epoch: 1 };
+	const rec = { state: st, sig: signState(id, st), signer: id.address, status: 'active' as const, accepted: [id.address], left: [], since: 1 };
+	const gid = st.id;
+	const orphanGid = 'b'.repeat(32);
+	const data = { ...base, groups: [rec], groupChats: {}, groupPhotos: { [gid]: { type: 'image/webp', data: 'QUJDRA==' }, [orphanGid]: { type: 'image/webp', data: 'QUJDRA==' } } };
+	const bytes = await encodeBackup(buildBackup(id, data, { extras: true, history: false }), 'correct horse battery');
+	const back = await decodeBackup(bytes, 'correct horse battery');
+	assert.deepEqual(back.groupPhotos, { [gid]: { type: 'image/webp', data: 'QUJDRA==' } });
+	const bad = cleanBackup({ v: 1, created: 1, secret, groups: [rec], groupPhotos: { [gid]: { type: 'image/svg+xml', data: 'QUJD' } } });
+	assert.equal(bad.groupPhotos, undefined);
+});

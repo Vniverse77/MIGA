@@ -116,7 +116,7 @@
 		width: 100%;
 		max-width: 30rem;
 		padding: 1.75rem;
-		border: 0.5px solid var(--line);
+		border: 1px solid var(--line);
 		border-radius: var(--radius-lg);
 		background: var(--panel);
 	}
@@ -193,7 +193,7 @@
 		align-items: flex-start;
 		margin: 0;
 		padding: 0.6rem 0.7rem;
-		border: 0.5px solid var(--line);
+		border: 1px solid var(--line);
 		border-radius: var(--radius);
 		color: var(--muted);
 		font-size: var(--fs-small);
@@ -210,7 +210,7 @@
 	button {
 		min-height: 2.75rem;
 		padding: 0.7rem 1rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: transparent;
 		color: var(--link);

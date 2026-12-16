@@ -26,7 +26,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { GroupError, MAX_MEMBERS, type GroupMessage, type GroupRecord, type SysLine } from '../groups';
 	import type { Notify } from '../group-engine';
 	import { canWrite, filterCandidates, insertMention, memberColor, mentionParts, mentionQuery, parseMentions, pickableContacts, rowPreview, type MemberAction } from '../group-ui';
-	import { PHOTO_SIZE, hashBytes, clearOwnPhoto, clearPeerPhoto, loadOwnPhoto, loadPeerPhoto, loadPhotoSent, openImage, saveOwnPhoto, savePeerPhoto, savePhotoSent, type OwnPhoto } from '../photo';
+	import { PHOTO_SIZE, hashBytes, clearGroupPhoto, clearOwnPhoto, clearPeerPhoto, loadGroupPhoto, loadOwnPhoto, loadPeerPhoto, loadPhotoSent, openImage, saveGroupPhoto, saveOwnPhoto, savePeerPhoto, savePhotoSent, type OwnPhoto } from '../photo';
 	import Scanner from './Scanner.svelte';
 	import { GLOBAL_LIMIT, messageKey, searchAll, searchMessages, segments, snippet } from '../search';
 	import { appUrl, type Scanned } from '../qr';
@@ -36,7 +36,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import LinkCard from './LinkCard.svelte';
 	import { eraseWireState, exportNegotiated, importNegotiated, localWireStore, setWireStore } from '../wire';
 	import { VERSION_LABEL, VERSION_TITLE } from '../version';
-	import { onMount, tick, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 
 	// Envelope v1 state (send counter, replay window, negotiation) lives in localStorage, one key per peer.
 	// Only in the browser: the desktop/mobile build prerenders this component once at build time (no localStorage there).
@@ -752,7 +752,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			// Image viewer: both bars black. First-run screen (no header): the top bar takes the page colour.
 			const light = document.documentElement.dataset.theme === 'light';
 			const page = hexOf(getComputedStyle(document.body).backgroundColor);
-			platform.setChrome(viewer ? '#08080a' : ready && !identity && page ? page : light ? '#f4f2ea' : '#191b1f', viewer ? false : light);
+			platform.setChrome(viewer ? '#08080a' : ready && !identity && page ? page : light ? '#ffffff' : '#17181b', viewer ? false : light);
 		}
 		if (!platform.setBottom) return;
 		tick().then(() => {
@@ -988,7 +988,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 		gc = new GroupsController({
 			me,
-			send: (to, id, body) => relay?.send(to, id, body) ?? false,
+			send: (to, id, body, silent) => relay?.send(to, id, body, silent) ?? false,
 			sendLive: (to, body) => relay?.sendLive(to, body) ?? false,
 			ready: () => relay?.isReady ?? false,
 			syncAll: (m) => syncAll(m),
@@ -998,7 +998,31 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			ownName: () => sharedName,
 			viewing: (gid) => view === 'chat' && active === gid && visible,
 			announce: (rec, m, notify) => announceGroup(rec, m, notify),
-			invited: () => noteRequest()
+			invited: () => noteRequest(),
+			onGroupPhoto: (gid, att) => void takeGroupPhoto(gid, att)
+		});
+		const handleWakeTag = (tag: string) => {
+			if (tag === 'requests') {
+				view = 'requests';
+				menuOpen = false;
+				return;
+			}
+			if (tag.startsWith('chat-')) {
+				const peer = tag.slice(5);
+				if (contacts.some((c) => c.address === peer && !c.request) || gc?.get(peer)) {
+					openChat(peer);
+				} else if (gc) {
+					void gc.ready.then(() => {
+						if (gc?.get(peer)) openChat(peer);
+					});
+				}
+			}
+		};
+		platform.watch?.onFallbackTap?.(handleWakeTag);
+		void gc.ready.then(() => {
+			void syncGroupPhotos();
+			const pendingTap = platform.watch?.consumePendingTap();
+			if (pendingTap) handleWakeTag(pendingTap);
 		});
 
 		relay = new RelayClient(relayUrl(), me, {
@@ -1192,6 +1216,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 							// After the commit: the peer is now known to speak e1, so the resend goes out as v1.
 							if (resendAfterCommit) resendUnreceipted(me, m.from);
 						}
+						if (ok) platform.watch?.markHandled(m.id);
 						// Stored: tell the sender (also for a re-delivery, in case the first receipt was lost).
 						if (ok && receiptAfterStore) queueAck(m.from, m.id);
 						return ok;
@@ -1221,8 +1246,29 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				}
 				if (id) setMessageState(id, 'failed');
 				notice = t('n_relay_rejected', { code });
+			},
+			onWatchOk: () => {
+				if (!watchToken) return;
+				platform.watch?.configure({ url: relayUrl(), address: me.address, token: watchToken });
 			}
 		});
+		let watchToken = '';
+		if (platform.watch) {
+			try {
+				watchToken = localStorage.getItem('miga.watchToken') ?? '';
+			} catch {
+				// Storage may be blocked; ephemeral session token still registers.
+			}
+			if (!/^[0-9a-f]{64}$/.test(watchToken)) {
+				watchToken = randomId() + randomId();
+				try {
+					localStorage.setItem('miga.watchToken', watchToken);
+				} catch {
+					// Best-effort persistence.
+				}
+			}
+			relay.setWatchToken(watchToken);
+		}
 		relay.connect();
 
 		deviceRelay = new RelayClient(relayUrl(), device, {
@@ -1248,7 +1294,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	function pumpOutbox(): void {
 		const next = outbox[0];
-		if (next && deviceRelay?.send(next.to, next.id, next.body)) outbox.shift();
+		if (next && deviceRelay?.send(next.to, next.id, next.body, true)) outbox.shift();
 	}
 
 	function syncSend(to: string, message: SyncMessage): void {
@@ -1341,6 +1387,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			case 'gmsg':
 			case 'gdel':
 			case 'gedit':
+			case 'gphoto':
 				void gc?.applySync(message);
 				break;
 			case 'hxq': {
@@ -1483,6 +1530,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			}
 			case 'bye': {
 				if (message.address === device.address) {
+					relay?.setWatchToken(null);
+					platform.watch?.clear();
+					try { localStorage.removeItem('miga.watchToken'); } catch {}
 					// Another device removed this one: leave no trace here. The short delay lets the
 					// acknowledgement reach the relay, so the notice is not kept there.
 					setTimeout(() => {
@@ -1662,6 +1712,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			}
 		}
 		await auto.engine.disable().catch(() => {}); // lets go of the remembered file location
+		relay?.setWatchToken(null);
+		platform.watch?.clear();
+		try { localStorage.removeItem('miga.watchToken'); } catch {}
 		// Give the goodbye a moment to leave before the keys are gone.
 		setTimeout(() => void eraseAll().then(() => location.reload()), 400);
 	}
@@ -1751,11 +1804,92 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	// ── Chats ───────────────────────────────────────────────────────────────────────────
 
+	onDestroy(cancelOpenPin);
+
+	let stopOpenPin: (() => void) | null = null;
+	let suppressAutoScroll = false;
+	let pinnedChatKey = '';
+	let prevTailSig = '';
+
+	function cancelOpenPin(): void {
+		stopOpenPin?.();
+		stopOpenPin = null;
+	}
+
+	function pinOpenToBottom(el: HTMLElement): void {
+		cancelOpenPin();
+		el.scrollTop = el.scrollHeight;
+		let raf1 = 0;
+		let raf2 = 0;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let ro: ResizeObserver | null = null;
+		const snap = () => {
+			if (scroller === el) el.scrollTop = el.scrollHeight;
+		};
+		const cleanup = () => {
+			cancelAnimationFrame(raf1);
+			cancelAnimationFrame(raf2);
+			clearTimeout(timer);
+			ro?.disconnect();
+			el.removeEventListener('wheel', cleanup);
+			el.removeEventListener('touchmove', cleanup);
+			el.removeEventListener('load', snap, true);
+			if (stopOpenPin === cleanup) stopOpenPin = null;
+		};
+		el.addEventListener('wheel', cleanup, { passive: true, once: true });
+		el.addEventListener('touchmove', cleanup, { passive: true, once: true });
+		el.addEventListener('load', snap, true);
+		stopOpenPin = cleanup;
+		raf1 = requestAnimationFrame(() => {
+			snap();
+			raf2 = requestAnimationFrame(snap);
+		});
+		if (typeof ResizeObserver !== 'undefined') {
+			ro = new ResizeObserver(snap);
+			ro.observe(el);
+		}
+		timer = setTimeout(cleanup, 600);
+	}
+
 	$effect(() => {
-		void activeMessages.length;
-		void uploads.length;
-		void active;
-		scroller?.scrollTo(0, scroller.scrollHeight);
+		const el = scroller;
+		const isChat = view === 'chat' && !!active;
+		const isGroup = !!activeGroup;
+		const gid = activeGroup?.state.id ?? null;
+		const readyToScroll = isChat && !!el && (!isGroup || gc?.loadedGid === gid);
+		if (!isChat) {
+			pinnedChatKey = '';
+			prevTailSig = '';
+			cancelOpenPin();
+			return;
+		}
+		if (!readyToScroll) return;
+		const count = isGroup ? gTimeline.length : activeMessages.length;
+		const lastId = isGroup ? (gTimeline.at(-1)?.id ?? '') : (activeMessages.at(-1)?.id ?? '');
+		const lastMine = isGroup ? (gTimeline.at(-1)?.mine ?? false) : (activeMessages.at(-1)?.mine ?? false);
+		const tailSig = `${active}:${count}:${lastId}:${uploads.length}`;
+		const key = active ?? '';
+		untrack(() => {
+			if (pinnedChatKey !== key) {
+				pinnedChatKey = key;
+				prevTailSig = tailSig;
+				if (suppressAutoScroll) return;
+				void tick().then(() => {
+					if (scroller === el && view === 'chat' && active === key && !suppressAutoScroll) {
+						pinOpenToBottom(el);
+					}
+				});
+				return;
+			}
+			if (tailSig === prevTailSig) return;
+			prevTailSig = tailSig;
+			if (suppressAutoScroll) return;
+			if (lastMine || !farFromBottom || nearBottom()) {
+				void tick().then(() => {
+					if (scroller === el && !suppressAutoScroll) el.scrollTop = el.scrollHeight;
+				});
+			}
+		});
 	});
 
 	// ── Receipts ────────────────────────────────────────────────────────────────────────
@@ -1811,6 +1945,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		farFromBottom = !!scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 160;
 	}
 	function jumpToLatest(): void {
+		cancelOpenPin();
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 	}
 	$effect(() => {
@@ -2081,8 +2216,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let ownPhoto = $state<OwnPhoto | null>(null);
 	let ownPhotoUrl = $state('');
 	let photoUrls = $state<Record<string, string>>({});
+	let groupPhotoUrls = $state<Record<string, string>>({});
 	let photoInput = $state<HTMLInputElement | null>(null);
 	let cropBitmap = $state<ImageBitmap | null>(null);
+	let cropTarget = $state<'me' | { group: string } | 'newGroup' | null>(null);
+	let pendingNewGroupPhoto = $state<{ blob: Blob; hash: string; url: string } | null>(null);
 	let photoSent: Record<string, string> = {};
 	let photoPushing = false;
 	let photoPushAgain = false;
@@ -2090,6 +2228,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	/** Source of the picture for an address: the shared photo when there is one, else the pixel figure. */
 	const avSrc = (address: string): string => photoUrls[address] ?? avatarUrl(address);
+	const gAvSrc = (gid: string): string => groupPhotoUrls[gid] ?? groupAvatarUrl(gid);
 	/**
 	 * First run: the key is made in memory as soon as the screen shows, so the pixel figure the person sees is the one they
 	 * get. Nothing is stored until "Create" (a new one can be rolled until then).
@@ -2114,6 +2253,17 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		ownPhotoUrl = blob ? URL.createObjectURL(blob) : '';
 	}
 
+	function setGroupPhotoUrl(gid: string, blob: Blob | null): void {
+		if (groupPhotoUrls[gid]) URL.revokeObjectURL(groupPhotoUrls[gid]);
+		if (blob) groupPhotoUrls[gid] = URL.createObjectURL(blob);
+		else delete groupPhotoUrls[gid];
+	}
+
+	function clearPendingNewGroupPhoto(): void {
+		if (pendingNewGroupPhoto?.url) URL.revokeObjectURL(pendingNewGroupPhoto.url);
+		pendingNewGroupPhoto = null;
+	}
+
 	async function initPhotos(): Promise<void> {
 		ownPhoto = (await loadOwnPhoto()) ?? null;
 		setOwnUrl(ownPhoto?.blob ?? null);
@@ -2122,6 +2272,59 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			const p = await loadPeerPhoto(c.address);
 			if (p) setPeerUrl(c.address, p.blob);
 		}
+		await syncGroupPhotos();
+	}
+
+	async function syncGroupPhotos(): Promise<void> {
+		if (!gc) return;
+		for (const rec of gc.records) {
+			const gid = rec.state.id;
+			if (rec.status !== 'active' && rec.status !== 'invited') continue;
+			const cached = await loadGroupPhoto(gid);
+			if (cached) setGroupPhotoUrl(gid, cached.blob);
+			if (rec.photoAtt && cached?.hash !== rec.photoAtt.hash) {
+				void takeGroupPhoto(gid, rec.photoAtt);
+			}
+		}
+	}
+
+	async function takeGroupPhoto(gid: string, att: Att | null): Promise<void> {
+		if (!att) {
+			setGroupPhotoUrl(gid, null);
+			await clearGroupPhoto(gid);
+			return;
+		}
+		if ((await loadGroupPhoto(gid))?.hash === att.hash) {
+			const existing = await loadGroupPhoto(gid);
+			if (existing && !groupPhotoUrls[gid]) setGroupPhotoUrl(gid, existing.blob);
+			return;
+		}
+		try {
+			const blob = await fetchMedia(att);
+			const rec = gc?.get(gid);
+			if (!rec || (rec.status !== 'active' && rec.status !== 'invited')) return;
+			await saveGroupPhoto(gid, { blob, hash: att.hash, att: { ...att, del: undefined } });
+			setGroupPhotoUrl(gid, blob);
+		} catch {
+			// Wait for retry on next restart / sync.
+		}
+	}
+
+	async function openCropFile(file: File, target: 'me' | { group: string } | 'newGroup'): Promise<void> {
+		try {
+			cropBitmap?.close();
+			cropTarget = target;
+			cropBitmap = await openImage(file);
+		} catch {
+			cropTarget = null;
+			notice = t('photo_err');
+		}
+	}
+
+	async function uploadCroppedBlob(blob: Blob): Promise<Att | null> {
+		const bytes = new Uint8Array(await blob.arrayBuffer());
+		const up = upload({ bytes, mime: blob.type, w: PHOTO_SIZE, h: PHOTO_SIZE, thumb: '' }, () => {});
+		return up.promise.catch(() => null);
 	}
 
 	async function choosePhoto(event: Event): Promise<void> {
@@ -2129,16 +2332,47 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const file = input.files?.[0];
 		input.value = '';
 		if (!file) return;
-		try {
-			cropBitmap = await openImage(file);
-		} catch {
-			notice = t('photo_err');
+		await openCropFile(file, 'me');
+	}
+
+	async function applyGroupPhotoBlob(gid: string, blob: Blob, hash: string): Promise<void> {
+		if (!gc) return;
+		await saveGroupPhoto(gid, { blob, hash });
+		setGroupPhotoUrl(gid, blob);
+		const att = await uploadCroppedBlob(blob);
+		if (!att) {
+			notice = t('g_err', { code: 'photo' });
+			return;
 		}
+		await saveGroupPhoto(gid, { blob, hash, att: { ...att, del: undefined } });
+		await gc.engine.setPhoto(gid, att);
+	}
+
+	async function removeGroupPhoto(gid: string): Promise<void> {
+		if (!gc) return;
+		setGroupPhotoUrl(gid, null);
+		await clearGroupPhoto(gid);
+		await gc.engine.setPhoto(gid, null);
 	}
 
 	async function useCroppedPhoto(blob: Blob, hash: string): Promise<void> {
 		cropBitmap?.close();
 		cropBitmap = null;
+		const target = cropTarget;
+		cropTarget = null;
+		if (target === 'newGroup') {
+			clearPendingNewGroupPhoto();
+			pendingNewGroupPhoto = { blob, hash, url: URL.createObjectURL(blob) };
+			return;
+		}
+		if (target && typeof target === 'object' && 'group' in target) {
+			try {
+				await applyGroupPhotoBlob(target.group, blob, hash);
+			} catch (e) {
+				notice = t('g_err', { code: e instanceof GroupError ? e.code : 'photo' });
+			}
+			return;
+		}
 		const old = ownPhoto?.att;
 		ownPhoto = { blob, hash };
 		setOwnUrl(blob);
@@ -2321,7 +2555,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		// Offline: seal nothing (sealing advances the send counter and writes state).
 		if (!relay?.isReady) return false;
 		const mid = randomId();
-		return relay.send(to, mid, make(mid));
+		return relay.send(to, mid, make(mid), true);
 	}
 
 	/** Puts one own message on the wire (same id every time, so nobody gets it twice). */
@@ -2852,9 +3086,20 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			photo = { type: ownPhoto.blob.type || 'image/webp', data: btoa(bin) };
 		}
 		const groups = await gc?.forBackup();
+		const groupPhotos: NonNullable<Snapshot['groupPhotos']> = {};
+		for (const gr of groups?.groups ?? []) {
+			if (gr.status !== 'active' && gr.status !== 'invited') continue;
+			const gp = await loadGroupPhoto(gr.state.id);
+			if (!gp) continue;
+			const bytes = new Uint8Array(await gp.blob.arrayBuffer());
+			let bin = '';
+			for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+			groupPhotos[gr.state.id] = { type: gp.blob.type || 'image/webp', data: btoa(bin) };
+		}
 		const peers = new Set([...contacts.map((c) => c.address), ...(groups?.groups ?? []).flatMap((g) => g.state.members)]);
 		return {
 			...groups,
+			...(Object.keys(groupPhotos).length ? { groupPhotos } : {}),
 			wire: identity ? exportNegotiated(identity.address, peers, localWireStore()) : undefined,
 			photo,
 			pins: $state.snapshot(pins),
@@ -2912,7 +3157,17 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				saveChats(merged);
 			}
 			if (content.wire) importNegotiated(identityFromSecret(secret).address, content.wire, localWireStore());
-			if (content.groups?.length) await restoreGroups(identityFromSecret(secret), new IdbGroupStore(), content.groups, content.groupChats);
+			if (content.groups?.length) {
+				await restoreGroups(identityFromSecret(secret), new IdbGroupStore(), content.groups, content.groupChats);
+				if (content.groupPhotos) {
+					for (const [gid, gp] of Object.entries(content.groupPhotos)) {
+						if (await loadGroupPhoto(gid)) continue;
+						const bin = atob(gp.data);
+						const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+						await saveGroupPhoto(gid, { blob: new Blob([bytes], { type: gp.type }), hash: hashBytes(bytes) });
+					}
+				}
+			}
 		}
 		saveBackupInfo({ ts: Date.now(), kind: 'restored' });
 		await flushWrites();
@@ -3023,6 +3278,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 
 	async function scrollToCurrent(): Promise<void> {
+		cancelOpenPin();
 		await tick();
 		const key = searchCurKey;
 		if (!key) return;
@@ -3080,16 +3336,19 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	/** Opens the chat of a global hit and brings the message into view. */
 	async function openHit(address: string, message: Message): Promise<void> {
+		suppressAutoScroll = true;
+		cancelOpenPin();
 		openChat(address);
 		const key = messageKey(message);
 		await tick();
 		setTimeout(() => {
+			suppressAutoScroll = false;
 			const target = Array.from(scroller?.children ?? []).find((el) => (el as HTMLElement).dataset.key === key);
 			if (!target) return;
 			target.scrollIntoView({ block: 'center' });
 			highlighted = key;
 			setTimeout(() => highlighted === key && (highlighted = ''), 2000);
-		}, 80);
+		}, 120);
 	}
 
 	function openChat(address: string): void {
@@ -3159,8 +3418,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	$effect(() => {
 		if (!gc) return;
-		gc.open = activeGroup ? active : null;
-		untrack(() => void gc?.reloadTimeline());
+		const gid = activeGroup ? active : null;
+		untrack(() => {
+			gc?.setOpen(gid);
+			void gc?.reloadTimeline();
+		});
 	});
 
 	// A group chat on screen is read: its counter and "@" mark go away.
@@ -3193,10 +3455,15 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	async function createGroup(name: string, picked: string[], gid: string): Promise<void> {
 		if (!gc) return;
+		const initialPhoto = pendingNewGroupPhoto;
+		clearPendingNewGroupPhoto();
 		try {
 			await gc.engine.create(name, picked, {}, gid);
 			gCreateOpen = false;
 			openChat(gid);
+			if (initialPhoto) {
+				void applyGroupPhotoBlob(gid, initialPhoto.blob, initialPhoto.hash).catch(() => {});
+			}
 		} catch (e) {
 			gCreateOpen = false;
 			notice = t('g_err', { code: e instanceof GroupError ? e.code : 'error' });
@@ -3455,6 +3722,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		}
 		gSettingsOpen = false;
 		active = null;
+		setGroupPhotoUrl(gid, null);
+		void clearGroupPhoto(gid);
 		gc.tidy(gid);
 	}
 	async function groupDelete(): Promise<void> {
@@ -3462,6 +3731,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (!gid || !gc) return;
 		gSettingsOpen = false;
 		active = null;
+		setGroupPhotoUrl(gid, null);
+		await clearGroupPhoto(gid);
 		await gc.engine.deleteLocal(gid);
 		gc.records = gc.engine.list();
 		gc.clearUnread(gid);
@@ -3767,6 +4038,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 
 	function jumpToKey(key: string): void {
+		cancelOpenPin();
 		const target = Array.from(scroller?.children ?? []).find(
 			(el) => (el as HTMLElement).dataset.key === key
 		);
@@ -3856,6 +4128,25 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			hourCycle: getLanguage() === 'en' ? undefined : 'h23'
 		});
 	const dateOf = (ts: number) => new Date(ts).toLocaleDateString(getLanguage() === 'en' ? [] : getLanguage() === 'tk' ? 'tr' : getLanguage());
+	const sameDay = (a: number, b: number): boolean => {
+		const da = new Date(a);
+		const db = new Date(b);
+		return da.getFullYear() === db.getFullYear() && da.getMonth() === db.getMonth() && da.getDate() === db.getDate();
+	};
+	const dateLabel = (ts: number): string => {
+		const now = new Date();
+		const d = new Date(ts);
+		if (sameDay(ts, now.getTime())) return t('date_today');
+		const yest = new Date(now);
+		yest.setDate(now.getDate() - 1);
+		if (sameDay(ts, yest.getTime())) return t('date_yesterday');
+		const locale = getLanguage() === 'en' ? [] : getLanguage() === 'tk' ? 'tr' : getLanguage();
+		return d.toLocaleDateString(locale, {
+			month: 'short',
+			day: 'numeric',
+			...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {})
+		});
+	};
 	const stateLabel = (state: Message['state']) =>
 		state === 'received' ? '' : t(`state_${state}`);
 	/** Tick level of an own, sent message. Read is only shown while read receipts are on. */
@@ -3933,27 +4224,29 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					<div class="prevbar"><LinkCard preview={draftPreview.preview} src={draftPreview.src} onremove={removeDraftPreview} /></div>
 				{/if}
 				<form class="composer" onsubmit={sendMessage}>
-					<button type="button" class="attach-btn" aria-label={t('att_btn')} title={t('att_btn')} disabled={!!editing} onclick={pickFiles}>
-						<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-							<path d="M21 12.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6l8.2-8.2" />
-						</svg>
-					</button>
-					<button
-						type="button"
-						class="emoji-btn"
-						aria-label={t('picker_btn')}
-						title={t('picker_btn')}
-						aria-haspopup="dialog"
-						aria-expanded={emojiOpen || gifOpen}
-						onclick={togglePicker}
-					>
-						<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-							<circle cx="12" cy="12" r="9" />
-							<path d="M8.5 14a4 4 0 0 0 7 0" />
-							<path d="M9 9.5h.01M15 9.5h.01" />
-						</svg>
-					</button>
-					<textarea class="composer-input" rows="1" bind:this={composerInput} bind:value={draft} oninput={() => (growComposer(), group && trackCaret())} onkeyup={() => group && trackCaret()} onclick={() => group && trackCaret()} onkeydown={group ? onGroupComposerKey : onComposerKey} onfocus={() => (composerFocused = true)} onblur={() => (composerFocused = false)} onpaste={onPaste} placeholder={t('ph_message')} enterkeyhint="send" autocomplete="off" autocapitalize="sentences" maxlength={MAX_TEXT}></textarea>
+					<div class="composer-pill">
+						<button type="button" class="attach-btn" aria-label={t('att_btn')} title={t('att_btn')} disabled={!!editing} onclick={pickFiles}>
+							<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<path d="M21 12.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6l8.2-8.2" />
+							</svg>
+						</button>
+						<textarea class="composer-input" rows="1" bind:this={composerInput} bind:value={draft} oninput={() => (growComposer(), group && trackCaret())} onkeyup={() => group && trackCaret()} onclick={() => group && trackCaret()} onkeydown={group ? onGroupComposerKey : onComposerKey} onfocus={() => (composerFocused = true)} onblur={() => (composerFocused = false)} onpaste={onPaste} placeholder={t('ph_message')} enterkeyhint="send" autocomplete="off" autocapitalize="sentences" maxlength={MAX_TEXT}></textarea>
+						<button
+							type="button"
+							class="emoji-btn"
+							aria-label={t('picker_btn')}
+							title={t('picker_btn')}
+							aria-haspopup="dialog"
+							aria-expanded={emojiOpen || gifOpen}
+							onclick={togglePicker}
+						>
+							<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<circle cx="12" cy="12" r="9" />
+								<path d="M8.5 14a4 4 0 0 0 7 0" />
+								<path d="M9 9.5h.01M15 9.5h.01" />
+							</svg>
+						</button>
+					</div>
 					<button
 						type="submit"
 						class="ibtn primary send-btn"
@@ -3994,7 +4287,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			onpointercancel={rowPressEnd}
 			onpointermove={rowPressMove}
 		>
-			<span class="avatar" aria-hidden="true"><img src={groupAvatarUrl(gid)} alt="" class="px" /></span>
+			<span class="avatar" aria-hidden="true"><img src={gAvSrc(gid)} alt="" class:px={!groupPhotoUrls[gid]} /></span>
 			<span class="who">
 				<strong>{g.state.name}</strong>
 				{#if typers.length}<small class="typing-sub" data-typing>{t(typers.length > 1 ? 'g_typing_many' : 'g_typing_one', { name: typers.join(', ') })}<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></small>{:else}<small data-preview>{last ? gPreview(last) : t('g_members_n', { n: g.state.members.length })}</small>{/if}
@@ -4662,7 +4955,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					{#each gInvites as g (g.state.id)}
 						<section class="card req-card" data-group-invite={g.state.id}>
 							<div class="req-head">
-								<span class="avatar" aria-hidden="true"><img class="px" src={groupAvatarUrl(g.state.id)} alt="" /></span>
+								<span class="avatar" aria-hidden="true"><img class:px={!groupPhotoUrls[g.state.id]} src={gAvSrc(g.state.id)} alt="" /></span>
 								<div class="who">
 									<strong>{g.state.name}</strong>
 									<small>{t('g_invited_by', { name: gName(g.state.admin) })}</small>
@@ -4797,7 +5090,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				{@const gst = g.state}
 				<header class="chat-head" data-group-head={gst.id}>
 					<button type="button" class="ibtn back" title={t('back')} aria-label={t('back')} onclick={() => (active = null)}><Icon name="back" /></button>
-					<span class="avatar" aria-hidden="true"><img class="px" src={groupAvatarUrl(gst.id)} alt="" /></span>
+					<span class="avatar" aria-hidden="true"><img class:px={!groupPhotoUrls[gst.id]} src={gAvSrc(gst.id)} alt="" /></span>
 					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 					<div class="who gwho" onclick={() => (gSettingsOpen = true)}>
 						<strong>{gst.name}</strong>
@@ -4835,14 +5128,24 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 				<div class="messages" bind:this={scroller} onscroll={onMessagesScroll} data-group-messages>
 					{#each gTimeline as message, i (message.id)}
+						{@const prev = gTimeline[i - 1]}
+						{@const next = gTimeline[i + 1]}
+						{#if !prev || !sameDay(prev.ts, message.ts)}
+							<div class="date-sep" data-date-sep><span>{dateLabel(message.ts)}</span></div>
+						{/if}
 						{#if message.sys}
 							<div class="sysline" data-sys={message.sys.k}><span>{sysText(message.sys)}</span></div>
 						{:else}
-							{@const prev = gTimeline[i - 1]}
 							{@const showSender = !message.mine && !(prev && !prev.sys && prev.from === message.from)}
+							{@const samePrev = !!prev && !prev.sys && prev.from === message.from && sameDay(prev.ts, message.ts) && message.ts - prev.ts < 180_000}
+							{@const sameNext = !!next && !next.sys && next.from === message.from && sameDay(next.ts, message.ts) && next.ts - message.ts < 180_000}
+							{@const mediaOnly = !!message.att && !message.text && !message.reply}
 							<div
 								class="bubble"
 								class:mine={message.mine}
+								class:cont-prev={samePrev}
+								class:cont-next={sameNext}
+								class:media-only={mediaOnly}
 								class:mentioned={message.mentionsMe}
 								class:emoji-only={isEmojiOnly(message.text)}
 								class:flash={highlighted === (message.mine ? 'm' : 't') + message.id}
@@ -4878,7 +5181,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 								{/if}
 								<div class="foot">
 									<small>
-										{#if message.edited}<span class="edited">{t('edited')}</span>{' · '}{/if}{timeOf(message.ts)}{#if message.mine}{' · '}{@const st = groupState(message)}{#if st === 'sent'}<span class="ticks sent" data-level="sent" role="img" aria-label={t('state_sent')} title={t('state_sent')}><svg viewBox="0 0 32 24" width="22" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l4.5 4.5L16.5 8" /></svg></span>{:else if st === 'pending'}<span class="pending" role="img" data-state="pending" aria-label={t('state_pending')} title={t('state_pending')}><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>{:else}<span class="gfail" role="img" aria-label={t('state_failed')} title={t('state_failed')}><Icon name="alert" size={14} /></span>{/if}{/if}
+										{#if message.edited}<span class="edited">{t('edited')}</span>{' · '}{/if}{timeOf(message.ts)}{#if message.mine}{@const st = groupState(message)}{#if st === 'sent'}<span class="ticks sent" data-level="sent" role="img" aria-label={t('state_sent')} title={t('state_sent')}><svg viewBox="0 0 24 18" width="16" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l4 4 10-10" /></svg></span>{:else if st === 'pending'}<span class="pending" role="img" data-state="pending" aria-label={t('state_pending')} title={t('state_pending')}><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>{:else}<span class="gfail" role="img" aria-label={t('state_failed')} title={t('state_failed')}><Icon name="alert" size={13} /></span>{/if}{/if}
 									</small>
 								</div>
 								<div class="cluster" role="toolbar" aria-label={t('msg_actions')}>
@@ -4942,7 +5245,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 						<strong>{activeContact.name}{#if activeContact.verified}{@render verifiedMark(14)}{/if}{#if status !== 'online'}<i class="dot {status}" role="img" aria-label={t(`status_${status}`)} title={t(`status_${status}`)}></i>{/if}</strong>
 {#if typingIn[activeContact.address]}<small class="typing-sub" data-typing>{t('typing_now')}<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></small>{:else}<small class="selectable">{shortAddress(activeContact.address)}</small>{/if}
 					</div>
-					<span class="lock">{t('f1_title')}</span>
 					<button type="button" class="ibtn" data-search-open title={t('search_chat')} aria-label={t('search_chat')} aria-pressed={searchOpen} onclick={() => (searchOpen ? closeSearch() : openSearch())}><Icon name="search" /></button>
 					<div class="menu-wrap">
 						<button
@@ -5047,10 +5349,21 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				{/if}
 
 				<div class="messages" bind:this={scroller} onscroll={onMessagesScroll}>
-					{#each activeMessages as message (message.mine + message.id)}
+					{#each activeMessages as message, i (message.mine + message.id)}
+						{@const prev = activeMessages[i - 1]}
+						{@const next = activeMessages[i + 1]}
+						{@const samePrev = !!prev && prev.mine === message.mine && sameDay(prev.ts, message.ts) && message.ts - prev.ts < 180_000}
+						{@const sameNext = !!next && next.mine === message.mine && sameDay(next.ts, message.ts) && next.ts - message.ts < 180_000}
+						{@const mediaOnly = !!message.att && !message.text && !message.reply && !message.preview}
+						{#if !prev || !sameDay(prev.ts, message.ts)}
+							<div class="date-sep" data-date-sep><span>{dateLabel(message.ts)}</span></div>
+						{/if}
 						<div
 							class="bubble"
 							class:mine={message.mine}
+							class:cont-prev={samePrev}
+							class:cont-next={sameNext}
+							class:media-only={mediaOnly}
 							class:failed={message.state === 'failed'}
 							class:emoji-only={isEmojiOnly(message.text)}
 							class:flash={highlighted === (message.mine ? 'm' : 't') + message.id}
@@ -5082,18 +5395,18 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 							{/if}
 							<div class="foot">
 							<small>
-								{#if message.edited}<span class="edited">{t('edited')}</span>{' · '}{/if}{timeOf(message.ts)}{#if message.mine}{' · '}{#if message.state === 'sent'}{@const level = tickLevel(message)}<span
+								{#if message.edited}<span class="edited">{t('edited')}</span>{' · '}{/if}{timeOf(message.ts)}{#if message.mine}{#if message.state === 'sent'}{@const level = tickLevel(message)}<span
 										class="ticks {level}"
 										data-level={level}
 										role="img"
 										aria-label={t(`state_${level}`)}
 										title={t(`state_${level}`)}
 									>
-										<svg viewBox="0 0 32 24" width="22" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-											<path d="M3 13l4.5 4.5L16.5 8" />
-											{#if level !== 'sent'}<path d="M13 13l4.5 4.5L27 8" />{/if}
+										<svg viewBox="0 0 24 18" width="16" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+											<path d="M3 10l4 4 10-10" />
+											{#if level !== 'sent'}<path d="M10 10l4 4 8-8" />{/if}
 										</svg>
-									</span>{:else if message.state === 'pending'}<span class="pending" role="img" data-state="pending" aria-label={t('state_pending')} title={t('state_pending')}><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>{:else}{stateLabel(message.state)}{/if}{/if}
+									</span>{:else if message.state === 'pending'}<span class="pending" role="img" data-state="pending" aria-label={t('state_pending')} title={t('state_pending')}><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>{:else}{' · '}{stateLabel(message.state)}{/if}{/if}
 							</small>
 							{#if message.mine && message.state === 'failed'}
 								<span class="failed-actions">
@@ -5182,10 +5495,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		</main>
 	{/if}
 </div>
-
-{#if cropBitmap}
-	<PhotoCrop bitmap={cropBitmap} onsave={useCroppedPhoto} oncancel={() => { cropBitmap?.close(); cropBitmap = null; }} />
-{/if}
 
 {#if ctx}
 	<div class="menu ctx" role="menu" style:left="{ctx.x}px" style:top="{ctx.y}px">
@@ -5331,7 +5640,18 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 {/if}
 
 {#if gCreateOpen}
-	<GroupCreate contacts={pickableContacts(contacts, blocked).map((c) => ({ address: c.address, name: c.name }))} {avSrc} oncreate={createGroup} onclose={() => (gCreateOpen = false)} />
+	<GroupCreate
+		contacts={pickableContacts(contacts, blocked).map((c) => ({ address: c.address, name: c.name }))}
+		{avSrc}
+		photoPreview={pendingNewGroupPhoto?.url ?? null}
+		onpickphoto={(file) => void openCropFile(file, 'newGroup')}
+		onclearphoto={clearPendingNewGroupPhoto}
+		oncreate={createGroup}
+		onclose={() => {
+			clearPendingNewGroupPhoto();
+			gCreateOpen = false;
+		}}
+	/>
 {/if}
 
 {#if gSettingsOpen && activeGroup && identity && gc}
@@ -5342,9 +5662,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		me={identity.address}
 		nameOf={gName}
 		{avSrc}
+		gavSrc={gAvSrc(gid)}
+		hasPhoto={!!groupPhotoUrls[gid]}
 		muted={!!gr.muted}
 		addable={pickableContacts(contacts, blocked).filter((c) => !gr.state.members.includes(c.address) && !gr.state.banned.includes(c.address)).map((c) => ({ address: c.address, name: c.name }))}
 		onrename={async (name) => void (await gc?.engine.rename(gid, name))}
+		onphoto={(file) => void openCropFile(file, { group: gid })}
+		onremovephoto={() => removeGroupPhoto(gid)}
 		onmember={groupMemberAction}
 		onunban={async (a) => void (await gc?.engine.unban(gid, a))}
 		oninvite={async (a) => {
@@ -5359,6 +5683,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		ondelete={groupDelete}
 		onclose={() => (gSettingsOpen = false)}
 	/>
+{/if}
+
+{#if cropBitmap}
+	<PhotoCrop bitmap={cropBitmap} onsave={useCroppedPhoto} oncancel={() => { cropBitmap?.close(); cropBitmap = null; cropTarget = null; }} />
 {/if}
 
 {#if viewer}
@@ -5421,7 +5749,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		justify-content: space-between;
 		gap: 1rem;
 		padding: 0 1.25rem;
-		border-bottom: 0.5px solid var(--line);
+		border-bottom: 1px solid var(--line);
 		background: var(--panel);
 	}
 	.brand {
@@ -5434,11 +5762,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		text-decoration: none;
 	}
 	.ver {
+		font-family: var(--font-mono);
 		font-size: 0.68rem;
 		font-weight: 500;
 		letter-spacing: 0.04em;
 		color: var(--muted);
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		padding: 0.05rem 0.4rem;
 	}
@@ -5461,7 +5790,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		align-items: center;
 		gap: 0.4rem;
 		padding: 0.2rem 0.65rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		color: var(--muted);
 		font-size: 0.8rem;
@@ -5514,12 +5843,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		gap: 0.9rem;
 		min-height: 0;
 		padding: 1rem;
-		border-right: 0.5px solid var(--line);
+		border-right: 1px solid var(--line);
 		overflow-y: auto;
 	}
 	.card {
 		padding: 1rem;
-		border: 0.5px solid var(--line);
+		border: 1px solid var(--line);
 		border-radius: var(--radius-lg);
 		background: var(--panel);
 	}
@@ -5534,7 +5863,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	code {
 		display: block;
 		padding: 0.6rem 0.7rem;
-		border: 0.5px solid var(--line);
+		border: 1px solid var(--line);
 		border-radius: var(--radius);
 		background: var(--bg);
 		color: var(--link);
@@ -5555,7 +5884,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		align-items: center;
 		gap: 0.7rem;
 		padding: 0.2rem 0.2rem 0.9rem;
-		border-bottom: 0.5px solid var(--line);
+		border-bottom: 1px solid var(--line);
 	}
 	.list-head {
 		display: flex;
@@ -5581,7 +5910,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		align-items: center;
 		gap: 0.4rem;
 		padding: 0.45rem 0.8rem;
-		border-bottom: 0.5px solid var(--line);
+		border-bottom: 1px solid var(--line);
 		background: var(--panel);
 	}
 	.searchbar input,
@@ -5673,7 +6002,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		z-index: 5;
 		min-width: 14rem;
 		padding: 0.3rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: var(--panel-2);
 	}
@@ -5760,6 +6089,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 	.code-input,
 	.code {
+		font-family: var(--font-mono);
 		font-size: 1.35rem;
 		font-weight: 700;
 		letter-spacing: 0.14em;
@@ -5792,7 +6122,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.set.two .set-nav {
 		gap: 0.5rem;
 		padding: 0.9rem 0.6rem;
-		border-right: 0.5px solid var(--line);
+		border-right: 1px solid var(--line);
 		background: var(--panel);
 	}
 	.set-gh {
@@ -5804,7 +6134,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.set-rows {
 		display: grid;
 		overflow: hidden;
-		border: 0.5px solid var(--line);
+		border: 1px solid var(--line);
 		border-radius: var(--radius-lg);
 		background: var(--panel);
 	}
@@ -5831,7 +6161,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		text-align: left;
 	}
 	.shell .set:not(.two) .set-nav .set-rows > button.set-row + button.set-row {
-		border-top: 0.5px solid var(--line);
+		border-top: 1px solid var(--line);
 	}
 	.set-row > :global(.icon) {
 		color: var(--muted);
@@ -5869,7 +6199,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.set.two .set-group.danger {
 		margin-top: auto;
 		padding-top: 0.5rem;
-		border-top: 0.5px solid var(--line);
+		border-top: 1px solid var(--line);
 	}
 	.set.two .set-nav {
 		align-content: start;
@@ -5953,7 +6283,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		align-items: center;
 		gap: 0.7rem;
 		padding: 0.55rem 0.7rem;
-		border: 0.5px solid var(--line);
+		border: 1px solid var(--line);
 		border-radius: var(--radius);
 		background: var(--bg);
 	}
@@ -5970,7 +6300,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		display: grid;
 		gap: 0.6rem;
 		padding: 1rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: var(--bg);
 	}
@@ -5998,7 +6328,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/* Controls */
 	button {
 		padding: 0.5rem 0.9rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: transparent;
 		color: var(--link);
@@ -6031,7 +6361,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	input {
 		width: 100%;
 		padding: 0.6rem 0.75rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: var(--bg);
 		font-size: 0.9rem;
@@ -6047,7 +6377,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.notice {
 		margin: 0;
 		padding: 0.6rem 0.75rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-left: 2px solid var(--accent-2);
 		border-radius: var(--radius);
 		background: var(--panel);
@@ -6057,30 +6387,30 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/* Conversation list */
 	.contacts {
 		display: grid;
-		gap: 0.35rem;
+		gap: 0.15rem;
 		margin: 0;
-		padding: 0;
+		padding: 0.25rem 0.4rem;
 		list-style: none;
 	}
 	.contact {
 		display: flex;
 		align-items: center;
-		gap: 0.7rem;
+		gap: 0.75rem;
 		width: 100%;
-		padding: 0.6rem 0.7rem;
-		border-color: transparent;
+		padding: 0.6rem 0.65rem;
+		border: 0;
+		border-radius: 10px;
 		color: var(--text);
 		text-align: left;
 	}
 	.contact:hover:not(:disabled) {
-		border-color: var(--line);
-		background: var(--panel);
-		color: var(--text);
+		background: var(--panel-2);
+		color: var(--heading);
 	}
 	.contact.selected,
 	.contact.selected:hover {
-		border-color: var(--line-strong);
-		background: var(--panel-2);
+		background: color-mix(in srgb, var(--accent) 16%, transparent);
+		color: var(--heading);
 	}
 	/* Touch: no sticky hover and no "selected" tint on the phone list (the chat covers it), so a tapped row does not stay lit while the screen slides. */
 	@media (hover: none) {
@@ -6124,14 +6454,18 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		display: grid;
 		flex: none;
 		place-items: center;
-		width: 2.3rem;
-		height: 2.3rem;
-		border: 0.5px solid var(--line-strong);
+		width: 2.75rem;
+		height: 2.75rem;
+		border: 1px solid var(--line);
 		border-radius: 50%;
 		background: var(--panel-2);
 		color: var(--link);
-		font-weight: 700;
+		font-weight: 600;
 		text-transform: uppercase;
+	}
+	.chat-head .avatar {
+		width: 2.35rem;
+		height: 2.35rem;
 	}
 	.avatar.big {
 		width: 4.5rem;
@@ -6199,25 +6533,26 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		color: var(--dim);
 	}
 	.badge {
-		min-width: 1.2rem;
-		padding: 0 0.4rem;
-		border-radius: var(--radius);
+		min-width: 1.3rem;
+		padding: 0 0.42rem;
+		border-radius: 999px;
 		background: var(--accent);
 		color: var(--accent-ink);
-		font-size: 0.7rem;
-		font-weight: 700;
-		line-height: 1.2rem;
+		font-size: 0.72rem;
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+		line-height: 1.3rem;
 		text-align: center;
 	}
 	.badge.at {
-		padding: 0 0.3rem;
+		padding: 0 0.35rem;
 		background: var(--accent-2);
 	}
 	.badge.quiet {
 		background: var(--panel-2);
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		color: var(--muted);
-		line-height: calc(1.2rem - 1px);
+		line-height: calc(1.3rem - 2px);
 	}
 	.bk-status {
 		display: flex;
@@ -6241,7 +6576,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		gap: 0.4rem;
 		margin: 0 0 0.6rem;
 		padding: 0.5rem 0.5rem 0.5rem 0.75rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius-lg);
 		background: var(--panel);
 	}
@@ -6250,7 +6585,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		gap: 0.4rem;
 		margin: 0 0 0.6rem;
 		padding: 0.65rem 0.75rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius-lg);
 		background: var(--panel);
 	}
@@ -6302,7 +6637,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		gap: 0.5rem;
 		margin: 0.5rem;
 		padding: 0.7rem 0.8rem;
-		border: 0.5px solid var(--danger);
+		border: 1px solid var(--danger);
 		border-radius: var(--radius-lg);
 		background: var(--panel);
 	}
@@ -6321,7 +6656,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		justify-content: center;
 		/* Shrinks on narrow phones (320 to 400 px) so the four columns never overflow. */
 		gap: 0.5rem clamp(0.5rem, 3vw, 1.1rem);
-		font-family: var(--mono, ui-monospace, monospace);
+		font-family: var(--font-mono);
 		font-size: clamp(0.95rem, 4.6vw, 1.25rem);
 		letter-spacing: 0.06em;
 		color: var(--heading);
@@ -6363,19 +6698,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.chat-head {
 		display: flex;
 		align-items: center;
-		gap: 0.8rem;
-		min-height: 3.6rem;
-		padding: 0.7rem 1.25rem;
-		border-bottom: 0.5px solid var(--line);
+		gap: 0.75rem;
+		min-height: 3.5rem;
+		padding: 0.55rem 1rem;
+		border-bottom: 1px solid var(--line);
 		background: var(--panel);
-	}
-	.lock {
-		padding: 0.2rem 0.65rem;
-		border: 0.5px solid var(--line);
-		border-radius: var(--radius);
-		color: var(--dim);
-		font-size: 0.75rem;
-		white-space: nowrap;
 	}
 	.back {
 		display: none;
@@ -6384,16 +6711,16 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		display: flex;
 		flex: 1;
 		flex-direction: column;
-		gap: 0.5rem;
+		gap: 0.42rem;
 		min-height: 0;
-		padding: 1.25rem;
+		padding: 0.9rem 1.1rem;
 		overflow-y: auto;
 	}
 	.live-line {
 		align-self: flex-start;
 		max-width: min(36rem, 85%);
 		padding: 0.4rem 0.75rem 0.45rem;
-		border: 0.5px dashed var(--line-strong);
+		border: 1px dashed var(--line-strong);
 		border-radius: var(--radius-lg);
 		border-bottom-left-radius: var(--radius);
 		background: transparent;
@@ -6419,7 +6746,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.typing-row {
 		align-self: flex-start;
 		padding: 0.55rem 0.8rem;
-		border: 0.5px solid var(--line);
+		border: 1px solid var(--line);
 		border-radius: var(--radius-lg);
 		border-bottom-left-radius: var(--radius);
 		background: var(--panel);
@@ -6479,7 +6806,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		flex: none;
 		align-items: center;
 		min-height: 2.25rem;
-		border-bottom: 0.5px solid var(--line);
+		border-bottom: 1px solid var(--line);
 		background: var(--panel);
 	}
 	.pin-main {
@@ -6529,7 +6856,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		grid-template-columns: repeat(3, 1fr);
 		gap: 2px;
 		padding: 2px;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: var(--bg);
 	}
@@ -6547,27 +6874,65 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.seg3 button.on {
 		background: var(--panel-2);
 		color: var(--heading);
-		box-shadow: inset 0 0 0 0.5px var(--accent);
-	}
-	.bubble {
-		align-self: flex-start;
-		max-width: min(36rem, 85%);
-		padding: 0.55rem 0.8rem;
-		border: 0.5px solid var(--line);
-		border-radius: var(--radius-lg);
-		border-bottom-left-radius: var(--radius);
-		background: var(--panel);
-	}
-	.bubble.mine {
-		align-self: flex-end;
-		border-color: var(--line-strong);
-		border-radius: var(--radius-lg);
-		border-bottom-right-radius: var(--radius);
-		background: var(--mine);
+		box-shadow: inset 0 0 0 1px var(--accent);
 	}
 	.bubble {
 		position: relative;
-		transition: background-color 0.3s;
+		align-self: flex-start;
+		max-width: min(34rem, 84%);
+		padding: 0.52rem 0.82rem 0.42rem;
+		border: 1px solid var(--line);
+		border-radius: 16px;
+		border-bottom-left-radius: 5px;
+		background: var(--bubble-in);
+		transition: background-color 0.2s;
+	}
+	.bubble.mine {
+		align-self: flex-end;
+		border-color: transparent;
+		border-radius: 16px;
+		border-bottom-right-radius: 5px;
+		background: var(--mine);
+	}
+	.bubble.cont-prev {
+		margin-top: -0.22rem;
+	}
+	.bubble.cont-prev:not(.mine) {
+		border-top-left-radius: 6px;
+	}
+	.bubble.mine.cont-prev {
+		border-top-right-radius: 6px;
+	}
+	.bubble.cont-next:not(.mine) {
+		border-bottom-left-radius: 6px;
+	}
+	.bubble.mine.cont-next {
+		border-bottom-right-radius: 6px;
+	}
+	.bubble.media-only {
+		padding: 0.25rem;
+		overflow: hidden;
+	}
+	.bubble.media-only :global(.att) {
+		margin-bottom: 0;
+	}
+	.bubble.media-only .foot {
+		position: absolute;
+		right: 0.55rem;
+		bottom: 0.55rem;
+		min-height: 0;
+		padding: 0.14rem 0.45rem;
+		border-radius: 999px;
+		background: rgba(17, 17, 18, 0.72);
+		color: #ffffff;
+	}
+	.bubble.media-only .foot small,
+	.bubble.media-only .foot .ticks,
+	.bubble.media-only .foot .pending {
+		color: #ffffff;
+	}
+	.bubble.media-only .foot .ticks.read {
+		color: var(--accent-2);
 	}
 	.bubble.flash {
 		background: var(--panel-2);
@@ -6608,7 +6973,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		align-items: center;
 		gap: 0.6rem;
 		padding: 0.5rem 1.25rem;
-		border-top: 0.5px solid var(--line);
+		border-top: 1px solid var(--line);
 		border-left: 3px solid var(--accent-2);
 		background: var(--panel);
 		color: var(--muted);
@@ -6670,21 +7035,38 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 	.composer {
 		display: flex;
-		gap: 0.6rem;
-		padding: 0.9rem 1.25rem;
-		border-top: 0.5px solid var(--line);
+		align-items: flex-end;
+		gap: 0.5rem;
+		padding: 0.6rem 0.9rem;
+		border-top: 1px solid var(--line);
 		background: var(--panel);
 	}
-	.composer button {
-		padding-inline: 1.4rem;
+	.composer-pill {
+		display: flex;
+		flex: 1;
+		min-width: 0;
+		align-items: flex-end;
+		gap: 0.15rem;
+		padding: 0.2rem 0.35rem;
+		border: 1px solid var(--line-strong);
+		border-radius: 1.35rem;
+		background: var(--bg);
+		transition: border-color 0.15s ease;
+	}
+	.composer-pill:focus-within {
+		border-color: var(--accent);
 	}
 	.composer .emoji-btn,
 	.composer .attach-btn {
 		flex: none;
 		display: grid;
 		place-items: center;
-		padding: 0 0.6rem;
+		width: 2.25rem;
+		height: 2.25rem;
+		min-height: 2.25rem;
+		padding: 0;
 		border: 0;
+		border-radius: 50%;
 		background: none;
 		color: var(--muted);
 		cursor: pointer;
@@ -6695,7 +7077,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.prevbar {
 		padding: 0.5rem 1.25rem 0;
 		background: var(--panel);
-		border-top: 0.5px solid var(--line);
+		border-top: 1px solid var(--line);
 	}
 	.prevbar + :global(.composer) {
 		border-top: 0;
@@ -6708,7 +7090,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.att-error {
 		margin: 0;
 		padding: 0.4rem 1.25rem;
-		border-top: 0.5px solid var(--danger);
+		border-top: 1px solid var(--danger);
 		background: var(--panel);
 		color: var(--danger);
 		font-size: 0.85em;
@@ -6828,7 +7210,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		flex-direction: column;
 		gap: 0;
 		padding: 0;
-		border-right: 0.5px solid var(--line);
+		border-right: 1px solid var(--line);
 		background: var(--panel);
 		overflow: hidden;
 	}
@@ -6842,11 +7224,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		padding: 0 0.8rem;
 	}
 	.side-top {
-		border-bottom: 0.5px solid var(--line);
+		border-bottom: 1px solid var(--line);
 	}
 	.side-bottom {
 		height: 56px;
-		border-top: 0.5px solid var(--line);
+		border-top: 1px solid var(--line);
 	}
 	.wordmark {
 		flex: 1;
@@ -6883,19 +7265,18 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		margin: 0;
 	}
 	.shell.desktop .contact {
-		height: 56px;
-		padding: 0 0.8rem 0 0.6rem;
-		border: none;
-		border-left: 2px solid transparent;
-		border-radius: 0;
+		height: 58px;
+		padding: 0 0.65rem;
+		border: 0;
+		border-radius: 10px;
 	}
 	.shell.desktop .contact:hover:not(:disabled) {
 		background: var(--panel-2);
 	}
 	.shell.desktop .contact.selected,
 	.shell.desktop .contact.selected:hover {
-		border-left-color: var(--accent);
-		background: var(--panel-2);
+		background: color-mix(in srgb, var(--accent) 16%, transparent);
+		color: var(--heading);
 	}
 	.side .notice {
 		flex: none;
@@ -7164,8 +7545,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		height: 2.5rem;
 		min-height: 2.5rem;
 	}
-	.shell .composer button.send-btn {
+	.shell .composer button.send-btn.send-btn {
+		flex: none;
+		width: 2.55rem;
+		height: 2.55rem;
+		min-height: 2.55rem;
 		padding: 0;
+		border-radius: 50%;
 		align-self: flex-end;
 	}
 	.menu button {
@@ -7198,9 +7584,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 	.settings .card > .with-icon,
 	.settings .card > code + .with-icon {
-		justify-self: start;
-	}
-	.settings .card > form .with-icon {
 		justify-self: start;
 	}
 	h3 {
@@ -7254,7 +7637,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.empty-box {
 		margin: auto;
 		padding: 1rem 1.25rem;
-		border: 0.5px dashed var(--line-strong);
+		border: 1px dashed var(--line-strong);
 		border-radius: var(--radius-lg);
 		color: var(--muted);
 		font-size: 0.85rem;
@@ -7268,9 +7651,17 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.foot {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
-		gap: 0.5rem;
-		min-height: 1.1rem;
+		justify-content: flex-end;
+		gap: 0.35rem;
+		min-height: 1rem;
+		margin-top: 0.1rem;
+	}
+	.foot small {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		font-size: 0.7rem;
+		font-variant-numeric: tabular-nums;
 	}
 	/* Message actions. Touch has the long-press sheet; with a mouse the cluster sits just outside the bubble, never on its text. */
 	.cluster {
@@ -7290,7 +7681,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			z-index: 2;
 			display: flex;
 			padding: 2px;
-			border: 0.5px solid var(--line-strong);
+			border: 1px solid var(--line-strong);
 			border-radius: var(--radius);
 			background: var(--panel);
 			opacity: 0;
@@ -7359,55 +7750,46 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		color: var(--heading);
 	}
 	/* Composer: grows to a few lines, then scrolls. */
-	.composer {
-		align-items: flex-end;
-	}
 	.composer-input {
 		flex: 1;
 		min-width: 0;
-		min-height: 2.75rem;
-		max-height: 9rem;
-		padding: 0.6rem 0.75rem;
-		border: 0.5px solid var(--line-strong);
-		border-radius: var(--radius);
-		background: var(--bg);
-		font-size: 0.9rem;
-		line-height: 1.5rem;
+		min-height: 2.25rem;
+		max-height: 8.5rem;
+		padding: 0.42rem 0.5rem;
+		border: 0;
+		border-radius: 0;
+		background: transparent;
+		font-size: 0.94rem;
+		line-height: 1.4rem;
 		resize: none;
-		overflow-y: auto;
+		overflow-y: hidden;
 	}
 	.composer-input::placeholder {
 		color: var(--dim);
 	}
 	.composer-input:focus {
-		border-color: var(--accent-2);
 		outline: none;
 	}
-	.shell .composer .attach-btn,
-	.shell .composer .emoji-btn {
-		height: 2.75rem;
-		min-height: 2.75rem;
+	.shell.desktop .composer {
+		padding: 0.55rem 0.9rem;
 	}
 	.shell.desktop .composer-input {
-		min-height: 32px;
-		padding: 0.3rem 0.65rem;
-		font-size: 13px;
+		min-height: 30px;
+		padding: 5px 0.45rem;
+		font-size: 13.5px;
 		line-height: 20px;
 	}
 	.shell.desktop .composer .attach-btn,
 	.shell.desktop .composer .emoji-btn {
-		height: 32px;
-		min-height: 32px;
+		width: 30px;
+		height: 30px;
+		min-height: 30px;
+		padding: 0;
 	}
-	.composer {
-		gap: 0.3rem;
-	}
-	.shell .composer .attach-btn,
-	.shell .composer .emoji-btn {
-		padding: 0 0.4rem;
-	}
-	.composer-input {
-		overflow-y: hidden;
+	.shell.desktop .composer button.send-btn.send-btn {
+		width: 36px;
+		height: 36px;
+		min-height: 36px;
 	}
 
 	/* Bottom tab bar of the emoji / GIF panel (like a phone keyboard): the active tab is a filled pill. */
@@ -7416,7 +7798,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		align-items: center;
 		gap: 0.35rem;
 		padding: 0.35rem 1.25rem;
-		border-top: 0.5px solid var(--line);
+		border-top: 1px solid var(--line);
 		background: var(--panel);
 	}
 	.picker-bar .grow {
@@ -7512,13 +7894,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			flex: none;
 			height: var(--bar-h);
 			padding: 0 0.25rem 0 1rem;
-			border-bottom: 0.5px solid var(--line);
+			border-bottom: 1px solid var(--line);
 			background: var(--panel);
 		}
 		.shell:not(.desktop) .list-head h2 {
 			color: var(--heading);
 			font-size: 1.15rem;
-			letter-spacing: 0.14em;
+			font-weight: 700;
+			letter-spacing: 0.04em;
 			text-transform: none;
 		}
 		.shell:not(.desktop) .head-actions {
@@ -7646,40 +8029,41 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			display: none;
 		}
 		.shell:not(.desktop) .link,
-		.shell:not(.desktop) .lock,
 		.shell:not(.desktop) .close {
 			display: none;
 		}
-		/* Compact, phone-native composer: attach + one picker icon + pill input + round send button. */
+		/* Compact, phone-native composer: rounded pill + round cobalt send button. */
 		.shell:not(.desktop) .composer {
 			align-items: flex-end;
-			gap: 0.15rem;
-			padding: 0.4rem 0.5rem max(0.4rem, env(safe-area-inset-bottom));
+			gap: 0.45rem;
+			padding: 0.45rem 0.65rem max(0.45rem, env(safe-area-inset-bottom));
+		}
+		.shell:not(.desktop) .composer-pill {
+			padding: 0.15rem 0.3rem;
 		}
 		.shell:not(.desktop) .composer .attach-btn,
 		.shell:not(.desktop) .composer .emoji-btn {
-			width: 2.5rem;
-			height: 2.5rem;
-			min-height: 2.5rem;
+			width: 2.4rem;
+			height: 2.4rem;
+			min-height: 2.4rem;
 			padding: 0;
 			border-radius: 50%;
 		}
 		.shell:not(.desktop) .composer .attach-btn :global(svg),
 		.shell:not(.desktop) .composer .emoji-btn :global(svg) {
-			width: 22px;
-			height: 22px;
+			width: 21px;
+			height: 21px;
 		}
 		.shell:not(.desktop) .composer .composer-input {
-			min-height: 2.5rem;
+			min-height: 2.4rem;
 			max-height: 6.7rem;
-			padding: 0.55rem 0.95rem;
-			border-radius: 1.25rem;
+			padding: 0.48rem 0.45rem;
 			line-height: 1.4rem;
 		}
 		.shell:not(.desktop) .composer button.send-btn.send-btn {
-			width: 2.5rem;
-			height: 2.5rem;
-			min-height: 2.5rem;
+			width: 2.65rem;
+			height: 2.65rem;
+			min-height: 2.65rem;
 			border-radius: 50%;
 		}
 		.shell:not(.desktop) .picker-bar {
@@ -7701,7 +8085,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		.shell:not(.desktop) .field {
 			font-size: var(--fs-small);
 		}
-		.shell:not(.desktop) .lock,
 		.shell:not(.desktop) .badge,
 		.shell:not(.desktop) .live-tag,
 		.shell:not(.desktop) .ggroup h3,
@@ -7734,7 +8117,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		width: 2.75rem;
 		height: 2.75rem;
 		padding: 0;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: 50%;
 		background: var(--panel-2);
 		color: var(--heading);
@@ -7879,7 +8262,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		align-items: center;
 		gap: 0.25rem;
 		padding: 0.15rem 0.5rem;
-		border: 0.5px solid var(--danger);
+		border: 1px solid var(--danger);
 		border-radius: var(--radius);
 		color: var(--danger);
 		font-size: 0.7rem;
@@ -7941,7 +8324,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		width: 3rem;
 		height: 3rem;
 		min-height: 3rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: 50%;
 	}
 	.shell button.ibtn.ibtn.req-accept {
@@ -8007,14 +8390,29 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.shell:not(.desktop) .req-row .contact {
 		min-height: 0;
 		padding-block: 0.45rem;
-		border-bottom: 0.5px solid var(--line);
+		border-bottom: 1px solid var(--line);
 	}
 	.shell:not(.desktop) .req-row .avatar {
 		width: 2rem;
 		height: 2rem;
 	}
 
-	/* Groups */
+	/* Groups & Date separators */
+	.date-sep {
+		display: flex;
+		justify-content: center;
+		margin: 0.45rem 0;
+	}
+	.date-sep span {
+		padding: 0.18rem 0.72rem;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--panel) 88%, transparent);
+		color: var(--muted);
+		font-size: var(--fs-cap);
+		font-weight: 500;
+		line-height: 1.45;
+	}
 	.sysline {
 		align-self: center;
 		max-width: 90%;

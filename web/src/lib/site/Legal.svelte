@@ -61,7 +61,7 @@
 		padding: 0 1rem;
 	}
 	.top {
-		border-bottom: 0.5px solid var(--line);
+		border-bottom: 1px solid var(--line);
 		background: var(--panel);
 	}
 	.bar {
@@ -83,7 +83,7 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.25rem;
-		border-bottom: 0.5px solid var(--line);
+		border-bottom: 1px solid var(--line);
 		margin-bottom: 2rem;
 	}
 	.tabs a {
@@ -121,7 +121,7 @@
 		margin: 0 0 1.5rem;
 	}
 	.doc :global(.short) {
-		border: 0.5px solid var(--line);
+		border: 1px solid var(--line);
 		background: var(--panel);
 		border-radius: var(--radius);
 		padding: 0.9rem 1rem;
@@ -170,7 +170,7 @@
 	}
 	.doc :global(th),
 	.doc :global(td) {
-		border: 0.5px solid var(--line);
+		border: 1px solid var(--line);
 		padding: 0.45rem 0.6rem;
 		text-align: left;
 		vertical-align: top;

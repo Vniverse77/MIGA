@@ -143,7 +143,7 @@
 <style>
 	select {
 		padding: 0.35rem 0.5rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: var(--bg);
 		color: var(--text);
@@ -169,7 +169,7 @@
 		align-items: center;
 		gap: 0.5rem;
 		padding: 0.35rem 0.6rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: var(--bg);
 		color: var(--text);
@@ -201,7 +201,7 @@
 		max-height: 80dvh;
 		overflow-y: auto;
 		padding: 0.55rem 0.5rem calc(0.5rem + env(safe-area-inset-bottom));
-		border-top: 0.5px solid var(--line-strong);
+		border-top: 1px solid var(--line-strong);
 		border-radius: 12px 12px 0 0;
 		background: var(--panel);
 		color: var(--text);
@@ -276,7 +276,7 @@
 		padding: 0.25rem;
 		list-style: none;
 		background: var(--panel-2);
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 	}
 	.pop li {

@@ -137,12 +137,16 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  private var pendingTapTag: String? = null
+
   // A tap on a message notification: the page knows which chat the tag belongs to.
   private fun routeTap(intent: Intent?) {
     val tag = intent?.getStringExtra("miga_tag") ?: return
     intent.removeExtra("miga_tag")
+    pendingTapTag = tag
+    val w = web ?: return
     val quoted = org.json.JSONObject.quote(tag)
-    web?.evaluateJavascript("window.__migaTap && window.__migaTap($quoted)", null)
+    w.evaluateJavascript("window.__migaTap && window.__migaTap($quoted)", null)
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -155,6 +159,8 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     MigaService.ensureChannels(this)
+    MigaService.setUiState(MigaService.UiState.FOREGROUND)
+    routeTap(intent)
     applyBackground()
     window.setBackgroundDrawable(backdrop)
     val content = findViewById<android.view.View>(android.R.id.content)
@@ -167,6 +173,39 @@ class MainActivity : TauriActivity() {
       backdrop.invalidateSelf()
       WindowInsetsCompat.CONSUMED
     }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    MigaService.setUiState(MigaService.UiState.FOREGROUND)
+    if (prefs().getBoolean("bg", true)) {
+      try {
+        startService(Intent(this, MigaService::class.java).setAction(MigaService.ACTION_UI_FOREGROUND))
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  override fun onPause() {
+    MigaService.setUiState(MigaService.UiState.BACKGROUND)
+    if (prefs().getBoolean("bg", true)) {
+      try {
+        startService(Intent(this, MigaService::class.java).setAction(MigaService.ACTION_UI_BACKGROUND))
+      } catch (_: Exception) {
+      }
+    }
+    super.onPause()
+  }
+
+  override fun onDestroy() {
+    MigaService.setUiState(MigaService.UiState.DESTROYED)
+    if (prefs().getBoolean("bg", true)) {
+      try {
+        startService(Intent(this, MigaService::class.java).setAction(MigaService.ACTION_UI_DESTROYED))
+      } catch (_: Exception) {
+      }
+    }
+    super.onDestroy()
   }
 
   // Back is handled by the page first: it steps back inside the app and answers false only on the list.
@@ -465,6 +504,47 @@ class MainActivity : TauriActivity() {
         canGoBack = can
         backCallback?.isEnabled = can
       }
+    }
+
+    @JavascriptInterface
+    fun configureWatch(url: String, address: String, token: String) {
+      MigaService.saveWatchConfig(this@MainActivity, url, address, token)
+      if (prefs().getBoolean("bg", true)) {
+        try {
+          ContextCompat.startForegroundService(
+            this@MainActivity,
+            Intent(this@MainActivity, MigaService::class.java)
+              .setAction(MigaService.ACTION_CONFIGURE_WATCH)
+              .putExtra(MigaService.EXTRA_URL, url)
+              .putExtra(MigaService.EXTRA_ADDRESS, address)
+              .putExtra(MigaService.EXTRA_TOKEN, token)
+          )
+        } catch (_: Exception) {
+        }
+      }
+    }
+
+    @JavascriptInterface
+    fun clearWatch() {
+      MigaService.clearWatchConfig(this@MainActivity)
+      if (prefs().getBoolean("bg", true)) {
+        try {
+          startService(Intent(this@MainActivity, MigaService::class.java).setAction(MigaService.ACTION_CLEAR_WATCH))
+        } catch (_: Exception) {
+        }
+      }
+    }
+
+    @JavascriptInterface
+    fun markHandled(id: String) {
+      MigaService.markHandled(id)
+    }
+
+    @JavascriptInterface
+    fun consumePendingTap(): String {
+      val tag = pendingTapTag ?: return ""
+      pendingTapTag = null
+      return tag
     }
   }
 }

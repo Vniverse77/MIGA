@@ -48,6 +48,9 @@ export type GroupRecord = {
 	gone?: string[];
 	/** Highest epoch for which I already asked the admin for the state. */
 	wanted?: number;
+	/** Shared group photo attachment + LWW timestamp (`photoTs` stays set after removal so older states don't bring it back). */
+	photoAtt?: Att;
+	photoTs?: number;
 };
 
 export type GroupMessage = {
@@ -70,11 +73,16 @@ export type GroupMessage = {
 	sys?: SysLine;
 };
 
-export type SysKind = 'created' | 'added' | 'joined' | 'left' | 'removed' | 'banned' | 'unbanned' | 'renamed' | 'admin';
-/** `by`: who did it (the admin), `who`: whom it is about, `name`: the new name (renamed). */
+export type SysKind = 'created' | 'added' | 'joined' | 'left' | 'removed' | 'banned' | 'unbanned' | 'renamed' | 'admin' | 'photo' | 'photo_removed';
+/** `by`: who did it, `who`: whom it is about, `name`: the new name (renamed). */
 export type SysLine = { k: SysKind; by?: string; who?: string; name?: string };
 
-const SYS_KINDS: SysKind[] = ['created', 'added', 'joined', 'left', 'removed', 'banned', 'unbanned', 'renamed', 'admin'];
+const SYS_KINDS: SysKind[] = ['created', 'added', 'joined', 'left', 'removed', 'banned', 'unbanned', 'renamed', 'admin', 'photo', 'photo_removed'];
+
+/** Deterministic id for photo change system lines so duplicates across relays/sync collapse, while multiple changes keep distinct lines. */
+export function photoSysId(gid: string, ts: number, by: string, removed: boolean): string {
+	return bytesToHex(sha256(utf8ToBytes(`miga-sys-photo\0${gid}\0${ts}\0${by}\0${removed ? 1 : 0}`))).slice(0, 32);
+}
 
 /** Deterministic id, so two devices that derive the same line store it once. */
 export function sysId(gid: string, epoch: number, line: SysLine): string {
@@ -127,7 +135,8 @@ export type GroupSync =
 	| { k: 'grp'; rec: GroupRecord }
 	| { k: 'gmsg'; gid: string; message: GroupMessage }
 	| { k: 'gdel'; gid: string; ids: string[] }
-	| { k: 'gedit'; gid: string; id: string; text: string; ts: number };
+	| { k: 'gedit'; gid: string; id: string; text: string; ts: number }
+	| { k: 'gphoto'; gid: string; att: Att | null; ts: number; by?: string };
 
 export type GroupErrorCode =
 	| 'not_admin'
@@ -302,6 +311,9 @@ export function cleanRecord(value: unknown): GroupRecord | null {
 	if (!statuses.includes(r.status as GroupStatus)) return null;
 	const inState = (list: unknown) =>
 		Array.isArray(list) ? sortedUnique(list.filter((a): a is string => typeof a === 'string' && state.members.includes(a))) : [];
+	const photoAtt = r.photoAtt ? (cleanAtt(r.photoAtt, false) ?? undefined) : undefined;
+	const photoTsRaw = Number(r.photoTs);
+	const photoTs = Number.isFinite(photoTsRaw) && photoTsRaw > 0 ? Math.floor(photoTsRaw) : undefined;
 	return {
 		state,
 		sig: r.sig as string,
@@ -314,7 +326,9 @@ export function cleanRecord(value: unknown): GroupRecord | null {
 		...(r.muted === true ? { muted: true } : {}),
 		since: Number(r.since) || 0,
 		...(Array.isArray(r.gone) && r.gone.length ? { gone: cleanMsgIds2(r.gone) } : {}),
-		...(Number.isInteger(r.wanted) ? { wanted: r.wanted } : {})
+		...(Number.isInteger(r.wanted) ? { wanted: r.wanted } : {}),
+		...(photoAtt ? { photoAtt } : {}),
+		...(photoTs ? { photoTs } : {})
 	};
 }
 

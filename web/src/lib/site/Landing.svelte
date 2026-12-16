@@ -551,7 +551,7 @@
 		height: 1.35rem;
 		margin-left: 0.6rem;
 		padding: 0 0.3rem;
-		border: 0.5px solid currentColor;
+		border: 1px solid currentColor;
 		border-radius: var(--radius);
 		font: inherit;
 		font-size: 0.7rem;
@@ -725,7 +725,7 @@
 		vertical-align: middle;
 		margin-left: 0.4rem;
 		padding: 0.05rem 0.4rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		color: var(--muted);
 		font-size: 0.7rem;
@@ -846,7 +846,7 @@
 		place-items: center;
 		width: 1.7rem;
 		height: 1.7rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: 50%;
 		color: var(--link);
 		font-size: 0.8rem;
@@ -858,7 +858,7 @@
 	}
 	.way {
 		padding: 0.9rem 0;
-		border-top: 0.5px solid var(--line);
+		border-top: 1px solid var(--line);
 	}
 	.steps .cmd {
 		margin-bottom: 0;
@@ -926,7 +926,7 @@
 		place-items: center;
 		width: 2.2rem;
 		height: 2.2rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: 50%;
 		background: var(--bg);
 		color: var(--link);
@@ -1016,7 +1016,7 @@
 	}
 	.cap {
 		padding: 1rem;
-		border: 0.5px solid var(--line);
+		border: 1px solid var(--line);
 		border-radius: var(--radius-lg);
 		background: color-mix(in srgb, var(--panel) 85%, transparent);
 		backdrop-filter: blur(6px);
@@ -1059,7 +1059,7 @@
 	}
 	.video video {
 		width: 100%;
-		border: 0.5px solid var(--line);
+		border: 1px solid var(--line);
 		border-radius: var(--radius-lg);
 		background: #000;
 	}
@@ -1071,7 +1071,7 @@
 		margin-top: 1.5rem;
 	}
 	details {
-		border: 0.5px solid var(--line);
+		border: 1px solid var(--line);
 		border-radius: var(--radius-lg);
 		background: color-mix(in srgb, var(--panel) 92%, transparent);
 		backdrop-filter: blur(6px);
@@ -1113,7 +1113,7 @@
 	footer {
 		margin-top: 6rem;
 		padding: 2.5rem 0;
-		border-top: 0.5px solid var(--line);
+		border-top: 1px solid var(--line);
 		background: var(--panel);
 	}
 	.foot {
@@ -1212,7 +1212,7 @@
 			flex: 0 0 76%;
 			width: 76%;
 			height: auto;
-			border: 0.5px solid var(--line-strong);
+			border: 1px solid var(--line-strong);
 			border-radius: 1.2rem;
 			scroll-snap-align: center;
 		}

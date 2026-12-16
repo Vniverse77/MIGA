@@ -74,7 +74,7 @@
 		align-items: stretch;
 		min-width: 0;
 		max-width: 100%;
-		border: 0.5px solid var(--line);
+		border: 1px solid var(--line);
 		border-left: 3px solid var(--accent-2);
 		border-radius: 10px;
 		background: var(--panel-2, var(--panel));

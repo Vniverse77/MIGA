@@ -160,6 +160,59 @@ Deno.test({
 	}
 });
 
+Deno.test({
+	name: 'watch token: registers read-only wake listener, silent sends skip wake, null revokes token',
+	...opts,
+	async fn() {
+		const h = new Harness();
+		await h.init();
+		try {
+			const alice = newIdentity();
+			const bob = newIdentity();
+			const a = connect(h, alice);
+			const b = connect(h, bob);
+			a.client.connect();
+			b.client.connect();
+			await Promise.all([a.waitReady(1), b.waitReady(1)]);
+			const token = randomId() + randomId();
+			b.client.setWatchToken(token);
+			await sleep(150);
+
+			// Open a raw read-only watch WebSocket against the real Go relay.
+			const ws = new WebSocket(h.url);
+			const frames: Record<string, unknown>[] = [];
+			let opened = false;
+			ws.onmessage = (ev) => {
+				const f = JSON.parse(String(ev.data)) as Record<string, unknown>;
+				frames.push(f);
+				if (f.t === 'challenge') ws.send(JSON.stringify({ t: 'watch', pub: bob.address, token }));
+				else if (f.t === 'watch_ok') opened = true;
+			};
+			for (let i = 0; i < 100 && !opened; i++) await sleep(20);
+			if (!opened) throw new Error('watcher failed to register');
+
+			a.client.send(bob.address, 'ctl-watch-1', 'hidden-ctl', true);
+			a.client.send(bob.address, 'msg-watch-1', 'cipher-body', false);
+			for (let i = 0; i < 100 && !frames.some((f) => f.t === 'wake'); i++) await sleep(20);
+			const wakes = frames.filter((f) => f.t === 'wake');
+			assertEq(wakes.length, 1, 'only non-silent message wakes');
+			assertEq(wakes[0].id, 'msg-watch-1', 'wake carries msg id');
+			if (wakes[0].body) throw new Error('wake must never carry body');
+
+			b.client.setWatchToken(null);
+			let closed = false;
+			ws.onclose = () => (closed = true);
+			for (let i = 0; i < 100 && !closed; i++) await sleep(20);
+			if (!closed) throw new Error('watcher did not close on revocation');
+
+			a.client.close();
+			b.client.close();
+		} finally {
+			await h.dispose();
+		}
+	}
+});
+
 function assertEq(a: unknown, b: unknown, msg: string): void {
 	if (a !== b) throw new Error(`${msg}: got ${String(a)}, want ${String(b)}`);
 }

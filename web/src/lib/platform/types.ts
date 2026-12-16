@@ -85,6 +85,14 @@ export interface BackupTarget {
 	forget(ref: string): Promise<void>;
 }
 
+export interface WatchBridge {
+	configure(cfg: { url: string; address: string; token: string }): void;
+	clear(): void;
+	markHandled(id: string): void;
+	consumePendingTap(): string | null;
+	onFallbackTap?(cb: (tag: string) => void): void;
+}
+
 export interface Platform {
 	/** Where automatic backup writes. Absent only if a build has no way at all (it always has the download fallback). */
 	readonly backupTarget: BackupTarget;
@@ -99,6 +107,8 @@ export interface Platform {
 	readonly linkPreview?: LinkPreviewFetcher;
 	/** Background connection setting; absent in the browser, where a closed tab cannot keep a connection. */
 	readonly background?: BackgroundControl;
+	/** Native read-only wake watcher for closed-app notifications (Android). */
+	readonly watch?: WatchBridge;
 	/** Desktop: the unread total (muted chats left out) for the tray icon. */
 	setUnread?(count: number): void;
 	/** Keyboard shortcuts; undefined on builds that have no keyboard layer (mobile). */

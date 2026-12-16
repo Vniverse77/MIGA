@@ -61,6 +61,9 @@ export const clearOwnPhoto = () => del('photo:own');
 export const loadPeerPhoto = (address: string) => get<PeerPhoto>('photo:' + address);
 export const savePeerPhoto = (address: string, p: PeerPhoto) => put('photo:' + address, p);
 export const clearPeerPhoto = (address: string) => del('photo:' + address);
+export const loadGroupPhoto = (gid: string) => get<PeerPhoto>('gphoto:' + gid);
+export const saveGroupPhoto = (gid: string, p: PeerPhoto) => put('gphoto:' + gid, p);
+export const clearGroupPhoto = (gid: string) => del('gphoto:' + gid);
 
 /** Which photo version (hash, or '' for "nothing") each contact was last told about. Device-local. */
 export const loadPhotoSent = async () => (await get<Record<string, string>>('photo:sent')) ?? {};

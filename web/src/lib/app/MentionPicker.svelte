@@ -29,7 +29,7 @@
 		list-style: none;
 		max-height: 12.5rem;
 		overflow-y: auto;
-		border-top: 0.5px solid var(--line);
+		border-top: 1px solid var(--line);
 		background: var(--panel);
 	}
 	button {

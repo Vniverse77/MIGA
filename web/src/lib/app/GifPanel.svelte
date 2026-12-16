@@ -160,7 +160,7 @@
 		gap: 0.4rem;
 		height: min(18rem, 40dvh);
 		padding: 0.6rem 1.25rem;
-		border-top: 0.5px solid var(--line);
+		border-top: 1px solid var(--line);
 		background: var(--panel);
 		outline: none;
 	}
@@ -210,7 +210,7 @@
 		gap: 0.3rem;
 		min-height: 2.2rem;
 		padding: 0 0.7rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: none;
 		color: var(--text);
@@ -240,7 +240,7 @@
 		border-radius: var(--radius);
 		overflow: hidden;
 		background: var(--bg);
-		border: 0.5px solid var(--line);
+		border: 1px solid var(--line);
 	}
 	.tile .pick {
 		display: block;
@@ -273,7 +273,7 @@
 		height: 1.6rem;
 		min-height: 0;
 		padding: 0;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: 50%;
 		background: color-mix(in srgb, var(--bg) 80%, transparent);
 		color: var(--heading);
@@ -295,7 +295,7 @@
 		justify-self: center;
 		min-height: 2.2rem;
 		padding: 0 0.8rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: none;
 		color: var(--muted);

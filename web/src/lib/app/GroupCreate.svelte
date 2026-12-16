@@ -12,15 +12,27 @@
 	let {
 		contacts,
 		avSrc,
+		photoPreview = null,
+		onpickphoto,
+		onclearphoto,
 		oncreate,
 		onclose
-	}: { contacts: Pick[]; avSrc: (address: string) => string; oncreate: (name: string, picked: string[], gid: string) => Promise<void> | void; onclose: () => void } = $props();
+	}: {
+		contacts: Pick[];
+		avSrc: (address: string) => string;
+		photoPreview?: string | null;
+		onpickphoto?: (file: File) => void;
+		onclearphoto?: () => void;
+		oncreate: (name: string, picked: string[], gid: string) => Promise<void> | void;
+		onclose: () => void;
+	} = $props();
 
 	const max = MAX_MEMBERS - 1;
 	const gid = randomId();
 	let name = $state('');
 	let picked = $state<string[]>([]);
 	let busy = $state(false);
+	let photoInput = $state<HTMLInputElement | null>(null);
 	const full = $derived(picked.length >= max);
 	const ok = $derived(canCreate(name, picked.length));
 
@@ -39,7 +51,28 @@
 <Sheet title={t('g_new')} {onclose} {busy}>
 	<form class="gc" onsubmit={submit}>
 		<div class="head">
-			<img class="gav" src={groupAvatarUrl(gid)} alt="" width="56" height="56" />
+			<div class="gav-wrap">
+				<img class="gav" class:px={!photoPreview} src={photoPreview || groupAvatarUrl(gid)} alt="" width="56" height="56" />
+				{#if onpickphoto}
+					<button type="button" class="ic" data-group-create-photo disabled={busy} title={t('g_photo_change')} aria-label={t('g_photo_change')} onclick={() => photoInput?.click()}><Icon name="camera" size={16} /></button>
+					{#if photoPreview && onclearphoto}
+						<button type="button" class="ic danger" disabled={busy} title={t('g_photo_remove')} aria-label={t('g_photo_remove')} onclick={onclearphoto}><Icon name="trash" size={16} /></button>
+					{/if}
+					<input
+						bind:this={photoInput}
+						class="hidden-file"
+						type="file"
+						accept="image/*"
+						tabindex="-1"
+						aria-hidden="true"
+						onchange={(e) => {
+							const f = e.currentTarget.files?.[0];
+							e.currentTarget.value = '';
+							if (f) onpickphoto(f);
+						}}
+					/>
+				{/if}
+			</div>
 			<input data-autofocus bind:value={name} maxlength={MAX_GROUP_NAME} placeholder={t('g_name_ph')} aria-label={t('g_name')} autocomplete="off" enterkeyhint="done" />
 		</div>
 		<div class="count" role="status" data-picked={picked.length}>
@@ -78,13 +111,44 @@
 		align-items: center;
 		gap: 0.75rem;
 	}
+	.gav-wrap {
+		display: flex;
+		align-items: center;
+		gap: 0.25rem;
+		flex: none;
+	}
+	.hidden-file {
+		display: none;
+	}
+	.ic {
+		display: grid;
+		place-items: center;
+		width: 34px;
+		height: 34px;
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius);
+		background: transparent;
+		color: var(--muted);
+		cursor: pointer;
+	}
+	.ic:hover:not(:disabled) {
+		background: var(--panel-2);
+		color: var(--text);
+	}
+	.ic.danger:hover:not(:disabled) {
+		color: var(--danger);
+	}
 	.gav {
 		flex: none;
 		width: 56px;
 		height: 56px;
-		border-radius: 12px;
+		border-radius: 50%;
+		object-fit: cover;
+		border: 1px solid var(--line-strong);
+	}
+	.gav.px {
 		image-rendering: pixelated;
-		border: 0.5px solid var(--line-strong);
 	}
 	input {
 		flex: 1;

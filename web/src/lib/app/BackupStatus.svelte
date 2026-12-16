@@ -130,7 +130,7 @@
 	button.with-icon,
 	button.quiet {
 		padding: 0.5rem 0.9rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: transparent;
 		color: var(--link);

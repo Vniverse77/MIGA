@@ -176,7 +176,7 @@
 		max-width: 28rem;
 		min-width: min(25rem, 100%);
 		padding: 1.25rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius-lg);
 		background: var(--panel-2);
 	}
@@ -218,7 +218,7 @@
 	input {
 		width: 100%;
 		padding: 0.6rem 0.75rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: var(--bg);
 		font-size: 0.9rem;
@@ -232,7 +232,7 @@
 	}
 	button {
 		padding: 0.5rem 1rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: transparent;
 		color: var(--link);
@@ -313,7 +313,7 @@
 			max-width: none;
 			min-width: 0;
 			padding: 0.55rem 1.1rem calc(1rem + env(safe-area-inset-bottom));
-			border-width: 0.5px 0 0;
+			border-width: 1px 0 0;
 			border-radius: 12px 12px 0 0;
 			background: var(--panel);
 			animation: rise 0.2s ease-out;

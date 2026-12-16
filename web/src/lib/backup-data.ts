@@ -31,6 +31,7 @@ export type BackupContent = {
 	/** Groups (signed records) and their messages. Added in 0.10.5; older files lack them, older apps ignore them. */
 	groups?: GroupRecord[];
 	groupChats?: GroupChats;
+	groupPhotos?: Record<string, { type: string; data: string }>;
 	/** Peers that speak envelope v1 (wire.ts). Added in 0.10.5. */
 	wire?: Negotiated;
 };
@@ -47,6 +48,7 @@ export type Snapshot = {
 	pins?: PinState;
 	groups?: GroupRecord[];
 	groupChats?: GroupChats;
+	groupPhotos?: Record<string, { type: string; data: string }>;
 	wire?: Negotiated;
 };
 
@@ -83,6 +85,14 @@ export function buildBackup(identity: Identity, data: Snapshot, choice: Choice, 
 		const { groups, groupChats } = backupGroups(data.groups, data.groupChats ?? {});
 		if (groups.length) content.groups = groups;
 		if (choice.history && Object.keys(groupChats).length) content.groupChats = groupChats;
+		if (choice.extras && data.groupPhotos) {
+			const gp: Record<string, { type: string; data: string }> = {};
+			const ids = new Set(groups.map((g) => g.state.id));
+			for (const [gid, img] of Object.entries(data.groupPhotos)) {
+				if (ids.has(gid)) gp[gid] = img;
+			}
+			if (Object.keys(gp).length) content.groupPhotos = gp;
+		}
 	}
 	return content;
 }
@@ -170,6 +180,25 @@ export function cleanBackup(value: unknown): BackupContent {
 		out.groups = cleanGroupRecords(raw.groups, me);
 		const groupChats = cleanGroupChats(raw.groupChats, out.groups);
 		if (Object.keys(groupChats).length) out.groupChats = groupChats;
+		if (raw.groupPhotos && typeof raw.groupPhotos === 'object' && !Array.isArray(raw.groupPhotos)) {
+			const gids = new Set(out.groups.map((g) => g.state.id));
+			const gp: Record<string, { type: string; data: string }> = {};
+			for (const [gid, val] of Object.entries(raw.groupPhotos).slice(0, 500)) {
+				if (!gids.has(gid)) continue;
+				const item = (val ?? null) as { type?: unknown; data?: unknown } | null;
+				if (
+					item &&
+					typeof item.type === 'string' &&
+					/^image\/(webp|jpeg|png)$/.test(item.type) &&
+					typeof item.data === 'string' &&
+					item.data.length <= 280_000 &&
+					/^[A-Za-z0-9+/]+={0,2}$/.test(item.data)
+				) {
+					gp[gid] = { type: item.type, data: item.data };
+				}
+			}
+			if (Object.keys(gp).length) out.groupPhotos = gp;
+		}
 	}
 	return out;
 }

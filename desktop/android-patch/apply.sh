@@ -16,13 +16,15 @@ if ! grep -q android.permission.CAMERA "$manifest"; then
   sed -i '0,/<uses-permission/s//<uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-feature android:name="android.hardware.camera" android:required="false" \/>\n    <uses-permission/' "$manifest"
 fi
 # Background connection: permissions and the foreground service declaration (see docs/NOTIFICATIONS.md).
+for p in ACCESS_NETWORK_STATE POST_NOTIFICATIONS FOREGROUND_SERVICE FOREGROUND_SERVICE_REMOTE_MESSAGING WAKE_LOCK; do
+  if ! grep -q "android.permission.$p\"" "$manifest"; then
+    sed -i "0,\\|<uses-permission|s||    <uses-permission android:name=\"android.permission.$p\" />\n    <uses-permission|" "$manifest"
+  fi
+done
 if ! grep -q MigaService "$manifest"; then
-  perms=""
-  for p in POST_NOTIFICATIONS FOREGROUND_SERVICE FOREGROUND_SERVICE_REMOTE_MESSAGING WAKE_LOCK; do
-    perms="$perms    <uses-permission android:name=\"android.permission.$p\" />\n"
-  done
-  sed -i "0,\\|<uses-permission|s||${perms}    <uses-permission|" "$manifest"
-  sed -i 's#</application>#    <service android:name=".MigaService" android:exported="false" android:foregroundServiceType="remoteMessaging" />\n    </application>#' "$manifest"
+  sed -i 's#</application>#    <service android:name=".MigaService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="remoteMessaging" />\n    </application>#' "$manifest"
+elif ! grep -q 'stopWithTask=' "$manifest"; then
+  sed -i 's/android:name=".MigaService"/android:name=".MigaService" android:stopWithTask="false"/' "$manifest"
 fi
 # No Android backup of app data (adb backup, Auto Backup to Google, device transfer): the account key and the chats
 # live in the app's storage and the owner's own encrypted backup file is the only supported copy (docs/BACKUP.md).
@@ -54,8 +56,12 @@ cp -r "$here/res/." "$resdir/"
 find "$resdir" -name 'ic_launcher*.webp' -delete
 rm -f "$resdir/drawable/ic_launcher_background.xml" "$resdir/drawable-v24/ic_launcher_foreground.xml"
 echo "patched $resdir (launcher icons)"
-# Google Play: pin compileSdk/targetSdk (Tauri's template follows the newest SDK; Play needs the API level we tested).
+# Google Play: pin compileSdk/targetSdk (Tauri's template follows the newest SDK; Play needs the API level we tested)
+# and ensure OkHttp is present for the closed-app read-only WebSocket watcher in MigaService.kt.
 gradle="$here/../src-tauri/gen/android/app/build.gradle.kts"
 sed -i -E 's/^(\s*compileSdk\s*=\s*)[0-9]+/\136/; s/^(\s*targetSdk\s*=\s*)[0-9]+/\136/' "$gradle"
 grep -q 'compileSdk = 36' "$gradle" && grep -q 'targetSdk = 36' "$gradle" || { echo "failed to pin SDK 36 in $gradle"; exit 1; }
-echo "patched $gradle (compileSdk 36, targetSdk 36)"
+if ! grep -q 'com.squareup.okhttp3:okhttp' "$gradle"; then
+  sed -i 's/dependencies {/dependencies {\n    implementation("com.squareup.okhttp3:okhttp:4.12.0")/' "$gradle"
+fi
+echo "patched $gradle (compileSdk 36, targetSdk 36, okhttp)"

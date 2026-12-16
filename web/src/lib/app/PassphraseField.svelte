@@ -64,7 +64,7 @@
 	.box {
 		display: flex;
 		align-items: center;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: var(--bg);
 	}

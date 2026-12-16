@@ -91,7 +91,7 @@
 		max-width: 28rem;
 		max-height: calc(100dvh - 2rem);
 		padding: 1.1rem 1.25rem 1.25rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius-lg);
 		background: var(--panel-2);
 		overflow-y: auto;
@@ -171,7 +171,7 @@
 			max-width: none;
 			max-height: 92dvh;
 			padding: 0.55rem 1.1rem calc(1rem + env(safe-area-inset-bottom));
-			border-width: 0.5px 0 0;
+			border-width: 1px 0 0;
 			border-radius: 12px 12px 0 0;
 			background: var(--panel);
 			animation: rise 0.2s ease-out;
@@ -209,7 +209,7 @@
 		gap: 0.45rem;
 		min-height: 2.5rem;
 		padding: 0 1rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		background: transparent;
 		color: var(--link);
@@ -256,7 +256,7 @@
 		gap: 0.75rem;
 		width: 100%;
 		padding: 0.75rem 0.8rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius-lg);
 		background: var(--bg);
 		color: var(--text);
@@ -314,7 +314,7 @@
 		grid-template-columns: auto 1fr;
 		gap: 0.65rem;
 		padding: 0.7rem 0.8rem;
-		border: 0.5px solid var(--danger);
+		border: 1px solid var(--danger);
 		border-radius: var(--radius-lg);
 		background: color-mix(in srgb, var(--danger) 9%, transparent);
 		color: var(--text);

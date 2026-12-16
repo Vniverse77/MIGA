@@ -6,9 +6,9 @@ import { utf8ToBytes } from '@noble/hashes/utils';
 
 const SKIN = ['#efcfb1', '#dcae82', '#b98457', '#8a5d3d', '#f4dcc6'];
 const HAIR = ['#2b2a33', '#4a3426', '#8a5a2b', '#c9a24b', '#8e4a3a', '#5b6270', '#d8d2c4'];
-const SHIRT = ['#3f7f9c', '#2f6f7a', '#4f6fa8', '#7a6fb0', '#c0794f', '#b8924a', '#5d8f6a', '#a95c6f'];
-const PANTS = ['#2e3a4f', '#3b4a55', '#4a4358', '#554a3c'];
-const BG = ['#16222d', '#162b2c', '#1d2335', '#2a2333', '#222b24', '#2b2a22', '#1f2a36', '#26212b'];
+const SHIRT = ['#2b65d9', '#3f7f9c', '#4f6fa8', '#68829e', '#c0794f', '#b8924a', '#52687a', '#9c6348'];
+const PANTS = ['#262e3d', '#343e49', '#3d3935', '#47433c'];
+const BG = ['#151a24', '#161b22', '#191e26', '#1e1d20', '#1b1d1e', '#211d18', '#171f28', '#1c1d22'];
 const EYE = '#16181d';
 
 export const AVATAR_W = 10;
@@ -98,8 +98,8 @@ export function avatarUrl(address: string): string {
 
 // ── Group avatar: a symmetric pixel pattern from the group id (no picture, nothing to store) ──
 
-const GROUP_COLORS = ['#3f7f9c', '#2f6f7a', '#4f6fa8', '#7a6fb0', '#c0794f', '#b8924a', '#5d8f6a', '#a95c6f'];
-const GROUP_BG = ['#16222d', '#162b2c', '#1d2335', '#2a2333', '#222b24', '#2b2a22', '#1f2a36', '#26212b'];
+const GROUP_COLORS = ['#2b65d9', '#3f7f9c', '#4f6fa8', '#68829e', '#c0794f', '#b8924a', '#52687a', '#9c6348'];
+const GROUP_BG = ['#151a24', '#161b22', '#191e26', '#1e1d20', '#1b1d1e', '#211d18', '#171f28', '#1c1d22'];
 export const GROUP_AVATAR_N = 8;
 
 /** An 8x8 mirrored pattern in two colours; deterministic per group id. */

@@ -66,7 +66,7 @@ export function swipeReply(node: HTMLElement, opts: { onreply: () => void; hapti
 				icon = document.createElement('span');
 				icon.className = 'swipe-icon';
 				icon.innerHTML = ICON;
-				icon.style.cssText = `position:absolute;top:50%;right:-2.6rem;display:grid;place-items:center;width:2rem;height:2rem;border:0.5px solid var(--line-strong);border-radius:50%;background:var(--panel-2);color:var(--accent-2);opacity:0;pointer-events:none;`;
+				icon.style.cssText = `position:absolute;top:50%;right:-2.6rem;display:grid;place-items:center;width:2rem;height:2rem;border:1px solid var(--line-strong);border-radius:50%;background:var(--panel-2);color:var(--accent-2);opacity:0;pointer-events:none;`;
 				node.append(icon);
 			} else {
 				mode = 'v';

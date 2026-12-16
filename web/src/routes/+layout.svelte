@@ -1,5 +1,6 @@
 <script lang="ts">
-	// Self-hosted font: no request to a third-party font service.
+	// Self-hosted fonts: no request to a third-party font service.
+	import '@fontsource-variable/inter/wght.css';
 	import '@fontsource-variable/jetbrains-mono/wght.css';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -107,7 +108,7 @@
 		gap: 0.6rem;
 		padding: 0.3rem 0.4rem 0.3rem 0.8rem;
 		background: var(--panel-2);
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius-lg);
 		font-size: 0.8rem;
 		width: max-content;
@@ -145,31 +146,32 @@
 	/* Design tokens shared with vniverse77.com (V5 Design System) so the ecosystem reads as one family. */
 	:global(:root) {
 		--bg: #111112;
-		--panel: #191b1f;
-		--panel-2: #21242b;
+		--panel: #17181b;
+		--panel-2: #1f2127;
 		--line: rgba(255, 255, 255, 0.08);
 		--line-strong: rgba(255, 255, 255, 0.16);
 		--text: #c9cdd6;
 		--heading: #f5f6f8;
-		--muted: #9398a3;
-		--dim: #9398a3;
+		--muted: #8c929d;
+		--dim: #8c929d;
 		--accent: #226bff;
 		--accent-2: #78a8ff;
 		--link: #78a8ff;
 		--accent-ink: #ffffff;
-		--mine: #1648b8;
+		--mine: #193f8f;
+		--bubble-in: #1c1e22;
 		--danger: #f0766b;
 		--radius: 8px;
-		--gm-0: #5cc8b0;
-		--gm-1: #e6a15c;
-		--gm-2: #8aa8ff;
-		--gm-3: #c792ea;
-		--gm-4: #f28b82;
-		--gm-5: #9ed36a;
-		--gm-6: #e8c46a;
-		--gm-7: #5cc3e8;
+		--gm-0: #68a4ff;
+		--gm-1: #e5a95c;
+		--gm-2: #64c2d9;
+		--gm-3: #e07b72;
+		--gm-4: #d4b96a;
+		--gm-5: #8fb8e8;
+		--gm-6: #c79a74;
+		--gm-7: #a5b4c7;
 		--radius-lg: 14px;
-		--font-sans: 'Inter', 'Helvetica Neue', Arial, system-ui, -apple-system, sans-serif;
+		--font-sans: 'Inter Variable', 'Inter', 'Helvetica Neue', Arial, system-ui, -apple-system, sans-serif;
 		--font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
 		--font-serif: Georgia, 'Times New Roman', serif;
 		/* Type scale by input type: dense for mouse and keyboard, larger for touch. */
@@ -190,9 +192,9 @@
 	:global(:root[data-theme='light']) {
 		--bg: #f4f2ea;
 		--panel: #ffffff;
-		--panel-2: #eae7dd;
-		--line: rgba(17, 17, 18, 0.12);
-		--line-strong: rgba(17, 17, 18, 0.24);
+		--panel-2: #ece9df;
+		--line: rgba(17, 17, 18, 0.11);
+		--line-strong: rgba(17, 17, 18, 0.22);
 		--text: #2c2e33;
 		--heading: #111112;
 		--muted: #565961;
@@ -200,16 +202,17 @@
 		--accent: #1b5bff;
 		--accent-2: #226bff;
 		--link: #1b5bff;
-		--mine: #d7e5ff;
+		--mine: #e2ecff;
+		--bubble-in: #ffffff;
 		--danger: #b3261e;
-		--gm-0: #0f7f6b;
-		--gm-1: #b5651d;
-		--gm-2: #3b5bdb;
-		--gm-3: #8e44ad;
-		--gm-4: #c0392b;
-		--gm-5: #3d8b1f;
-		--gm-6: #8a6d00;
-		--gm-7: #0e7ca3;
+		--gm-0: #1b5bff;
+		--gm-1: #9a5412;
+		--gm-2: #0d6a87;
+		--gm-3: #b3382c;
+		--gm-4: #8a6400;
+		--gm-5: #2c5282;
+		--gm-6: #7c4a26;
+		--gm-7: #4a5568;
 		color-scheme: light;
 	}
 	:global(*) {
@@ -224,19 +227,16 @@
 	:global(body) {
 		background: var(--bg);
 		color: var(--text);
-		font:
-			15px/1.6 'JetBrains Mono Variable',
-			'JetBrains Mono',
-			ui-monospace,
-			'Cascadia Mono',
-			Menlo,
-			Consolas,
-			monospace;
+		font: var(--fs-body, 15px)/1.5 var(--font-sans);
+		font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
 		overflow-x: hidden;
 		/* Phones draw edge to edge: keep content clear of the status bar, notch and gesture bar (0 elsewhere). */
 		/* Border box: the padding must not add to the height the app fills (the composer would fall off the screen). */
 		box-sizing: border-box;
 		padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+	}
+	:global(code, pre, kbd, .mono) {
+		font-family: var(--font-mono);
 	}
 	:global(a) {
 		color: var(--link);

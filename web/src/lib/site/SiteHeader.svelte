@@ -95,7 +95,7 @@
 		font-weight: 500;
 		letter-spacing: 0.04em;
 		color: var(--muted);
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		padding: 0.05rem 0.4rem;
 	}
@@ -202,7 +202,7 @@
 		min-width: 1.35rem;
 		height: 1.35rem;
 		padding: 0 0.3rem;
-		border: 0.5px solid var(--line-strong);
+		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		color: var(--muted);
 		font: inherit;
