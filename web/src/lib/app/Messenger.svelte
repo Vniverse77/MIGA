@@ -330,9 +330,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (p === 'key' && needsBackup) return t('set_backup_short');
 		return '';
 	}
-	/** Sun/moon button: the new look grows out of the button in a circle where the browser can do it. */
+	/** Sun/moon button: the new look grows out of the button in a circle. Not in the desktop app: WebKitGTK freezes in a view transition. */
 	function switchLight(e: MouseEvent): void {
-		if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return toggleTheme();
+		if (isDesktop || !document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return toggleTheme();
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		const x = r.left + r.width / 2;
 		const y = r.top + r.height / 2;
