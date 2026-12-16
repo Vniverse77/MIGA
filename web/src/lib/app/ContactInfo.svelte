@@ -3,6 +3,7 @@
 	// Opened by a tap on the name in the chat header or a swipe to the left. Same frame as the group page (Sheet, page).
 	import Sheet from './Sheet.svelte';
 	import Icon from './Icon.svelte';
+	import Address from './Address.svelte';
 	import { t } from '../i18n.svelte';
 
 	let {
@@ -50,6 +51,8 @@
 	} = $props();
 
 	let copied = $state(false);
+	/** The whole address is shown, not only its start. */
+	let whole = $state(false);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	async function copy(): Promise<void> {
 		await oncopy();
@@ -72,11 +75,12 @@
 			<button type="button" onclick={onverify}><Icon name="shield" size={21} /><span>{t('q_verify')}</span></button>
 		</div>
 
-		<section class="info-sec">
+		<section class="info-sec addr">
 			<button type="button" class="info-line tall" title={t('copy_address')} onclick={copy}>
 				<Icon name={copied ? 'check' : 'copy'} size={20} />
-				<span><code>{address}</code><small>{copied ? t('dl_copied') : t('info_address')}</small></span>
+				<span><Address {address} open={whole} toggle={false} /><small>{copied ? t('dl_copied') : t('info_address')}</small></span>
 			</button>
+			<button type="button" class="more" aria-expanded={whole} data-address-more onclick={() => (whole = !whole)}>{t(whole ? 'show_less' : 'show_more')}</button>
 		</section>
 		<section class="info-sec">
 			<button type="button" class="info-line" aria-pressed={pinned} onclick={onpin}><Icon name={pinned ? 'pin-off' : 'pin'} size={20} /><span>{t(pinned ? 'unpin_chat' : 'pin_chat')}</span></button>
@@ -99,11 +103,25 @@
 		color: var(--accent-2);
 		font-size: var(--fs-small);
 	}
-	code {
-		overflow-wrap: anywhere;
-		color: var(--text);
-		font-size: 0.85em;
-		line-height: 1.45;
+	.addr {
+		position: relative;
+	}
+	.addr .info-line > span {
+		flex: 1;
+	}
+	/* On the line of the label, so the address keeps the full width. */
+	.more {
+		position: absolute;
+		right: 10px;
+		bottom: 8px;
+		min-height: var(--ctl);
+		padding: 0 8px;
+		border: 0;
+		background: transparent;
+		color: var(--accent-2);
+		font-size: var(--fs-small);
+		font-weight: 500;
+		cursor: pointer;
 	}
 	small {
 		color: var(--muted);

@@ -21,6 +21,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import PhotoCrop from './PhotoCrop.svelte';
 	import { avatarUrl, groupAvatarUrl } from '../avatar';
 	import { GroupsController } from './groups.svelte';
+	import Address from './Address.svelte';
 	import ContactInfo from './ContactInfo.svelte';
 	import GroupCreate from './GroupCreate.svelte';
 	import GroupSettings from './GroupSettings.svelte';
@@ -4699,7 +4700,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 							{:else if curPage === 'address'}
 					<section class="card">
 						<h2>{t('your_address')}</h2>
-						<code class="selectable">{identity?.address ?? '…'}</code>
+						<Address address={identity?.address ?? '…'} />
 						<button type="button" class="with-icon" onclick={copyAddress}><Icon name="copy" size={16} />{t('copy_address')}</button>
 						{#if inviteUrl}
 							<h3>{t('qr_contact_title')}</h3>
@@ -5010,7 +5011,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 					<section class="card">
 						<h2>{t('your_address')}</h2>
-						<code class="selectable">{identity?.address ?? '…'}</code>
+						<Address address={identity?.address ?? '…'} />
 						<button type="button" class="with-icon" onclick={copyAddress}><Icon name="copy" size={16} />{t('copy_address')}</button>
 					</section>
 				</div>
@@ -5856,9 +5857,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		width: 2.2rem;
 		height: 2.2rem;
 		padding: 0;
-	}
-	.settings code + button {
-		justify-self: start;
 	}
 	.field {
 		display: grid;
@@ -7038,8 +7036,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		justify-content: center;
 		gap: 0.5rem;
 	}
-	.settings .card > .with-icon,
-	.settings .card > code + .with-icon {
+	.settings .card > .with-icon {
 		justify-self: start;
 	}
 	h3 {
