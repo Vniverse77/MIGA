@@ -3,6 +3,7 @@
 	// A bottom sheet on touch, a centred modal with a mouse (Sheet). Non-admins only see leave and mute.
 	import Sheet from './Sheet.svelte';
 	import Icon from './Icon.svelte';
+	import PhotoPick from './PhotoPick.svelte';
 	import { ask } from './ConfirmDialog.svelte';
 	import { groupAvatarUrl } from '../avatar';
 	import { canInvite, canRename, isAdmin, memberActions, memberColor, mustTransferBeforeLeaving, type MemberAction } from '../group-ui';
@@ -66,7 +67,6 @@
 	});
 	let adding = $state(false);
 	let busy = $state(false);
-	let photoInput = $state<HTMLInputElement | null>(null);
 	const full = $derived(st.members.length >= MAX_MEMBERS);
 	const nameChanged = $derived(name.trim() !== '' && name.trim().replace(/\s+/g, ' ') !== st.name);
 
@@ -103,25 +103,11 @@
 <Sheet title={t('info')} variant="page" {onclose} {busy}>
 	<div data-group-settings>
 		<div class="info-hero">
-			<div class="gav-wrap">
+			{#if live && onphoto}
+				<PhotoPick src={gavSrc ?? groupAvatarUrl(st.id)} has={hasPhoto} size={104} label={t('g_photo_change')} disabled={busy} onpick={(file) => void onphoto(file)} />
+			{:else}
 				<img class="info-photo" class:px={!hasPhoto} src={gavSrc ?? groupAvatarUrl(st.id)} alt="" width="104" height="104" />
-				{#if live && onphoto}
-					<button type="button" class="cam" data-group-photo-pick disabled={busy} title={t('g_photo_change')} aria-label={t('g_photo_change')} onclick={() => photoInput?.click()}><Icon name="camera" size={18} /></button>
-					<input
-						bind:this={photoInput}
-						class="hidden-file"
-						type="file"
-						accept="image/*"
-						tabindex="-1"
-						aria-hidden="true"
-						onchange={(e) => {
-							const f = e.currentTarget.files?.[0];
-							e.currentTarget.value = '';
-							if (f) void onphoto(f);
-						}}
-					/>
-				{/if}
-			</div>
+			{/if}
 			{#if admin}
 				<form
 					class="rename"
@@ -212,30 +198,6 @@
 </Sheet>
 
 <style>
-	.gav-wrap {
-		position: relative;
-	}
-	.cam {
-		position: absolute;
-		right: -4px;
-		bottom: 2px;
-		display: grid;
-		place-items: center;
-		width: 36px;
-		height: 36px;
-		padding: 0;
-		border: 3px solid var(--panel);
-		border-radius: 50%;
-		background: var(--accent);
-		color: var(--accent-ink);
-		cursor: pointer;
-	}
-	.cam:hover:not(:disabled) {
-		background: var(--accent-2);
-	}
-	.hidden-file {
-		display: none;
-	}
 	.count {
 		color: var(--muted);
 		font-size: var(--fs-small);

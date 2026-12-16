@@ -2,6 +2,7 @@
 	// New group: a name, up to four of my contacts, a generated pixel avatar. A bottom sheet on touch, a centred modal with a mouse (Sheet).
 	import Sheet from './Sheet.svelte';
 	import Icon from './Icon.svelte';
+	import PhotoPick from './PhotoPick.svelte';
 	import { groupAvatarUrl } from '../avatar';
 	import { canCreate } from '../group-ui';
 	import { MAX_GROUP_NAME, MAX_MEMBERS } from '../groups';
@@ -32,7 +33,6 @@
 	let name = $state('');
 	let picked = $state<string[]>([]);
 	let busy = $state(false);
-	let photoInput = $state<HTMLInputElement | null>(null);
 	const full = $derived(picked.length >= max);
 	const ok = $derived(canCreate(name, picked.length));
 
@@ -51,28 +51,18 @@
 <Sheet title={t('g_new')} {onclose} {busy}>
 	<form class="gc" onsubmit={submit}>
 		<div class="head">
-			<div class="gav-wrap">
-				<img class="gav" class:px={!photoPreview} src={photoPreview || groupAvatarUrl(gid)} alt="" width="56" height="56" />
-				{#if onpickphoto}
-					<button type="button" class="ic" data-group-create-photo disabled={busy} title={t('g_photo_change')} aria-label={t('g_photo_change')} onclick={() => photoInput?.click()}><Icon name="camera" size={16} /></button>
-					{#if photoPreview && onclearphoto}
-						<button type="button" class="ic danger" disabled={busy} title={t('g_photo_remove')} aria-label={t('g_photo_remove')} onclick={onclearphoto}><Icon name="trash" size={16} /></button>
-					{/if}
-					<input
-						bind:this={photoInput}
-						class="hidden-file"
-						type="file"
-						accept="image/*"
-						tabindex="-1"
-						aria-hidden="true"
-						onchange={(e) => {
-							const f = e.currentTarget.files?.[0];
-							e.currentTarget.value = '';
-							if (f) onpickphoto(f);
-						}}
-					/>
-				{/if}
-			</div>
+			{#if onpickphoto}
+				<PhotoPick
+					src={photoPreview || groupAvatarUrl(gid)}
+					has={!!photoPreview}
+					size={60}
+					label={t('g_photo_change')}
+					clearLabel={t('g_photo_remove')}
+					disabled={busy}
+					onpick={onpickphoto}
+					onclear={onclearphoto}
+				/>
+			{/if}
 			<input data-autofocus bind:value={name} maxlength={MAX_GROUP_NAME} placeholder={t('g_name_ph')} aria-label={t('g_name')} autocomplete="off" enterkeyhint="done" />
 		</div>
 		<div class="count" role="status" data-picked={picked.length}>
@@ -94,7 +84,7 @@
 			{/each}
 		</ul>
 		{#if full}<p class="hint" role="status">{t('g_limit_members', { n: MAX_MEMBERS })}</p>{/if}
-		<div class="actions">
+		<div class="end">
 			<button type="submit" class="go" disabled={!ok || busy} title={t('g_create')} aria-label={t('g_create')} data-create><Icon name="check" size={22} /></button>
 		</div>
 	</form>
@@ -109,50 +99,30 @@
 	.head {
 		display: flex;
 		align-items: center;
-		gap: 0.75rem;
+		gap: 1rem;
 	}
-	.gav-wrap {
-		display: flex;
-		align-items: center;
-		gap: 0.25rem;
-		flex: none;
-	}
-	.hidden-file {
-		display: none;
-	}
-	.ic {
-		display: grid;
-		place-items: center;
-		width: 34px;
-		height: 34px;
-		padding: 0;
-		border: 0;
-		border-radius: var(--radius);
-		background: transparent;
-		color: var(--muted);
-		cursor: pointer;
-	}
-	.ic:hover:not(:disabled) {
-		background: var(--panel-2);
-		color: var(--text);
-	}
-	.ic.danger:hover:not(:disabled) {
-		color: var(--danger);
-	}
-	.gav {
-		flex: none;
-		width: 56px;
-		height: 56px;
-		border-radius: 50%;
-		object-fit: cover;
-		border: 1px solid var(--line-strong);
-	}
-	.gav.px {
-		image-rendering: pixelated;
-	}
-	input {
+	/* The same line as the name on the group page. */
+	.head input {
 		flex: 1;
 		min-width: 0;
+		height: 40px;
+		padding: 0 2px;
+		border: 0;
+		border-bottom: 1px solid var(--line-strong);
+		border-radius: 0;
+		background: transparent;
+		color: var(--heading);
+		font-size: 1.05rem;
+		font-weight: 500;
+	}
+	.head input::placeholder {
+		color: var(--muted);
+		font-weight: 400;
+	}
+	.head input:focus {
+		border-bottom-color: var(--accent-2);
+		outline: none;
+		box-shadow: 0 1px 0 var(--accent-2);
 	}
 	.count {
 		display: flex;
@@ -183,8 +153,8 @@
 		align-items: center;
 		gap: 0.65rem;
 		width: 100%;
-		min-height: 48px;
-		padding: 0.3rem 0.5rem;
+		min-height: max(var(--line-row), 44px);
+		padding: 0.25rem 0.5rem;
 		border: 0;
 		border-radius: var(--radius);
 		background: transparent;
@@ -222,7 +192,7 @@
 		width: 22px;
 		height: 22px;
 		border: 1.5px solid var(--line-strong);
-		border-radius: 6px;
+		border-radius: 50%;
 		color: var(--accent-ink);
 	}
 	.row.on .box {
@@ -236,7 +206,7 @@
 		font-size: var(--fs-small);
 		list-style: none;
 	}
-	.actions {
+	.end {
 		display: flex;
 		justify-content: flex-end;
 	}

@@ -40,8 +40,9 @@
 	onMount(() => {
 		opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		stack.push(close);
-		// A page takes the focus itself, so no button starts with a ring and no keyboard opens.
-		(page ? panel : panel?.querySelector<HTMLElement>('[data-autofocus], input, button'))?.focus({ preventScroll: true });
+		// The field to fill in, else the panel itself: no button starts with a ring. A page never opens the keyboard.
+		const first = page ? null : (panel?.querySelector<HTMLElement>('[data-autofocus]') ?? panel?.querySelector<HTMLElement>('.body input:not([type=file])'));
+		(first ?? panel)?.focus({ preventScroll: true });
 		return () => {
 			stack = stack.filter((fn) => fn !== close);
 			if (opener?.isConnected) opener.focus({ preventScroll: true });

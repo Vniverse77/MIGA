@@ -23,6 +23,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { GroupsController } from './groups.svelte';
 	import Address from './Address.svelte';
 	import ContactInfo from './ContactInfo.svelte';
+	import PhotoPick from './PhotoPick.svelte';
 	import GroupCreate from './GroupCreate.svelte';
 	import GroupSettings from './GroupSettings.svelte';
 	import MentionPicker from './MentionPicker.svelte';
@@ -2281,7 +2282,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let ownPhotoUrl = $state('');
 	let photoUrls = $state<Record<string, string>>({});
 	let groupPhotoUrls = $state<Record<string, string>>({});
-	let photoInput = $state<HTMLInputElement | null>(null);
 	let cropBitmap = $state<ImageBitmap | null>(null);
 	let cropTarget = $state<'me' | { group: string } | 'newGroup' | null>(null);
 	let pendingNewGroupPhoto = $state<{ blob: Blob; hash: string; url: string } | null>(null);
@@ -2389,14 +2389,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const bytes = new Uint8Array(await blob.arrayBuffer());
 		const up = upload({ bytes, mime: blob.type, w: PHOTO_SIZE, h: PHOTO_SIZE, thumb: '' }, () => {});
 		return up.promise.catch(() => null);
-	}
-
-	async function choosePhoto(event: Event): Promise<void> {
-		const input = event.currentTarget as HTMLInputElement;
-		const file = input.files?.[0];
-		input.value = '';
-		if (!file) return;
-		await openCropFile(file, 'me');
 	}
 
 	async function applyGroupPhotoBlob(gid: string, blob: Blob, hash: string): Promise<void> {
@@ -4533,22 +4525,15 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 {/snippet}
 
 {#snippet profileFields()}
-	<label class="field">
-		<span>{t('profile_name')}</span>
-		<input bind:value={profile.name} placeholder={t('name_unknown')} autocomplete="off" maxlength="40" />
-	</label>
 	<div class="photo-edit">
-		<span class="avatar big" aria-hidden="true">{#if mySrc}<img src={mySrc} alt="" class:px={!ownPhotoUrl} />{/if}</span>
-		<div class="photo-actions">
-			<button type="button" class="ibtn" title={t('photo_change')} aria-label={t('photo_change')} onclick={() => photoInput?.click()}><Icon name="camera" size={18} /></button>
-			{#if !identity && !ownPhoto}
-				<button type="button" class="ibtn" title={t('figure_roll')} aria-label={t('figure_roll')} onclick={rollFigure}><Icon name="refresh" size={18} /></button>
-			{/if}
-			<input bind:this={photoInput} class="photo-file" type="file" accept="image/*" tabindex="-1" aria-hidden="true" onchange={choosePhoto} />
-			{#if ownPhoto}
-				<button type="button" class="ibtn" title={t('photo_remove')} aria-label={t('photo_remove')} onclick={removePhoto}><Icon name="trash" size={18} /></button>
-			{/if}
-		</div>
+		<PhotoPick src={mySrc ?? ''} has={!!ownPhotoUrl} size={72} label={t('photo_change')} clearLabel={t('photo_remove')} onpick={(file) => void openCropFile(file, 'me')} onclear={ownPhoto ? removePhoto : undefined} />
+		<label class="field">
+			<span>{t('profile_name')}</span>
+			<input bind:value={profile.name} placeholder={t('name_unknown')} autocomplete="off" maxlength="40" />
+		</label>
+		{#if !identity && !ownPhoto}
+			<button type="button" class="ibtn" title={t('figure_roll')} aria-label={t('figure_roll')} onclick={rollFigure}><Icon name="refresh" size={18} /></button>
+		{/if}
 	</div>
 	<label class="check">
 		<input type="checkbox" bind:checked={profile.share} />
@@ -6233,14 +6218,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.photo-edit {
 		display: flex;
 		align-items: center;
-		gap: 0.9rem;
+		gap: 1rem;
+		width: 100%;
 	}
-	.photo-actions {
-		display: flex;
-		gap: 0.4rem;
-	}
-	.photo-file {
-		display: none;
+	.photo-edit .field {
+		flex: 1;
+		min-width: 0;
 	}
 	small {
 		color: var(--muted);
