@@ -13,17 +13,25 @@
 	import { t } from '../i18n.svelte';
 	import { platform } from '../platform';
 	import Icon from './Icon.svelte';
+	import { fade, fly } from 'svelte/transition';
+	import { cubicOut } from 'svelte/easing';
 
 	let {
 		title,
 		onclose,
 		busy = false,
 		tone = 'normal',
+		variant = 'dialog',
 		children
-	}: { title: string; onclose: () => void; busy?: boolean; tone?: 'normal' | 'danger'; children: Snippet } = $props();
+	}: { title: string; onclose: () => void; busy?: boolean; tone?: 'normal' | 'danger'; variant?: 'dialog' | 'page'; children: Snippet } = $props();
 
 	let panel = $state<HTMLElement | null>(null);
 	let opener: HTMLElement | null = null;
+	// A page slides in from the right and leaves the same way: the whole screen on a phone, a column on a wide window.
+	const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+	const page = $derived(variant === 'page');
+	const slide = $derived({ x: '100%', opacity: 1, duration: page && !still ? 220 : 0, easing: cubicOut });
+	const dim = $derived({ duration: page && !still ? 180 : 0 });
 
 	function close(): void {
 		if (!busy) onclose();
@@ -32,7 +40,8 @@
 	onMount(() => {
 		opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		stack.push(close);
-		panel?.querySelector<HTMLElement>('[data-autofocus], input, button')?.focus({ preventScroll: true });
+		// A page takes the focus itself, so no button starts with a ring and no keyboard opens.
+		(page ? panel : panel?.querySelector<HTMLElement>('[data-autofocus], input, button'))?.focus({ preventScroll: true });
 		return () => {
 			stack = stack.filter((fn) => fn !== close);
 			if (opener?.isConnected) opener.focus({ preventScroll: true });
@@ -61,12 +70,13 @@
 <svelte:window {onkeydown} />
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="backdrop" onclick={(e) => e.target === e.currentTarget && close()}>
-	<div bind:this={panel} class="panel" class:danger={tone === 'danger'} class:desktop={platform.target === 'desktop'} role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+<div class="backdrop" class:page transition:fade={dim} onclick={(e) => e.target === e.currentTarget && close()}>
+	<div bind:this={panel} class="panel" class:page transition:fly={slide} class:danger={tone === 'danger'} class:desktop={platform.target === 'desktop'} role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="sheet-title">
 		<span class="grip"></span>
 		<header>
+			{#if page}<button type="button" class="x back" aria-label={t('back')} title={t('back')} disabled={busy} onclick={close}><Icon name="back" size={22} /></button>{/if}
 			<h2 id="sheet-title">{title}</h2>
-			<button type="button" class="x" aria-label={t('close')} title={t('close')} disabled={busy} onclick={close}><Icon name="close" size={18} /></button>
+			{#if !page}<button type="button" class="x" aria-label={t('close')} title={t('close')} disabled={busy} onclick={close}><Icon name="close" size={18} /></button>{/if}
 		</header>
 		<div class="body">{@render children()}</div>
 	</div>
@@ -91,15 +101,19 @@
 		max-width: 28rem;
 		max-height: calc(100dvh - 2rem);
 		padding: 1.1rem 1.25rem 1.25rem;
-		border: 1px solid var(--line-strong);
+		border: 0;
 		border-radius: var(--radius-lg);
-		background: var(--panel-2);
+		background: var(--panel);
+		box-shadow: 0 16px 48px rgb(0 0 0 / 0.45);
 		overflow-y: auto;
 		overscroll-behavior: contain;
 		color: var(--text);
 	}
+	.panel:focus {
+		outline: none;
+	}
 	.panel.danger {
-		border-color: var(--danger);
+		box-shadow: inset 0 0 0 1px var(--danger);
 	}
 	header {
 		display: flex;
@@ -121,14 +135,14 @@
 		margin-right: -0.4rem;
 		padding: 0;
 		border: 0;
-		border-radius: var(--radius);
+		border-radius: 50%;
 		background: transparent;
 		color: var(--muted);
 		cursor: pointer;
 	}
 	.x:hover:not(:disabled) {
 		color: var(--text);
-		background: var(--panel);
+		background: var(--panel-2);
 	}
 	.x:disabled {
 		opacity: 0.4;
@@ -165,13 +179,11 @@
 			place-items: end stretch;
 			padding: 0;
 		}
-		.panel,
-		.panel.desktop {
+		.panel:not(.page) {
 			gap: 0.6rem;
 			max-width: none;
 			max-height: 92dvh;
 			padding: 0.55rem 1.1rem calc(1rem + env(safe-area-inset-bottom));
-			border-width: 1px 0 0;
 			border-radius: 12px 12px 0 0;
 			background: var(--panel);
 			animation: rise 0.2s ease-out;
@@ -188,6 +200,169 @@
 			border-radius: 2px;
 			background: var(--line-strong);
 		}
+	}
+
+	/* Info pages (person, group). */
+	.backdrop.page {
+		place-items: stretch end;
+		padding: 0;
+		overflow: hidden;
+		background: rgb(0 0 0 / 0.28);
+		animation: none;
+	}
+	.panel.page,
+	.panel.page.desktop {
+		display: flex;
+		flex-direction: column;
+		gap: 0;
+		width: 380px;
+		max-width: 100%;
+		height: 100%;
+		max-height: none;
+		padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+		border-radius: 0;
+		background: var(--bg);
+		box-shadow: -1px 0 0 var(--line);
+		overflow: hidden;
+	}
+	.page header {
+		flex: none;
+		justify-content: flex-start;
+		gap: 4px;
+		height: var(--bar-h);
+		padding: 0 8px;
+		background: var(--panel);
+	}
+	.page .x.back {
+		width: 40px;
+		height: 40px;
+		margin: 0;
+	}
+	.panel.page h2 {
+		font-size: 1.05rem;
+		font-weight: 600;
+	}
+	.page .grip {
+		display: none;
+	}
+	.page .body {
+		display: block;
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+	@media (max-width: 760px) {
+		.panel.page {
+			width: 100%;
+		}
+		.page .x.back {
+			width: 46px;
+			height: 46px;
+		}
+	}
+	.body :global(.info-hero) {
+		display: grid;
+		justify-items: center;
+		gap: 6px;
+		padding: 18px 16px 16px;
+		background: var(--panel);
+		text-align: center;
+	}
+	.body :global(.info-photo) {
+		width: 104px;
+		height: 104px;
+		margin-bottom: 4px;
+		border-radius: 50%;
+		background: var(--panel-2);
+		object-fit: cover;
+	}
+	.body :global(.px) {
+		image-rendering: pixelated;
+	}
+	.body :global(.info-hero strong) {
+		max-width: 100%;
+		color: var(--heading);
+		font-size: 1.25rem;
+		font-weight: 600;
+		line-height: 1.3;
+		overflow-wrap: anywhere;
+	}
+	.body :global(.info-quick) {
+		display: grid;
+		grid-auto-columns: minmax(0, 1fr);
+		grid-auto-flow: column;
+		gap: 8px;
+		padding: 0 16px 16px;
+		background: var(--panel);
+	}
+	.body :global(.info-quick button) {
+		display: grid;
+		justify-items: center;
+		gap: 3px;
+		padding: 9px 4px 7px;
+		border: 0;
+		border-radius: 12px;
+		background: var(--panel-2);
+		color: var(--accent-2);
+		font-size: var(--fs-small);
+		font-weight: 500;
+		cursor: pointer;
+	}
+	.body :global(.info-quick button:hover:not(:disabled)) {
+		background: var(--line-strong);
+	}
+	.body :global(.info-sec) {
+		margin-top: 10px;
+		padding: 4px 0;
+		background: var(--panel);
+	}
+	.body :global(.info-sec h3) {
+		display: flex;
+		justify-content: space-between;
+		margin: 0;
+		padding: 8px 18px 4px;
+		color: var(--accent-2);
+		font-size: var(--fs-small);
+		font-weight: 600;
+	}
+	.body :global(.info-line) {
+		display: flex;
+		align-items: center;
+		gap: 20px;
+		width: 100%;
+		min-height: 48px;
+		padding: 4px 18px;
+		border: 0;
+		border-radius: 0;
+		background: transparent;
+		color: var(--text);
+		font-size: var(--fs-body);
+		text-align: left;
+		cursor: pointer;
+	}
+	.body :global(.info-line.tall) {
+		padding-block: 10px;
+	}
+	.body :global(.info-line > .icon) {
+		flex: none;
+		color: var(--muted);
+	}
+	.body :global(.info-line span) {
+		display: grid;
+		gap: 2px;
+		min-width: 0;
+	}
+	.body :global(.info-line:hover:not(:disabled)) {
+		background: var(--panel-2);
+	}
+	.body :global(.info-line.danger),
+	.body :global(.info-line.danger > .icon) {
+		color: var(--danger);
+	}
+	.body :global(.info-line:disabled) {
+		opacity: 0.45;
+		cursor: default;
 	}
 
 	/* Shared look of what the backup and restore sheets put inside. */

@@ -59,27 +59,16 @@
 		align-items: center;
 		flex-wrap: wrap;
 		gap: 0.65rem;
-		margin: 0 0 0.6rem;
-		padding: 0.6rem 0.6rem 0.6rem 0.75rem;
-		border: 1px solid var(--danger);
-		border-radius: var(--radius-lg);
-		background: color-mix(in srgb, var(--danger) 8%, var(--panel));
+		padding: 10px 10px 10px 14px;
+		border-radius: 12px;
+		background: var(--panel-2);
 	}
 	.rem :global(.icon) {
 		flex: none;
 		color: var(--danger);
 	}
-	.rem.due {
-		border-color: var(--line-strong);
-		background: var(--panel);
-	}
 	.rem.due :global(.icon) {
 		color: var(--accent-2);
-	}
-	.rem.missing {
-		padding: 0.8rem 0.8rem 0.8rem 0.9rem;
-		border-width: 1px;
-		background: color-mix(in srgb, var(--danger) 12%, var(--panel));
 	}
 	.txt {
 		flex: 1 1 11rem;

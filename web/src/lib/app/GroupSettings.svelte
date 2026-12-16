@@ -28,6 +28,7 @@
 		onmute,
 		onleave,
 		ondelete,
+		onsearch,
 		onclose
 	}: {
 		rec: GroupRecord;
@@ -48,6 +49,7 @@
 		onmute: () => void;
 		onleave: () => Promise<void>;
 		ondelete: () => Promise<void>;
+		onsearch?: () => void;
 		onclose: () => void;
 	} = $props();
 
@@ -98,18 +100,13 @@
 	}
 </script>
 
-<Sheet title={t('g_settings')} {onclose} {busy}>
-	<div class="gs" data-group-settings>
-		<div class="top">
+<Sheet title={t('info')} variant="page" {onclose} {busy}>
+	<div data-group-settings>
+		<div class="info-hero">
 			<div class="gav-wrap">
-				<img class="gav" class:px={!hasPhoto} src={gavSrc ?? groupAvatarUrl(st.id)} alt="" width="64" height="64" />
+				<img class="info-photo" class:px={!hasPhoto} src={gavSrc ?? groupAvatarUrl(st.id)} alt="" width="104" height="104" />
 				{#if live && onphoto}
-					<div class="gav-btns">
-						<button type="button" class="ic" data-group-photo-pick disabled={busy} title={t('g_photo_change')} aria-label={t('g_photo_change')} onclick={() => photoInput?.click()}><Icon name="camera" size={16} /></button>
-						{#if hasPhoto && onremovephoto}
-							<button type="button" class="ic danger" data-group-photo-remove disabled={busy} title={t('g_photo_remove')} aria-label={t('g_photo_remove')} onclick={() => run(async () => void (await onremovephoto()))}><Icon name="trash" size={16} /></button>
-						{/if}
-					</div>
+					<button type="button" class="cam" data-group-photo-pick disabled={busy} title={t('g_photo_change')} aria-label={t('g_photo_change')} onclick={() => photoInput?.click()}><Icon name="camera" size={18} /></button>
 					<input
 						bind:this={photoInput}
 						class="hidden-file"
@@ -134,14 +131,23 @@
 					}}
 				>
 					<input bind:value={name} maxlength={MAX_GROUP_NAME} aria-label={t('g_name')} autocomplete="off" enterkeyhint="done" data-group-name />
-					<button type="submit" class="ic ok" disabled={!nameChanged || busy} title={t('save')} aria-label={t('save')}><Icon name="check" size={20} /></button>
+					{#if nameChanged}<button type="submit" class="ic ok" disabled={busy} title={t('save')} aria-label={t('save')}><Icon name="check" size={20} /></button>{/if}
 				</form>
 			{:else}
-				<strong class="gname">{st.name}</strong>
+				<strong>{st.name}</strong>
+			{/if}
+			<span class="count">{t('g_members_n', { n: st.members.length })}</span>
+		</div>
+		<div class="info-quick">
+			{#if onsearch}<button type="button" onclick={onsearch}><Icon name="search" size={21} /><span>{t('q_search')}</span></button>{/if}
+			<button type="button" aria-pressed={muted} data-mute onclick={onmute}><Icon name={muted ? 'bell' : 'bell-off'} size={21} /><span>{t(muted ? 'q_unmute' : 'q_mute')}</span></button>
+			{#if live && hasPhoto && onremovephoto}
+				<button type="button" data-group-photo-remove disabled={busy} title={t('g_photo_remove')} onclick={() => run(async () => void (await onremovephoto()))}><Icon name="trash" size={21} /><span>{t('g_photo_remove')}</span></button>
 			{/if}
 		</div>
 
-		<h3><Icon name="users" size={16} />{t('g_members')} <span class="n" class:full data-count>{st.members.length}/{MAX_MEMBERS}</span></h3>
+		<section class="info-sec">
+		<h3>{t('g_members')} <span class="n" class:full data-count>{st.members.length}/{MAX_MEMBERS}</span></h3>
 		<ul class="members">
 			{#each st.members as a (a)}
 				<li data-member={a}>
@@ -158,9 +164,8 @@
 			{/each}
 		</ul>
 
-		{#if admin && live}
-			<div class="add">
-				<button type="button" class="line" disabled={full || !addable.length} aria-expanded={adding} data-add onclick={() => (adding = !adding)}>
+			{#if admin && live}
+				<button type="button" class="info-line" disabled={full || !addable.length} aria-expanded={adding} data-add onclick={() => (adding = !adding)}>
 					<Icon name="user-plus" size={19} /><span>{t('g_add_member')}</span>
 				</button>
 				{#if full}<p class="hint" role="status">{t('g_full', { n: MAX_MEMBERS })}</p>{/if}
@@ -175,11 +180,12 @@
 						{/each}
 					</ul>
 				{/if}
-			</div>
-		{/if}
+			{/if}
+		</section>
 
 		{#if admin && st.banned.length}
-			<h3><Icon name="block" size={16} />{t('g_banned')}</h3>
+			<section class="info-sec">
+			<h3>{t('g_banned')}</h3>
 			<ul class="members">
 				{#each st.banned as a (a)}
 					<li data-banned={a}>
@@ -189,97 +195,86 @@
 					</li>
 				{/each}
 			</ul>
+			</section>
 		{/if}
 
-		<div class="foot">
-			<button type="button" class="line" aria-pressed={muted} data-mute onclick={onmute}>
-				<Icon name={muted ? 'bell' : 'bell-off'} size={19} /><span>{t(muted ? 'unmute_chat' : 'mute_chat')}</span>
-			</button>
+		<section class="info-sec">
 			{#if live}
-				<button type="button" class="line danger" disabled={busy || mustTransferBeforeLeaving(rec, me)} data-leave onclick={leave}>
+				<button type="button" class="info-line danger" disabled={busy || mustTransferBeforeLeaving(rec, me)} data-leave onclick={leave}>
 					<Icon name="logout" size={19} /><span>{t('g_leave')}</span>
 				</button>
 				{#if mustTransferBeforeLeaving(rec, me)}<p class="hint">{t('g_admin_leave_hint')}</p>{/if}
 			{:else}
-				<button type="button" class="line danger" disabled={busy} onclick={drop}><Icon name="trash" size={19} /><span>{t('delete_chat')}</span></button>
+				<button type="button" class="info-line danger" disabled={busy} onclick={drop}><Icon name="trash" size={20} /><span>{t('delete_chat')}</span></button>
 			{/if}
-		</div>
+		</section>
 	</div>
 </Sheet>
 
 <style>
-	.gs {
-		display: grid;
-		gap: 0.7rem;
-		min-width: 0;
-	}
-	.top {
-		display: flex;
-		align-items: center;
-		gap: 0.8rem;
-	}
 	.gav-wrap {
-		display: flex;
-		align-items: center;
-		gap: 0.35rem;
-		flex: none;
+		position: relative;
 	}
-	.gav-btns {
-		display: flex;
-		align-items: center;
+	.cam {
+		position: absolute;
+		right: -4px;
+		bottom: 2px;
+		display: grid;
+		place-items: center;
+		width: 36px;
+		height: 36px;
+		padding: 0;
+		border: 3px solid var(--panel);
+		border-radius: 50%;
+		background: var(--accent);
+		color: var(--accent-ink);
+		cursor: pointer;
+	}
+	.cam:hover:not(:disabled) {
+		background: var(--accent-2);
 	}
 	.hidden-file {
 		display: none;
 	}
-	.gav {
-		flex: none;
-		width: 64px;
-		height: 64px;
-		border-radius: 50%;
-		object-fit: cover;
-		border: 1px solid var(--line-strong);
-	}
-	.gav.px {
-		image-rendering: pixelated;
-	}
-	.gname {
-		color: var(--heading);
-		font-size: 1.1rem;
-		overflow-wrap: anywhere;
-	}
-	.rename {
-		display: flex;
-		flex: 1;
-		align-items: center;
-		gap: 0.4rem;
-		min-width: 0;
-	}
-	.rename input {
-		flex: 1;
-		min-width: 0;
-	}
-	h3 {
-		display: flex;
-		align-items: center;
-		gap: 0.4rem;
-		margin: 0.3rem 0 0;
+	.count {
 		color: var(--muted);
 		font-size: var(--fs-small);
+	}
+	.rename {
+		position: relative;
+		width: min(100%, 280px);
+	}
+	.rename input {
+		width: 100%;
+		height: 40px;
+		padding: 0 40px;
+		border: 0;
+		border-bottom: 1px solid var(--line-strong);
+		border-radius: 0;
+		background: transparent;
+		color: var(--heading);
+		font-size: 1.25rem;
 		font-weight: 600;
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
+		text-align: center;
+	}
+	.rename input:focus {
+		border-bottom-color: var(--accent-2);
+		outline: none;
+	}
+	.rename .ic {
+		position: absolute;
+		top: 0;
+		right: 0;
 	}
 	.n {
-		margin-left: auto;
+		color: var(--muted);
 		font-variant-numeric: tabular-nums;
-		color: var(--heading);
+		font-weight: 500;
 	}
 	.n.full {
 		color: var(--accent-2);
 	}
 	.members {
-		display: grid;
-		gap: 2px;
 		margin: 0;
 		padding: 0;
 		list-style: none;
@@ -287,14 +282,15 @@
 	.members li {
 		display: flex;
 		align-items: center;
-		gap: 0.55rem;
-		min-height: 48px;
+		gap: 12px;
 		min-width: 0;
+		min-height: 54px;
+		padding: 0 8px 0 18px;
 	}
 	.av {
 		flex: none;
-		width: 36px;
-		height: 36px;
+		width: 40px;
+		height: 40px;
 		border-radius: 50%;
 		object-fit: cover;
 		image-rendering: pixelated;
@@ -303,14 +299,15 @@
 		flex: 1;
 		min-width: 0;
 		overflow: hidden;
+		font-weight: 600;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		font-weight: 600;
 	}
 	.badge {
 		display: grid;
-		place-items: center;
 		flex: none;
+		place-items: center;
+		padding-right: 10px;
 		color: var(--accent-2);
 	}
 	.wait {
@@ -324,13 +321,13 @@
 	}
 	.ic {
 		display: grid;
-		place-items: center;
 		flex: none;
+		place-items: center;
 		width: 40px;
 		height: 40px;
 		padding: 0;
 		border: 0;
-		border-radius: var(--radius);
+		border-radius: 50%;
 		background: transparent;
 		color: var(--muted);
 		cursor: pointer;
@@ -349,44 +346,10 @@
 		opacity: 0.35;
 		cursor: default;
 	}
-	.line {
-		display: flex;
-		align-items: center;
-		gap: 0.7rem;
-		width: 100%;
-		min-height: 48px;
-		padding: 0 0.5rem;
-		border: 0;
-		border-radius: var(--radius);
-		background: transparent;
-		color: var(--text);
-		font-size: var(--fs-body);
-		text-align: left;
-		cursor: pointer;
-	}
-	.line:hover:not(:disabled) {
-		background: var(--panel-2);
-	}
-	.line:disabled {
-		opacity: 0.4;
-		cursor: not-allowed;
-	}
-	.line.danger {
-		color: var(--danger);
-	}
-	.foot {
-		display: grid;
-		gap: 2px;
-		margin-top: 0.2rem;
-		padding-top: 0.4rem;
-		border-top: 1px solid var(--line);
-	}
 	.hint {
-		margin: 0 0.5rem;
+		margin: 0;
+		padding: 2px 18px 8px;
 		color: var(--muted);
 		font-size: var(--fs-small);
-	}
-	.pick {
-		padding-left: 0.5rem;
 	}
 </style>

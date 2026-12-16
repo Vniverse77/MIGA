@@ -29,7 +29,38 @@ const csp: NonNullable<NonNullable<Parameters<typeof sveltekit>[0]>['csp']> = {
 	}
 };
 
+/**
+ * A touch screen keeps `:hover` on the last tapped element, so a tapped button stayed coloured. Every hover rule is
+ * moved into `@media (hover: hover)`; a selector list with other states keeps those outside.
+ */
+type CssNode = {
+	type: string;
+	params?: string;
+	parent?: CssNode;
+	selectors: string[];
+	clone(o: { selectors: string[] }): CssNode;
+	append(n: CssNode): void;
+	after(n: CssNode): void;
+	remove(): void;
+	walkRules(filter: RegExp, fn: (rule: CssNode) => void): void;
+};
+const hoverOnly = {
+	postcssPlugin: 'miga-hover-only',
+	Once(root: CssNode, { AtRule }: { AtRule: new (o: { name: string; params: string }) => CssNode }): void {
+		root.walkRules(/:hover/, (rule) => {
+			for (let up = rule.parent; up; up = up.parent) if (/hover:\s*hover/.test(up.params ?? '')) return;
+			const rest = rule.selectors.filter((s) => !s.includes(':hover'));
+			const media = new AtRule({ name: 'media', params: '(hover: hover)' });
+			media.append(rule.clone({ selectors: rule.selectors.filter((s) => s.includes(':hover')) }));
+			rule.after(media);
+			if (rest.length) rule.selectors = rest;
+			else rule.remove();
+		});
+	}
+};
+
 export default defineConfig({
+	css: { postcss: { plugins: [hoverOnly as never] } },
 	define: { __MIGA_BUILD__: JSON.stringify(info), __MIGA_TARGET__: JSON.stringify(target) },
 	plugins: [
 		sveltekit({

@@ -177,6 +177,7 @@
 		/* Type scale by input type: dense for mouse and keyboard, larger for touch. */
 		--fs-body: 14px;
 		--fs-small: 12px;
+		--fs-row: 13px;
 		--fs-cap: 11px;
 		--bar-h: 56px;
 		color-scheme: dark;
@@ -186,6 +187,7 @@
 		:global(:root) {
 			--fs-body: 16px;
 			--fs-small: 13px;
+			--fs-row: 15px;
 			--fs-cap: 12px;
 		}
 	}
@@ -217,8 +219,21 @@
 	}
 	:global(*) {
 		box-sizing: border-box;
-		scrollbar-color: var(--line-strong) transparent;
-		scrollbar-width: thin;
+	}
+	/* Slim scrollbars without arrows; Firefox has its own thin style. */
+	:global(::-webkit-scrollbar) {
+		width: 6px;
+		height: 6px;
+	}
+	:global(::-webkit-scrollbar-thumb) {
+		border-radius: 3px;
+		background: var(--line-strong);
+	}
+	@supports not selector(::-webkit-scrollbar) {
+		:global(*) {
+			scrollbar-color: var(--line-strong) transparent;
+			scrollbar-width: thin;
+		}
 	}
 	:global(html, body) {
 		height: 100%;
@@ -244,6 +259,19 @@
 	:global(button, input, textarea) {
 		font: inherit;
 		color: inherit;
+	}
+	/* Browsers paint a square over anything that is tapped. The press shows on the button's own shape instead. */
+	:global(html) {
+		-webkit-tap-highlight-color: transparent;
+	}
+	:global(button, a, label, summary, [role='button']) {
+		touch-action: manipulation;
+	}
+	:global(button:active:not(:disabled)) {
+		filter: brightness(1.14);
+	}
+	:global(:root[data-theme='light'] button:active:not(:disabled)) {
+		filter: brightness(0.94);
 	}
 	/* Desktop window: behaves like an app, not a page. Text that people copy opts back in. */
 	:global(html.desktop, html.desktop body) {

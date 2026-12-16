@@ -21,6 +21,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import PhotoCrop from './PhotoCrop.svelte';
 	import { avatarUrl, groupAvatarUrl } from '../avatar';
 	import { GroupsController } from './groups.svelte';
+	import ContactInfo from './ContactInfo.svelte';
 	import GroupCreate from './GroupCreate.svelte';
 	import GroupSettings from './GroupSettings.svelte';
 	import MentionPicker from './MentionPicker.svelte';
@@ -234,6 +235,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let gc = $state.raw<GroupsController | null>(null);
 	let gCreateOpen = $state(false);
 	let gSettingsOpen = $state(false);
+	/** Info page of the open conversation's contact. */
+	let infoOpen = $state(false);
 	let newMenu = $state(false);
 	let gMenu = $state<{ kind: 'sheet' | 'menu'; x: number; y: number; message: GroupMessage } | null>(null);
 	let gMenuEl = $state<HTMLElement | null>(null);
@@ -278,6 +281,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		return () => mq.removeEventListener('change', on);
 	});
 	const phoneLayout = $derived(!isDesktop && narrow);
+	/** List and chat side by side: the desktop app, and the web app in a window wide enough. Both look and work the same. */
+	const wide = $derived(isDesktop || !narrow);
 	const curPage = $derived<SettingsPage | ''>(phoneLayout ? setPage : setPage || 'profile');
 	$effect(() => {
 		if (view !== 'settings') setPage = '';
@@ -726,7 +731,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			clearSwipe();
 			navHint = 'panel';
 			if (activeGroup) gSettingsOpen = true;
-			else if (activeContact) openVerify(activeContact.address);
+			else if (activeContact) infoOpen = true;
 			void tick().then(() => (navHint = ''));
 		}
 	};
@@ -1941,8 +1946,59 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let farFromBottom = $state(false);
 	/** Incoming messages that are below the visible part of the chat. */
 	const belowCount = $derived(farFromBottom ? activeMessages.filter((m) => !m.mine && !m.seen).length : 0);
+	// Only the newest part of a chat is drawn; older messages join as the reader scrolls up. Opening a chat costs the same
+	// with fifty messages as with fifty thousand.
+	const PAGE = 50;
+	let shownCount = $state(PAGE);
+	let shownFor = '';
+	let shownLen = 0;
+	const fullList = $derived<readonly (Message | GroupMessage)[]>(activeGroup ? gTimeline : activeMessages);
+	$effect.pre(() => {
+		const key = active ?? '';
+		const len = fullList.length;
+		untrack(() => {
+			if (key !== shownFor) {
+				shownFor = key;
+				shownCount = PAGE;
+			} else if (farFromBottom && len > shownLen && len - shownLen < PAGE) {
+				// Reading older messages: what arrives below must not push the oldest drawn one out.
+				shownCount += len - shownLen;
+			}
+			shownLen = len;
+		});
+	});
+	const shownMessages = $derived(activeMessages.slice(-shownCount));
+	const shownTimeline = $derived(gTimeline.slice(-shownCount));
+	let growing = false;
+	async function showOlder(): Promise<void> {
+		const el = scroller;
+		if (growing || !el || shownCount >= fullList.length) return;
+		growing = true;
+		const height = el.scrollHeight;
+		const top = el.scrollTop;
+		quietAppear(400);
+		shownCount += PAGE;
+		await tick();
+		// Keep the same message under the reader's eyes (browsers with scroll anchoring already did).
+		const want = top + (el.scrollHeight - height);
+		if (Math.abs(el.scrollTop - want) > 2) el.scrollTop = want;
+		growing = false;
+	}
+	/** The drawn bubble of a message; draws the older part of the chat first when it is not there yet. */
+	async function bubbleOf(key: string): Promise<HTMLElement | undefined> {
+		const list = fullList;
+		const at = list.findIndex((m) => (m.mine ? 'm' : 't') + m.id === key);
+		if (at >= 0 && at < list.length - shownCount) {
+			quietAppear(600);
+			shownCount = list.length - at + 20;
+			await tick();
+		}
+		return Array.from(scroller?.children ?? []).find((el) => (el as HTMLElement).dataset.key === key) as HTMLElement | undefined;
+	}
+
 	function onMessagesScroll(): void {
 		checkSeen();
+		if (scroller && scroller.scrollTop < 900) void showOlder();
 		farFromBottom = !!scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 160;
 	}
 	function jumpToLatest(): void {
@@ -1952,6 +2008,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	$effect(() => {
 		void active;
 		farFromBottom = false;
+		infoOpen = false;
 	});
 	function nearBottom(): boolean {
 		return !!scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
@@ -3288,8 +3345,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		await tick();
 		const key = searchCurKey;
 		if (!key) return;
-		const target = Array.from(scroller?.children ?? []).find((el) => (el as HTMLElement).dataset.key === key);
-		target?.scrollIntoView({ block: 'center' });
+		(await bubbleOf(key))?.scrollIntoView({ block: 'center' });
 	}
 
 	function onSearchKey(event: KeyboardEvent): void {
@@ -3318,7 +3374,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let gInput = $state('');
 	let gQuery = $state('');
 	let gTimer: ReturnType<typeof setTimeout> | undefined;
-	let gFields = $state<HTMLInputElement[]>([]);
+	let gField = $state<HTMLInputElement | null>(null);
 	const gResults = $derived(gQuery.trim() ? searchAll(Object.fromEntries(Object.entries(chats).filter(([a]) => !contacts.find((c) => c.address === a)?.request)), gQuery) : null);
 	const nameOf = (address: string) => contacts.find((c) => c.address === address)?.name ?? shortAddress(address);
 
@@ -3330,7 +3386,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	function toggleGlobal(): void {
 		if (gOpen) return closeGlobal();
 		gOpen = true;
-		void tick().then(() => gFields.find((f) => f && f.offsetParent)?.focus());
+		void tick().then(() => gField?.focus());
 	}
 
 	function closeGlobal(): void {
@@ -3347,9 +3403,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		openChat(address);
 		const key = messageKey(message);
 		await tick();
-		setTimeout(() => {
+		setTimeout(async () => {
+			const target = await bubbleOf(key);
 			suppressAutoScroll = false;
-			const target = Array.from(scroller?.children ?? []).find((el) => (el as HTMLElement).dataset.key === key);
 			if (!target) return;
 			target.scrollIntoView({ block: 'center' });
 			highlighted = key;
@@ -3373,8 +3429,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		active = address;
 	}
 
+	/** Right click (mouse) opens the menu at the pointer; a long press on a phone opens the sheet. */
+	function rowContext(event: MouseEvent, address: string): void {
+		if (wide) return openMenu(event, address);
+		event.preventDefault();
+		chatSheet = address;
+	}
+
 	function openMenu(event: MouseEvent, address: string): void {
-		if (!isDesktop) return;
 		event.preventDefault();
 		menuOpen = false;
 		// Keep the menu inside the window.
@@ -3846,7 +3908,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const list = pinnedMsgs;
 		if (!list.length) return;
 		const m = list[pinCursor % list.length];
-		jumpToKey(pinKey(m));
+		void jumpToKey(pinKey(m));
 		pinCursor = (pinCursor + 1) % list.length;
 	}
 
@@ -4040,14 +4102,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	/** Scrolls to the original and flashes it. Does nothing when it is no longer in this chat. */
 	function jumpTo(reply: Reply): void {
-		jumpToKey((reply.from === identity?.address ? 'm' : 't') + reply.id);
+		void jumpToKey((reply.from === identity?.address ? 'm' : 't') + reply.id);
 	}
 
-	function jumpToKey(key: string): void {
+	async function jumpToKey(key: string): Promise<void> {
 		cancelOpenPin();
-		const target = Array.from(scroller?.children ?? []).find(
-			(el) => (el as HTMLElement).dataset.key === key
-		);
+		const target = await bubbleOf(key);
 		if (!target) return;
 		target.scrollIntoView({ block: 'center', behavior: 'smooth' });
 		highlighted = key;
@@ -4133,6 +4193,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			minute: '2-digit',
 			hourCycle: getLanguage() === 'en' ? undefined : 'h23'
 		});
+	/** The chat list: the time today, the weekday within a week, else the date. */
+	const listTime = (ts: number): string => {
+		if (sameDay(ts, Date.now())) return timeOf(ts);
+		const lang = getLanguage() === 'en' ? [] : getLanguage() === 'tk' ? 'tr' : getLanguage();
+		return Date.now() - ts < 6 * 86_400_000 ? new Date(ts).toLocaleDateString(lang, { weekday: 'short' }) : new Date(ts).toLocaleDateString(lang, { day: 'numeric', month: 'short' });
+	};
 	const dateOf = (ts: number) => new Date(ts).toLocaleDateString(getLanguage() === 'en' ? [] : getLanguage() === 'tk' ? 'tr' : getLanguage());
 	const sameDay = (a: number, b: number): boolean => {
 		const da = new Date(a);
@@ -4260,7 +4326,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 						aria-label={editing ? t('save_edit') : t('send')}
 						disabled={!draft.trim() && !editing}
 					>
-						<Icon name={editing ? 'check' : 'send'} />
+						<Icon name={editing ? 'check' : 'send'} size={22} />
 					</button>
 				</form>
 				<input bind:this={fileInput} class="file-input" type="file" multiple accept="image/*,video/mp4,video/webm" tabindex="-1" aria-hidden="true" onchange={(e) => { void attachFiles([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ''; }} />
@@ -4276,7 +4342,67 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	</span>
 {/snippet}
 
-{#snippet groupRow(g: GroupRecord, side: boolean)}
+{#snippet marks(address: string, quiet: boolean, count: number, at = false)}
+	<span class="marks">
+		{#if at}<span class="badge at" data-mention-badge aria-label={t('g_mention_badge')} title={t('g_mention_badge')}>@</span>{/if}
+		{#if count}
+			<span class="badge" class:quiet data-unread={count} aria-label={t('unread_count', { n: count })}>{count > 99 ? '99+' : count}</span>
+		{:else if pins.c.includes(address)}
+			<span class="pin-mark" role="img" aria-label={t('pinned_chat')} title={t('pinned_chat')}><Icon name="pin" size={14} /></span>
+		{/if}
+	</span>
+{/snippet}
+
+{#snippet muteMark()}
+	<svg class="mute-icon" viewBox="0 0 24 24" width="13" height="13" role="img" aria-label={t('muted_label')} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+		<title>{t('muted_label')}</title>
+		<path d="M6 8a6 6 0 0 1 9.3-5M18 8c0 3 .7 5 2 7H5M10 21a2 2 0 0 0 4 0M3 3l18 18" />
+	</svg>
+{/snippet}
+
+{#snippet typingText(text: string)}
+	<small class="typing-sub" data-typing>{text}<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></small>
+{/snippet}
+
+{#snippet ticks(level: 'sent' | 'delivered' | 'read')}
+	<span class="ticks {level}" data-level={level} role="img" aria-label={t(`state_${level}`)} title={t(`state_${level}`)}>
+		<svg viewBox="0 0 24 18" width="16" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+			<path d="M3 10l4 4 10-10" />
+			{#if level !== 'sent'}<path d="M10 10l4 4 8-8" />{/if}
+		</svg>
+	</span>
+{/snippet}
+
+<!-- Two lines, the same for people and groups: name and time, then the last message and the unread count. -->
+{#snippet contactRow(contact: Contact)}
+	{@const address = contact.address}
+	{@const last = chats[address]?.at(-1)}
+	<li>
+		<button
+			type="button"
+			class="contact"
+			class:selected={view === 'chat' && address === active}
+			onclick={() => rowClick(address)}
+			oncontextmenu={(e) => rowContext(e, address)}
+			onpointerdown={(e) => rowPressStart(e, address)}
+			onpointerup={rowPressEnd}
+			onpointercancel={rowPressEnd}
+			onpointermove={rowPressMove}
+		>
+			<span class="avatar" aria-hidden="true"><img src={avSrc(address)} alt="" class:px={!photoUrls[address]} /></span>
+			<span class="line1">
+				<strong><span class="row-name">{contact.name}</span>{#if contact.verified}{@render verifiedMark(14)}{/if}{#if muted.includes(address)}{@render muteMark()}{/if}</strong>
+				{#if last}<small class="when">{#if last.mine && last.state === 'sent'}{@render ticks(tickLevel(last))}{/if}{listTime(last.ts)}</small>{/if}
+			</span>
+			<span class="line2">
+				{#if typingIn[address]}{@render typingText(t('typing_now'))}{:else}<small>{last ? previewOf(last) : shortAddress(address)}</small>{/if}
+				{@render marks(address, muted.includes(address), unread[address] ?? 0)}
+			</span>
+		</button>
+	</li>
+{/snippet}
+
+{#snippet groupRow(g: GroupRecord)}
 	{@const gid = g.state.id}
 	{@const last = gc?.last[gid]}
 	{@const u = gUnreadOf(gid)}
@@ -4287,30 +4413,20 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			class="contact"
 			class:selected={view === 'chat' && gid === active}
 			onclick={() => rowClick(gid)}
-			oncontextmenu={(e) => (side ? openMenu(e, gid) : (e.preventDefault(), !isDesktop && (chatSheet = gid)))}
+			oncontextmenu={(e) => rowContext(e, gid)}
 			onpointerdown={(e) => rowPressStart(e, gid)}
 			onpointerup={rowPressEnd}
 			onpointercancel={rowPressEnd}
 			onpointermove={rowPressMove}
 		>
 			<span class="avatar" aria-hidden="true"><img src={gAvSrc(gid)} alt="" class:px={!groupPhotoUrls[gid]} /></span>
-			<span class="who">
-				<strong>{g.state.name}</strong>
-				{#if typers.length}<small class="typing-sub" data-typing>{t(typers.length > 1 ? 'g_typing_many' : 'g_typing_one', { name: typers.join(', ') })}<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></small>{:else}<small data-preview>{last ? gPreview(last) : t('g_members_n', { n: g.state.members.length })}</small>{/if}
+			<span class="line1">
+				<strong><Icon name="users" size={14} /><span class="row-name">{g.state.name}</span>{#if g.muted}{@render muteMark()}{/if}</strong>
+				{#if last}<small class="when">{listTime(last.ts)}</small>{/if}
 			</span>
-			<span class="meta">
-				{#if last}<small class="when">{timeOf(last.ts)}</small>{/if}
-				<span class="marks">
-					{#if pins.c.includes(gid)}<span class="pin-mark" role="img" aria-label={t('pinned_chat')} title={t('pinned_chat')}><Icon name="pin" size={13} /></span>{/if}
-					{#if g.muted}
-						<svg class="mute-icon" viewBox="0 0 24 24" width="13" height="13" role="img" aria-label={t('muted_label')} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-							<title>{t('muted_label')}</title>
-							<path d="M6 8a6 6 0 0 1 9.3-5M18 8c0 3 .7 5 2 7H5M10 21a2 2 0 0 0 4 0M3 3l18 18" />
-						</svg>
-					{/if}
-					{#if u?.at}<span class="badge at" data-mention-badge aria-label={t('g_mention_badge')} title={t('g_mention_badge')}>@</span>{/if}
-					{#if u}<span class="badge" class:quiet={g.muted} data-unread={u.n} aria-label={t('unread_count', { n: u.n })}>{u.n > 99 ? '99+' : u.n}</span>{/if}
-				</span>
+			<span class="line2">
+				{#if typers.length}{@render typingText(t(typers.length > 1 ? 'g_typing_many' : 'g_typing_one', { name: typers.join(', ') }))}{:else}<small data-preview>{last ? gPreview(last) : t('g_members_n', { n: g.state.members.length })}</small>{/if}
+				{@render marks(gid, !!g.muted, u?.n ?? 0, !!u?.at)}
 			</span>
 		</button>
 	</li>
@@ -4321,54 +4437,40 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		<li class="req-row">
 			<button type="button" class="contact req" class:selected={view === 'requests'} data-requests={reqCount} onclick={() => (view = 'requests')}>
 				<span class="avatar req-avatar" aria-hidden="true"><Icon name="inbox" size={20} /></span>
-				<span class="who">
-					<strong>{t('requests')}</strong>
+				<span class="line1"><strong>{t('requests')}</strong></span>
+				<span class="line2">
 					<small>{reqCount ? t('req_waiting', { n: reqCount }) : t('req_filtered_n', { n: filtered })}</small>
-				</span>
-				<span class="meta"><span class="marks">
 					{#if reqCount}<span class="badge" aria-label={t('req_waiting', { n: reqCount })}>{reqCount > 99 ? '99+' : reqCount}</span>{/if}
-				</span></span>
+				</span>
 			</button>
 		</li>
 	{/if}
 {/snippet}
 
-{#snippet rowMeta(address: string, last: Message | undefined)}
-	<span class="meta">
-		{#if last}<small class="when">{timeOf(last.ts)}</small>{/if}
-		<span class="marks">
-			{#if pins.c.includes(address)}<span class="pin-mark" role="img" aria-label={t('pinned_chat')} title={t('pinned_chat')}><Icon name="pin" size={13} /></span>{/if}
-			{#if muted.includes(address)}
-				<svg class="mute-icon" viewBox="0 0 24 24" width="13" height="13" role="img" aria-label={t('muted_label')} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-					<title>{t('muted_label')}</title>
-					<path d="M6 8a6 6 0 0 1 9.3-5M18 8c0 3 .7 5 2 7H5M10 21a2 2 0 0 0 4 0M3 3l18 18" />
-				</svg>
-			{/if}
-			{#if unread[address]}
-				<span class="badge" class:quiet={muted.includes(address)} data-unread={unread[address]} aria-label={t('unread_count', { n: unread[address] })}>
-					{unread[address] > 99 ? '99+' : unread[address]}
-				</span>
-			{/if}
-		</span>
-	</span>
+{#snippet listSearch()}
+	<div class="search-field" role="search">
+		<Icon name="search" size={17} />
+		<input
+			bind:this={gField}
+			bind:value={gInput}
+			type="search"
+			class="search-input"
+			autocomplete="off"
+			data-gfield
+			placeholder={t('q_search')}
+			aria-label={t('search_all_placeholder')}
+			onfocus={() => (gOpen = true)}
+			onblur={() => !gInput && (gOpen = false)}
+			oninput={onGlobalInput}
+			onkeydown={(e) => e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), closeGlobal(), gField?.blur())}
+		/>
+		{#if gInput || phoneLayout}
+			<button type="button" class="clear" title={t('search_close')} aria-label={t('search_close')} onclick={closeGlobal}><Icon name="close" size={16} /></button>
+		{/if}
+	</div>
 {/snippet}
 
-{#snippet globalBar(slot: number)}
-	{#if gOpen}
-		<div class="gsearch" role="search">
-			<input
-				bind:this={gFields[slot]}
-				bind:value={gInput}
-				type="search"
-				autocomplete="off"
-				data-gfield
-				placeholder={t('search_all_placeholder')}
-				aria-label={t('search_all_placeholder')}
-				oninput={onGlobalInput}
-				onkeydown={(e) => e.key === 'Escape' && (e.preventDefault(), closeGlobal())}
-			/>
-			<button type="button" class="ibtn" title={t('search_close')} aria-label={t('search_close')} onclick={closeGlobal}><Icon name="close" /></button>
-		</div>
+{#snippet searchResults()}
 		{#if gResults}
 			<div class="gresults" data-total={gResults.total}>
 				{#each gResults.groups as group (group.chat)}
@@ -4391,7 +4493,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				{#if gResults.total > GLOBAL_LIMIT}<p class="empty center">{t('search_more', { n: GLOBAL_LIMIT })}</p>{/if}
 			</div>
 		{/if}
-	{/if}
 {/snippet}
 
 {#snippet hxBanner()}
@@ -4448,34 +4549,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	<p class="hint">{t('profile_note')} {t('photo_note')}</p>
 {/snippet}
 
-<div class="shell" use:swipeNav={{ rules: navRules, haptic: () => platform.haptic?.(), ondrag: () => (pressEnd(), rowPressEnd()) }} class:desktop={isDesktop} class:sub={view !== 'chat' && !!identity} class:chat-open={active !== null || view !== 'chat'} class:nav-fwd={nav === 'fwd'} class:nav-back={nav === 'back'} class:nav-fade={nav === 'fade'} class:nav-panel={nav === 'panel'}>
-	{#if !isDesktop}
-	<header class="top">
-		{#if platform.target === 'web'}
-			<a class="brand" href="/">
-				<Logo size={30} />
-				<span>MIGA</span>
-				<span class="ver" title={VERSION_TITLE}>{VERSION_LABEL}</span>
-			</a>
-		{:else}
-			<span class="brand">
-				<Logo size={30} />
-				<span>MIGA</span>
-				<span class="ver" title={VERSION_TITLE}>{VERSION_LABEL}</span>
-			</span>
-		{/if}
-		<nav aria-label="Main">
-			<a class="link" href="https://vniverse77.com/" onclick={leaveApp}>Vniverse77</a>
-			<a class="link" href="https://forum.vniverse77.com/" onclick={leaveApp}>Forum</a>
-			<span class="status {status}">{t(`status_${status}`)}</span>
-			<LangSelect />
-		</nav>
-	</header>
-	{/if}
-
+<div class="shell" use:swipeNav={{ rules: navRules, haptic: () => platform.haptic?.(), ondrag: () => (pressEnd(), rowPressEnd()) }} class:desktop={wide} class:sub={view !== 'chat' && !!identity} class:chat-open={active !== null || view !== 'chat'} class:nav-fwd={nav === 'fwd'} class:nav-back={nav === 'back'} class:nav-fade={nav === 'fade'} class:nav-panel={nav === 'panel'}>
 	{#if ready && !identity}
 		<div class="onboard">
-			{#if isDesktop}<div class="onboard-lang"><LangSelect /></div>{/if}
+			<div class="onboard-lang"><LangSelect /></div>
 			{#if onboard === 'create'}
 				<form class="card" onsubmit={createAddress}>
 					<Logo size={56} />
@@ -4523,176 +4600,49 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			{/if}
 		</div>
 	{:else}
-		{#if isDesktop}
-		<aside class="side">
-			<div class="side-top">
-				<Logo size={24} />
-				<span class="wordmark">MIGA</span>
-				<span class="status {status}">{t(`status_${status}`)}</span>
-				<button type="button" class="ibtn" data-gsearch title={t('search_all')} aria-label={t('search_all')} aria-pressed={gOpen} onclick={toggleGlobal}><Icon name="search" /></button>
-				{#if contacts.length}
-				<button type="button" class="ibtn" title={t('new_conversation')} aria-label={t('new_conversation')} aria-haspopup="menu" aria-expanded={newMenu} data-new onclick={toggleNewMenu}>
-					<Icon name="plus" />
-				</button>
-				{/if}
-			</div>
-
-			{@render globalBar(0)}
-			{#if gResults === null}{@render backupBanner()}{@render hxBanner()}{@render notifyBanner()}{/if}
-			<ul class="contacts side-list" class:hidden={gResults !== null}>
-				{@render requestsRow()}
-				{#each chatRows as row (row.key)}
-					{#if row.g}{@render groupRow(row.g, true)}{:else if row.c}
-					{@const contact = row.c}
-					{@const last = chats[contact.address]?.at(-1)}
-					<li>
-						<button
-							type="button"
-							class="contact"
-							class:selected={view === 'chat' && contact.address === active}
-							onclick={() => rowClick(contact.address)}
-							oncontextmenu={(e) => openMenu(e, contact.address)}
-							onpointerdown={(e) => rowPressStart(e, contact.address)}
-							onpointerup={rowPressEnd}
-							onpointercancel={rowPressEnd}
-							onpointermove={rowPressMove}
-						>
-							<span class="avatar" aria-hidden="true"><img src={avSrc(contact.address)} alt="" class:px={!photoUrls[contact.address]} /></span>
-							<span class="who">
-								<strong>{contact.name}{#if contact.verified}{@render verifiedMark(14)}{/if}</strong>
-								{#if typingIn[contact.address]}<small class="typing-sub" data-typing>{t('typing_now')}<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></small>{:else}<small>{last ? previewOf(last) : shortAddress(contact.address)}</small>{/if}
-							</span>
-							{@render rowMeta(contact.address, last)}
-						</button>
-					</li>
-					{/if}
-				{:else}
-					<li class="empty">
-						<p>{t('no_conversations')}</p>
-						<button type="button" class="primary" onclick={openNew}>{t('new_conversation')}</button>
-					</li>
-				{/each}
-			</ul>
-
-			{#if notice && view === 'chat'}
-				<p class="notice" role="status">{notice}</p>
-			{/if}
-
-			<div
-				class="side-bottom"
-				class:on={view === 'settings'}
-				role="button"
-				tabindex="0"
-				title={t('settings')}
-				onclick={toggleSettings}
-				onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggleSettings())}
-			>
-				<span class="avatar" aria-hidden="true"><img src={mySrc} alt="" class:px={!ownPhotoUrl} /></span>
-				<span class="who">
-					<strong>{myName || t('name_unknown')}</strong>
-					<small>
-						{myName ? t(profile.share ? 'profile_visible' : 'profile_hidden') : t('profile_anon')}
-					</small>
-				</span>
-				<button
-					type="button"
-					class="ibtn gear"
-					class:on={view === 'settings'}
-					title={t('settings')}
-					aria-label={t('settings')}
-					onclick={(e) => (e.stopPropagation(), toggleSettings())}
-				>
-					<Icon name="settings" />
-				</button>
-			</div>
-		</aside>
-		{:else}
-		<aside class="list-pane" onscroll={onListScroll}>
-			<div class="profile">
-				<span class="avatar" aria-hidden="true"><img src={mySrc} alt="" class:px={!ownPhotoUrl} /></span>
-				<span class="who">
-					<strong>{myName || t('name_unknown')}</strong>
-					<small>
-						{myName ? t(profile.share ? 'profile_visible' : 'profile_hidden') : t('profile_anon')}
-					</small>
-				</span>
-				<button
-					type="button"
-					class="ibtn"
-					class:on={view === 'settings'}
-					title={t('settings')}
-					aria-label={t('settings')}
-					onclick={() => (view = view === 'settings' ? 'chat' : 'settings')}
-				>
-					<Icon name="settings" />
-				</button>
-			</div>
-
+		<aside class="list-pane">
 			<div class="list-head">
-				<h2>
-					<span class="t-wide">{t('chats')}</span>
-					<span class="t-phone">MIGA<i class="dot {status}" role="img" aria-label={t(`status_${status}`)} title={t(`status_${status}`)}></i></span>
-				</h2>
-				<span class="head-actions">
-				<button type="button" class="ibtn" data-gsearch title={t('search_all')} aria-label={t('search_all')} aria-pressed={gOpen} onclick={toggleGlobal}><Icon name="search" /></button>
-				{#if contacts.length}
-				<button type="button" class="ibtn primary" title={t('new_conversation')} aria-label={t('new_conversation')} aria-haspopup="menu" aria-expanded={newMenu} data-new onclick={toggleNewMenu}>
-					<Icon name="plus" />
+				<button type="button" class="me-btn" class:on={view === 'settings'} data-settings title={t('settings')} aria-label={t('settings')} onclick={toggleSettings}>
+					<span class="avatar" aria-hidden="true"><img src={mySrc} alt="" class:px={!ownPhotoUrl} /></span>
+					<i class="dot {status}" role="img" aria-label={t(`status_${status}`)} title={t(`status_${status}`)}></i>
 				</button>
+				{#if phoneLayout && !gOpen}
+					<h1 class="list-title">{status === 'online' ? 'MIGA' : `${t(`status_${status}`)}…`}</h1>
+					<button type="button" class="ibtn" data-gsearch title={t('search_all')} aria-label={t('search_all')} onclick={toggleGlobal}><Icon name="search" /></button>
+				{:else}
+					{@render listSearch()}
 				{/if}
-				<button type="button" class="ibtn phone-only" class:on={view === 'settings'} title={t('settings')} aria-label={t('settings')} onclick={() => (view = view === 'settings' ? 'chat' : 'settings')}>
-					<Icon name="settings" />
-				</button>
-				</span>
+				{#if !phoneLayout && contacts.length}
+					<button type="button" class="ibtn" title={t('new_conversation')} aria-label={t('new_conversation')} aria-haspopup="menu" aria-expanded={newMenu} data-new onclick={toggleNewMenu}>
+						<Icon name="plus" />
+					</button>
+				{/if}
 			</div>
 
-			{@render globalBar(1)}
-			{#if notice && view === 'chat'}
-				<p class="notice" role="status">{notice}</p>
-			{/if}
-
-			{#if gResults === null}{@render backupBanner()}{@render hxBanner()}{@render notifyBanner()}{/if}
-			<ul class="contacts" class:hidden={gResults !== null}>
-				{@render requestsRow()}
-				{#each chatRows as row (row.key)}
-					{#if row.g}{@render groupRow(row.g, false)}{:else if row.c}
-					{@const contact = row.c}
-					{@const last = chats[contact.address]?.at(-1)}
-					<li>
-						<button
-							type="button"
-							class="contact"
-							class:selected={view === 'chat' && contact.address === active}
-							onclick={() => rowClick(contact.address)}
-							oncontextmenu={(e) => (e.preventDefault(), !isDesktop && (chatSheet = contact.address))}
-							onpointerdown={(e) => rowPressStart(e, contact.address)}
-							onpointerup={rowPressEnd}
-							onpointercancel={rowPressEnd}
-							onpointermove={rowPressMove}
-						>
-							<span class="avatar" aria-hidden="true"><img src={avSrc(contact.address)} alt="" class:px={!photoUrls[contact.address]} /></span>
-							<span class="who">
-								<strong>{contact.name}{#if contact.verified}{@render verifiedMark(14)}{/if}</strong>
-								{#if typingIn[contact.address]}<small class="typing-sub" data-typing>{t('typing_now')}<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></small>{:else}<small>{last ? previewOf(last) : shortAddress(contact.address)}</small>{/if}
-							</span>
-							{@render rowMeta(contact.address, last)}
-						</button>
-					</li>
-					{/if}
-				{:else}
-					<li class="empty">
-						<p>{t('no_conversations')}</p>
-						<button type="button" class="primary" onclick={openNew}>{t('new_conversation')}</button>
-					</li>
-				{/each}
-			</ul>
-			{#if contacts.length}
+			{@render searchResults()}
+			<div class="list-scroll" class:hidden={gResults !== null} onscroll={onListScroll}>
+				{@render backupBanner()}{@render hxBanner()}{@render notifyBanner()}
+				{#if notice && view === 'chat'}
+					<p class="notice" role="status">{notice}</p>
+				{/if}
+				<ul class="contacts">
+					{@render requestsRow()}
+					{#each chatRows as row (row.key)}
+						{#if row.g}{@render groupRow(row.g)}{:else if row.c}{@render contactRow(row.c)}{/if}
+					{:else}
+						<li class="empty">
+							<p>{t('no_conversations')}</p>
+							<button type="button" class="primary" onclick={openNew}>{t('new_conversation')}</button>
+						</li>
+					{/each}
+				</ul>
+			</div>
+			{#if phoneLayout && contacts.length}
 				<button type="button" class="fab" class:away={fabHidden} title={t('new_conversation')} aria-label={t('new_conversation')} aria-haspopup="menu" aria-expanded={newMenu} data-new onclick={toggleNewMenu}>
-					<Icon name="plus" size={24} />
+					<Icon name="plus" size={26} />
 				</button>
 			{/if}
 		</aside>
-		{/if}
 
 		<main ondragover={onDragOver} ondragleave={() => (dragging = false)} ondrop={onDrop} class:dragging>
 			{#if view === 'settings'}
@@ -5096,13 +5046,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				{@const gst = g.state}
 				<header class="chat-head" data-group-head={gst.id}>
 					<button type="button" class="ibtn back" title={t('back')} aria-label={t('back')} onclick={() => (active = null)}><Icon name="back" /></button>
-					<span class="avatar" aria-hidden="true"><img class:px={!groupPhotoUrls[gst.id]} src={gAvSrc(gst.id)} alt="" /></span>
-					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-					<div class="who gwho" onclick={() => (gSettingsOpen = true)}>
-						<strong>{gst.name}</strong>
-						{#if gTypingNames.length}<small class="typing-sub" data-typing>{t(gTypingNames.length > 1 ? 'g_typing_many' : 'g_typing_one', { name: gTypingNames.join(', ') })}<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></small>{:else}<small data-members>{t('g_members_n', { n: gst.members.length })}</small>{/if}
-					</div>
-					<button type="button" class="ibtn" data-group-open title={t('g_settings')} aria-label={t('g_settings')} onclick={() => (gSettingsOpen = true)}><Icon name="users" /></button>
+					<button type="button" class="head-who" data-group-open title={t('g_settings')} onclick={() => (gSettingsOpen = true)}>
+						<span class="avatar" aria-hidden="true"><img class:px={!groupPhotoUrls[gst.id]} src={gAvSrc(gst.id)} alt="" /></span>
+						<span class="who">
+							<strong>{gst.name}</strong>
+							{#if gTypingNames.length}{@render typingText(t(gTypingNames.length > 1 ? 'g_typing_many' : 'g_typing_one', { name: gTypingNames.join(', ') }))}{:else}<small data-members>{t('g_members_n', { n: gst.members.length })}</small>{/if}
+						</span>
+					</button>
 					<div class="menu-wrap">
 						<button type="button" class="ibtn kebab" aria-label={t('chat_menu')} aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}><Icon name="more-v" /></button>
 						{#if menuOpen}
@@ -5132,10 +5082,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					</div>
 				{/if}
 
-				<div class="messages" bind:this={scroller} onscroll={onMessagesScroll} data-group-messages>
-					{#each gTimeline as message, i (message.id)}
-						{@const prev = gTimeline[i - 1]}
-						{@const next = gTimeline[i + 1]}
+				<div class="messages in-group" bind:this={scroller} onscroll={onMessagesScroll} data-group-messages>
+					{#each shownTimeline as message, i (message.id)}
+						{@const prev = shownTimeline[i - 1]}
+						{@const next = shownTimeline[i + 1]}
 						{#if !prev || !sameDay(prev.ts, message.ts)}
 							<div class="date-sep" data-date-sep><span>{dateLabel(message.ts)}</span></div>
 						{/if}
@@ -5167,9 +5117,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 								onpointercancel={pressEnd}
 								onpointermove={pressMove}
 							>
+								{#if !message.mine && !sameNext}<img class="face" class:px={!photoUrls[message.from]} src={avSrc(message.from)} alt="" />{/if}
 								{#if showSender}
 									<div class="sender">
-										<img class="px" src={avSrc(message.from)} alt="" />
 										<strong style:color="var(--gm-{memberColor(gst.members, message.from)})">{gName(message.from)}</strong>
 									</div>
 								{/if}
@@ -5246,11 +5196,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			{:else if activeContact}
 				<header class="chat-head">
 					<button type="button" class="ibtn back" title={t('back')} aria-label={t('back')} onclick={() => (active = null)}><Icon name="back" /></button>
-					<span class="avatar" aria-hidden="true"><img src={avSrc(activeContact.address)} alt="" class:px={!photoUrls[activeContact.address]} /></span>
-					<div class="who">
-						<strong>{activeContact.name}{#if activeContact.verified}{@render verifiedMark(14)}{/if}{#if status !== 'online'}<i class="dot {status}" role="img" aria-label={t(`status_${status}`)} title={t(`status_${status}`)}></i>{/if}</strong>
-{#if typingIn[activeContact.address]}<small class="typing-sub" data-typing>{t('typing_now')}<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></small>{:else}<small class="selectable">{shortAddress(activeContact.address)}</small>{/if}
-					</div>
+					<button type="button" class="head-who" data-info-open title={t('info')} onclick={() => (infoOpen = true)}>
+						<span class="avatar" aria-hidden="true"><img src={avSrc(activeContact.address)} alt="" class:px={!photoUrls[activeContact.address]} /></span>
+						<span class="who">
+							<strong>{activeContact.name}{#if activeContact.verified}{@render verifiedMark(14)}{/if}</strong>
+							{#if typingIn[activeContact.address]}{@render typingText(t('typing_now'))}{:else}<small>{status === 'online' ? shortAddress(activeContact.address) : `${t(`status_${status}`)}…`}</small>{/if}
+						</span>
+					</button>
 					<button type="button" class="ibtn" data-search-open title={t('search_chat')} aria-label={t('search_chat')} aria-pressed={searchOpen} onclick={() => (searchOpen ? closeSearch() : openSearch())}><Icon name="search" /></button>
 					<div class="menu-wrap">
 						<button
@@ -5355,9 +5307,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				{/if}
 
 				<div class="messages" bind:this={scroller} onscroll={onMessagesScroll}>
-					{#each activeMessages as message, i (message.mine + message.id)}
-						{@const prev = activeMessages[i - 1]}
-						{@const next = activeMessages[i + 1]}
+					{#each shownMessages as message, i (message.mine + message.id)}
+						{@const prev = shownMessages[i - 1]}
+						{@const next = shownMessages[i + 1]}
 						{@const samePrev = !!prev && prev.mine === message.mine && sameDay(prev.ts, message.ts) && message.ts - prev.ts < 180_000}
 						{@const sameNext = !!next && next.mine === message.mine && sameDay(next.ts, message.ts) && next.ts - message.ts < 180_000}
 						{@const mediaOnly = !!message.att && !message.text && !message.reply && !message.preview}
@@ -5401,18 +5353,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 							{/if}
 							<div class="foot">
 							<small>
-								{#if message.edited}<span class="edited">{t('edited')}</span>{' · '}{/if}{timeOf(message.ts)}{#if message.mine}{#if message.state === 'sent'}{@const level = tickLevel(message)}<span
-										class="ticks {level}"
-										data-level={level}
-										role="img"
-										aria-label={t(`state_${level}`)}
-										title={t(`state_${level}`)}
-									>
-										<svg viewBox="0 0 24 18" width="16" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-											<path d="M3 10l4 4 10-10" />
-											{#if level !== 'sent'}<path d="M10 10l4 4 8-8" />{/if}
-										</svg>
-									</span>{:else if message.state === 'pending'}<span class="pending" role="img" data-state="pending" aria-label={t('state_pending')} title={t('state_pending')}><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>{:else}{' · '}{stateLabel(message.state)}{/if}{/if}
+								{#if message.edited}<span class="edited">{t('edited')}</span>{' · '}{/if}{timeOf(message.ts)}{#if message.mine}{#if message.state === 'sent'}{@render ticks(tickLevel(message))}{:else if message.state === 'pending'}<span class="pending" role="img" data-state="pending" aria-label={t('state_pending')} title={t('state_pending')}><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>{:else}{' · '}{stateLabel(message.state)}{/if}{/if}
 							</small>
 							{#if message.mine && message.state === 'failed'}
 								<span class="failed-actions">
@@ -5687,7 +5628,34 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		onmute={() => toggleMute(gid)}
 		onleave={groupLeave}
 		ondelete={groupDelete}
+		onsearch={() => ((gSettingsOpen = false), openSearch())}
 		onclose={() => (gSettingsOpen = false)}
+	/>
+{/if}
+
+{#if infoOpen && activeContact && identity}
+	{@const who = activeContact}
+	<ContactInfo
+		name={who.name}
+		address={who.address}
+		src={avSrc(who.address)}
+		hasPhoto={!!photoUrls[who.address]}
+		verified={!!who.verified}
+		muted={muted.includes(who.address)}
+		pinned={pins.c.includes(who.address)}
+		blocked={blocked.includes(who.address)}
+		hidePhoto={!!who.hidePhoto}
+		onclose={() => (infoOpen = false)}
+		onsearch={() => ((infoOpen = false), openSearch())}
+		onmute={() => toggleMute(who.address)}
+		onpin={() => togglePinnedChat(who.address)}
+		oncopy={() => copyText(who.address)}
+		onverify={() => ((infoOpen = false), openVerify(who.address))}
+		onphoto={() => toggleHidePhoto(who.address)}
+		onblock={() => toggleBlock(who.address)}
+		onreport={() => reportAddress(who.address)}
+		ondeletechat={() => ((infoOpen = false), deleteConversation(who.address))}
+		ondelete={() => ((infoOpen = false), deleteContact(who.address))}
 	/>
 {/if}
 
@@ -5748,76 +5716,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 
 	/* Top bar, same as the landing page */
-	.top {
-		grid-column: 1 / -1;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 1rem;
-		padding: 0 1.25rem;
-		border-bottom: 1px solid var(--line);
-		background: var(--panel);
-	}
-	.brand {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.6rem;
-		color: var(--heading);
-		font-weight: 700;
-		letter-spacing: 0.14em;
-		text-decoration: none;
-	}
-	.ver {
-		font-family: var(--font-mono);
-		font-size: 0.68rem;
-		font-weight: 500;
-		letter-spacing: 0.04em;
-		color: var(--muted);
-		border: 1px solid var(--line-strong);
-		border-radius: var(--radius);
-		padding: 0.05rem 0.4rem;
-	}
-	nav {
-		display: flex;
-		align-items: center;
-		gap: 1.25rem;
-	}
-	.link {
-		color: var(--dim);
-		font-size: 0.9rem;
-		text-decoration: none;
-		transition: color 0.15s ease;
-	}
-	.link:hover {
-		color: var(--link);
-	}
-	.status {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.4rem;
-		padding: 0.2rem 0.65rem;
-		border: 1px solid var(--line-strong);
-		border-radius: var(--radius);
-		color: var(--muted);
-		font-size: 0.8rem;
-		white-space: nowrap;
-	}
-	.status::before {
-		content: '';
-		width: 0.5rem;
-		height: 0.5rem;
-		border-radius: 50%;
-		background: var(--dim);
-	}
-	.status.online {
-		color: var(--link);
-	}
-	.status.online::before {
-		background: var(--accent-2);
-	}
-	.status.offline::before {
-		background: var(--danger);
-	}
 
 	/* Connection dot: the state in one glance, used in the phone list title and chat header. */
 	.dot {
@@ -5836,25 +5734,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.dot.offline {
 		background: var(--danger);
 	}
-	.t-phone,
-	.chat-head .dot,
-	.shell button.ibtn.ibtn.phone-only {
-		display: none;
-	}
 
 	/* Sidebar */
-	aside {
-		display: flex;
-		flex-direction: column;
-		gap: 0.9rem;
-		min-height: 0;
-		padding: 1rem;
-		border-right: 1px solid var(--line);
-		overflow-y: auto;
-	}
 	.card {
 		padding: 1rem;
-		border: 1px solid var(--line);
+		border: 0;
 		border-radius: var(--radius-lg);
 		background: var(--panel);
 	}
@@ -5885,44 +5769,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 
 	/* Profile and first-run screen */
-	.profile {
-		display: flex;
-		align-items: center;
-		gap: 0.7rem;
-		padding: 0.2rem 0.2rem 0.9rem;
-		border-bottom: 1px solid var(--line);
-	}
-	.list-head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.6rem;
-	}
-	.head-actions {
-		display: flex;
-		align-items: center;
-		gap: 0.4rem;
-	}
 	.blocked-bar .quote-text span {
 		white-space: normal;
 	}
 	.hidden,
 	.contacts.hidden {
 		display: none;
-	}
-	.searchbar,
-	.gsearch {
-		display: flex;
-		align-items: center;
-		gap: 0.4rem;
-		padding: 0.45rem 0.8rem;
-		border-bottom: 1px solid var(--line);
-		background: var(--panel);
-	}
-	.searchbar input,
-	.gsearch input {
-		flex: 1;
-		min-width: 0;
 	}
 	.searchbar .count {
 		min-width: 3.4rem;
@@ -5981,13 +5833,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.gsnip {
 		overflow-wrap: anywhere;
 	}
-	.list-head h2 {
-		margin: 0;
-	}
-	.list-head button {
-		padding: 0.3rem 0.7rem;
-		font-size: 0.8rem;
-	}
 	.empty p {
 		margin: 0 0 0.8rem;
 	}
@@ -6001,39 +5846,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		height: 2.2rem;
 		padding: 0;
 	}
-	.menu {
-		position: absolute;
-		top: calc(100% + 0.3rem);
-		right: 0;
-		z-index: 5;
-		min-width: 14rem;
-		padding: 0.3rem;
-		border: 1px solid var(--line-strong);
-		border-radius: var(--radius);
-		background: var(--panel-2);
-	}
-	.menu button {
-		width: 100%;
-		border-color: transparent;
-		text-align: left;
-		white-space: nowrap;
-	}
-	.menu button.danger,
-	.menu button.danger:hover {
-		border: none;
-		background: transparent;
-		color: var(--danger);
-	}
-	.menu button.danger:hover {
-		background: var(--panel);
-	}
 	.settings code + button {
 		justify-self: start;
-	}
-	.profile button {
-		flex: none;
-		padding: 0.3rem 0.7rem;
-		font-size: 0.8rem;
 	}
 	.field {
 		display: grid;
@@ -6140,7 +5954,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.set-rows {
 		display: grid;
 		overflow: hidden;
-		border: 1px solid var(--line);
 		border-radius: var(--radius-lg);
 		background: var(--panel);
 	}
@@ -6165,9 +5978,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		font-size: var(--fs-body);
 		font-weight: 400;
 		text-align: left;
-	}
-	.shell .set:not(.two) .set-nav .set-rows > button.set-row + button.set-row {
-		border-top: 1px solid var(--line);
 	}
 	.set-row > :global(.icon) {
 		color: var(--muted);
@@ -6391,59 +6201,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 
 	/* Conversation list */
-	.contacts {
-		display: grid;
-		gap: 0.15rem;
-		margin: 0;
-		padding: 0.25rem 0.4rem;
-		list-style: none;
-	}
-	.contact {
-		display: flex;
-		align-items: center;
-		gap: 0.75rem;
-		width: 100%;
-		padding: 0.6rem 0.65rem;
-		border: 0;
-		border-radius: 10px;
-		color: var(--text);
-		text-align: left;
-	}
-	.contact:hover:not(:disabled) {
-		background: var(--panel-2);
-		color: var(--heading);
-	}
-	.contact.selected,
-	.contact.selected:hover {
-		background: color-mix(in srgb, var(--accent) 16%, transparent);
-		color: var(--heading);
-	}
 	/* Touch: no sticky hover and no "selected" tint on the phone list (the chat covers it), so a tapped row does not stay lit while the screen slides. */
 	@media (hover: none) {
-		.contact:hover:not(:disabled):not(:active) {
-			border-color: transparent;
-			background: transparent;
-		}
-		.contact:active:not(:disabled) {
-			background: var(--panel);
-			transform: scale(0.985);
-		}
 		.contact {
 			transition: transform 0.15s ease-out, background-color 0.15s ease-out;
-		}
-		@media (prefers-reduced-motion: reduce) {
-			.contact,
-			.contact:active:not(:disabled) {
-				transition: none;
-				transform: none;
-			}
-		}
-	}
-	@media (max-width: 760px) {
-		.shell:not(.desktop) .contact.selected,
-		.shell:not(.desktop) .contact.selected:hover {
-			border-color: transparent;
-			background: transparent;
 		}
 	}
 	.avatar img {
@@ -6454,24 +6215,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 	.avatar img.px {
 		image-rendering: pixelated;
-	}
-	.avatar {
-		overflow: hidden;
-		display: grid;
-		flex: none;
-		place-items: center;
-		width: 2.75rem;
-		height: 2.75rem;
-		border: 1px solid var(--line);
-		border-radius: 50%;
-		background: var(--panel-2);
-		color: var(--link);
-		font-weight: 600;
-		text-transform: uppercase;
-	}
-	.chat-head .avatar {
-		width: 2.35rem;
-		height: 2.35rem;
 	}
 	.avatar.big {
 		width: 4.5rem;
@@ -6492,21 +6235,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.photo-file {
 		display: none;
 	}
-	.who {
-		display: grid;
-		flex: 1;
-		min-width: 0;
-	}
-	.who strong {
-		color: var(--heading);
-		font-size: 0.92rem;
-	}
-	.who strong,
-	.who small {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
 	small {
 		color: var(--muted);
 		font-size: 0.75rem;
@@ -6518,47 +6246,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 	.ticks.read {
 		color: var(--link);
-	}
-	.when {
-		flex: none;
-		color: var(--dim);
-	}
-	.meta {
-		display: grid;
-		flex: none;
-		justify-items: end;
-		gap: 0.25rem;
-	}
-	.marks {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.3rem;
-		min-height: 1.1rem;
-	}
-	.mute-icon {
-		color: var(--dim);
-	}
-	.badge {
-		min-width: 1.3rem;
-		padding: 0 0.42rem;
-		border-radius: 999px;
-		background: var(--accent);
-		color: var(--accent-ink);
-		font-size: 0.72rem;
-		font-weight: 600;
-		font-variant-numeric: tabular-nums;
-		line-height: 1.3rem;
-		text-align: center;
-	}
-	.badge.at {
-		padding: 0 0.35rem;
-		background: var(--accent-2);
-	}
-	.badge.quiet {
-		background: var(--panel-2);
-		border: 1px solid var(--line-strong);
-		color: var(--muted);
-		line-height: calc(1.3rem - 2px);
 	}
 	.bk-status {
 		display: flex;
@@ -6701,26 +6388,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		min-width: 0;
 		min-height: 0;
 	}
-	.chat-head {
-		display: flex;
-		align-items: center;
-		gap: 0.75rem;
-		min-height: 3.5rem;
-		padding: 0.55rem 1rem;
-		border-bottom: 1px solid var(--line);
-		background: var(--panel);
-	}
 	.back {
 		display: none;
-	}
-	.messages {
-		display: flex;
-		flex: 1;
-		flex-direction: column;
-		gap: 0.42rem;
-		min-height: 0;
-		padding: 0.9rem 1.1rem;
-		overflow-y: auto;
 	}
 	.live-line {
 		align-self: flex-start;
@@ -6751,11 +6420,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 	.typing-row {
 		align-self: flex-start;
-		padding: 0.55rem 0.8rem;
-		border: 1px solid var(--line);
-		border-radius: var(--radius-lg);
-		border-bottom-left-radius: var(--radius);
-		background: var(--panel);
+		margin-top: 8px;
+		padding: 0.6rem 0.8rem;
+		border-radius: 16px;
+		border-bottom-left-radius: 5px;
+		background: var(--bubble-in);
 		color: var(--muted);
 	}
 	.sr {
@@ -6764,12 +6433,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		height: 1px;
 		overflow: hidden;
 		clip-path: inset(50%);
-	}
-	.typing-sub {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.3rem;
-		color: var(--accent);
 	}
 	.dots {
 		display: inline-flex;
@@ -6882,27 +6545,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		color: var(--heading);
 		box-shadow: inset 0 0 0 1px var(--accent);
 	}
-	.bubble {
-		position: relative;
-		align-self: flex-start;
-		max-width: min(34rem, 84%);
-		padding: 0.52rem 0.82rem 0.42rem;
-		border: 1px solid var(--line);
-		border-radius: 16px;
-		border-bottom-left-radius: 5px;
-		background: var(--bubble-in);
-		transition: background-color 0.2s;
-	}
-	.bubble.mine {
-		align-self: flex-end;
-		border-color: transparent;
-		border-radius: 16px;
-		border-bottom-right-radius: 5px;
-		background: var(--mine);
-	}
-	.bubble.cont-prev {
-		margin-top: -0.22rem;
-	}
 	.bubble.cont-prev:not(.mine) {
 		border-top-left-radius: 6px;
 	}
@@ -6914,10 +6556,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 	.bubble.mine.cont-next {
 		border-bottom-right-radius: 6px;
-	}
-	.bubble.media-only {
-		padding: 0.25rem;
-		overflow: hidden;
 	}
 	.bubble.media-only :global(.att) {
 		margin-bottom: 0;
@@ -6995,9 +6633,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		color: var(--muted);
 		cursor: pointer;
 	}
-	.bubble.failed {
-		border-color: var(--danger);
-	}
 	.pending {
 		display: inline-flex;
 		vertical-align: -2px;
@@ -7038,29 +6673,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		color: var(--heading);
 		overflow-wrap: anywhere;
 		white-space: pre-wrap;
-	}
-	.composer {
-		display: flex;
-		align-items: flex-end;
-		gap: 0.5rem;
-		padding: 0.6rem 0.9rem;
-		border-top: 1px solid var(--line);
-		background: var(--panel);
-	}
-	.composer-pill {
-		display: flex;
-		flex: 1;
-		min-width: 0;
-		align-items: flex-end;
-		gap: 0.15rem;
-		padding: 0.2rem 0.35rem;
-		border: 1px solid var(--line-strong);
-		border-radius: 1.35rem;
-		background: var(--bg);
-		transition: border-color 0.15s ease;
-	}
-	.composer-pill:focus-within {
-		border-color: var(--accent);
 	}
 	.composer .emoji-btn,
 	.composer .attach-btn {
@@ -7199,10 +6811,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 
 	/* Nothing may be wider than the screen: grid and flex children shrink instead of pushing the page out. */
-	.shell > :global(*),
-	.top > :global(*) {
-		min-width: 0;
-	}
 
 	/* Desktop: a fixed two-pane messenger. Nothing scrolls except the list and the message area. */
 	.shell.desktop {
@@ -7211,83 +6819,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		height: calc(100vh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
 		overflow: hidden;
 	}
-	.side {
-		display: flex;
-		flex-direction: column;
-		gap: 0;
-		padding: 0;
-		border-right: 1px solid var(--line);
-		background: var(--panel);
-		overflow: hidden;
-	}
-	.side-top,
-	.side-bottom {
-		display: flex;
-		flex: none;
-		align-items: center;
-		gap: 0.6rem;
-		height: 52px;
-		padding: 0 0.8rem;
-	}
-	.side-top {
-		border-bottom: 1px solid var(--line);
-	}
-	.side-bottom {
-		height: 56px;
-		border-top: 1px solid var(--line);
-	}
-	.wordmark {
-		flex: 1;
-		color: var(--heading);
-		font-size: 0.95rem;
-		font-weight: 700;
-		white-space: nowrap;
-	}
 	.side-bottom {
 		cursor: pointer;
-	}
-	.side-bottom:hover,
-	.side-bottom.on {
-		background: var(--panel-2);
-	}
-	.side .status {
-		padding: 0;
-		border: none;
-		font-size: 0.75rem;
-	}
-	.side-list {
-		flex: 1;
-		align-content: start;
-		gap: 0;
-		min-height: 0;
-		overflow-y: auto;
-	}
-	.side-list .empty {
-		display: grid;
-		gap: 0.6rem;
-		padding: 1rem;
-	}
-	.side-list .empty p {
-		margin: 0;
-	}
-	.shell.desktop .contact {
-		height: 58px;
-		padding: 0 0.65rem;
-		border: 0;
-		border-radius: 10px;
-	}
-	.shell.desktop .contact:hover:not(:disabled) {
-		background: var(--panel-2);
-	}
-	.shell.desktop .contact.selected,
-	.shell.desktop .contact.selected:hover {
-		background: color-mix(in srgb, var(--accent) 16%, transparent);
-		color: var(--heading);
-	}
-	.side .notice {
-		flex: none;
-		margin: 0.5rem 0.8rem;
-		font-size: 0.78rem;
 	}
 	.shell.desktop .icon-btn {
 		display: grid;
@@ -7303,20 +6836,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		border-color: transparent;
 		background: var(--panel-2);
 		color: var(--link);
-	}
-	.shell.desktop .chat-head {
-		flex: none;
-		height: 52px;
-		min-height: 52px;
-		padding: 0 1rem;
-	}
-	.shell.desktop .chat-head .avatar {
-		width: 2rem;
-		height: 2rem;
-		font-size: 0.85rem;
-	}
-	.shell.desktop .lock {
-		display: none;
 	}
 	.shell.desktop .settings {
 		flex: 1;
@@ -7351,15 +6870,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		border-color: transparent;
 	}
 	/* Desktop hover and keyboard focus: flat colour shifts only, 110 ms, no glow or motion. */
-	.shell.desktop .contact,
-	.shell.desktop .side-bottom,
-	.shell.desktop button,
-	.shell.desktop .menu button {
-		transition:
-			background-color 0.11s ease,
-			border-color 0.11s ease,
-			color 0.11s ease;
-	}
 	.shell.desktop button:not(.contact):not(.primary):not(.icon-btn):not(.close):not(.danger):hover:not(:disabled) {
 		border-color: var(--accent-2);
 		background: var(--panel-2);
@@ -7375,16 +6885,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		background: var(--panel-2);
 		color: var(--danger);
 	}
-	.shell.desktop .menu button:hover:not(:disabled) {
-		border-color: transparent;
-		background: var(--panel);
-		color: var(--heading);
-	}
-	.shell.desktop .menu button.danger:hover:not(:disabled) {
-		border-color: transparent;
-		background: var(--panel);
-		color: var(--danger);
-	}
 	.shell.desktop .icon-btn:hover:not(:disabled),
 	.shell.desktop .chat-head .close:hover:not(:disabled) {
 		border-color: var(--line-strong);
@@ -7394,23 +6894,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.shell.desktop .icon-btn.on {
 		border-color: transparent;
 		background: var(--panel-2);
-	}
-	.shell.desktop .side-bottom:hover {
-		background: var(--panel-2);
-	}
-	.shell.desktop .icon-btn.gear {
-		width: 30px;
-		height: 30px;
-		color: var(--muted);
-	}
-	.shell.desktop .icon-btn.gear svg {
-		display: block;
-	}
-	.shell.desktop .contact:focus-visible,
-	.shell.desktop .side-bottom:focus-visible,
-	.shell.desktop .menu button:focus-visible {
-		outline: 2px solid var(--accent-2);
-		outline-offset: -2px;
 	}
 	.shell.desktop input {
 		height: 32px;
@@ -7467,19 +6950,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		height: 26px;
 	}
 	/* The desktop sidebar has no padding of its own, so its notices bring their margin. */
-	.shell.desktop .side > :global(.rem),
-	.shell.desktop .side > .hx-banner,
-	.shell.desktop .side > .notify-banner {
-		margin: 0.6rem 0.6rem 0;
-	}
-	.shell.desktop .side-list .empty {
-		justify-items: start;
-	}
-	.shell.desktop .menu button {
-		height: auto;
-		min-height: 28px;
-		padding: 0.4rem 0.7rem;
-	}
 	.seg {
 		display: grid;
 		grid-template-columns: repeat(3, 1fr);
@@ -7529,13 +6999,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		min-height: 2.75rem;
 		padding: 0;
 		border-color: transparent;
-		border-radius: var(--radius);
+		border-radius: 50%;
 		background: transparent;
 		color: var(--muted);
 		font-size: inherit;
 	}
-	.shell button.ibtn.ibtn:hover:not(:disabled),
-	.shell button.ibtn.ibtn.on {
+	.shell button.ibtn.ibtn:hover:not(:disabled) {
 		border-color: transparent;
 		background: var(--panel-2);
 		color: var(--heading);
@@ -7555,31 +7024,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 	.shell button.ibtn.ibtn.back {
 		display: none;
-	}
-	.shell button.ibtn.ibtn.gear {
-		width: 2.5rem;
-		height: 2.5rem;
-		min-height: 2.5rem;
-	}
-	.shell .composer button.send-btn.send-btn {
-		flex: none;
-		width: 2.55rem;
-		height: 2.55rem;
-		min-height: 2.55rem;
-		padding: 0;
-		border-radius: 50%;
-		align-self: flex-end;
-	}
-	.menu button {
-		display: flex;
-		align-items: center;
-		gap: 0.6rem;
-	}
-	.menu button :global(.icon) {
-		color: var(--muted);
-	}
-	.menu button.danger :global(.icon) {
-		color: inherit;
 	}
 	.shell .replybar:not(.blocked-bar) > button {
 		display: grid;
@@ -7620,9 +7064,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		font-size: 0.92rem;
 	}
 	/* Sub screens (settings, new conversation, safety number): a single bar, not three. */
-	.shell.sub:not(.desktop) .top {
-		display: none;
-	}
 	.shell.sub:not(.desktop) {
 		grid-template-rows: minmax(0, 1fr);
 	}
@@ -7673,9 +7114,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		margin-top: 0.1rem;
 	}
 	/* The time sits at the end of the last line when it fits there, and drops below it when it does not. */
-	.bubble {
-		display: flow-root;
-	}
 	.bubble p {
 		display: inline;
 	}
@@ -7694,12 +7132,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.cluster {
 		display: none;
 	}
-	.bubble.sel {
-		border-color: var(--accent);
-	}
 	@media (hover: hover) and (pointer: fine) {
 		.bubble {
-			max-width: min(36rem, 85%, calc(100% - 5.5rem));
+			max-width: min(30rem, 85%, calc(100% - 5.5rem));
 		}
 		.cluster {
 			position: absolute;
@@ -7797,9 +7232,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.composer-input:focus {
 		outline: none;
 	}
-	.shell.desktop .composer {
-		padding: 0.55rem 0.9rem;
-	}
 	.shell.desktop .composer-input {
 		min-height: 30px;
 		padding: 5px 0.45rem;
@@ -7812,11 +7244,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		height: 30px;
 		min-height: 30px;
 		padding: 0;
-	}
-	.shell.desktop .composer button.send-btn.send-btn {
-		width: 36px;
-		height: 36px;
-		min-height: 36px;
 	}
 
 	/* Bottom tab bar of the emoji / GIF panel (like a phone keyboard): the active tab is a filled pill. */
@@ -7892,78 +7319,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		.shell:not(.desktop) {
 			grid-template-rows: minmax(0, 1fr);
 		}
-		.shell:not(.desktop) .top,
-		.shell:not(.desktop) .profile {
-			display: none;
-		}
-		.shell:not(.desktop) .t-wide {
-			display: none;
-		}
-		.shell:not(.desktop) .t-phone {
-			display: inline-flex;
-			align-items: center;
-		}
-		.shell:not(.desktop) button.ibtn.ibtn.phone-only {
-			display: inline-grid;
-		}
-		.shell:not(.desktop) .chat-head .dot {
-			display: inline-block;
-		}
-		.shell:not(.desktop) aside {
-			gap: 0.5rem;
-			padding: 0 0 1rem;
-			border-right: 0;
-		}
-		.shell:not(.desktop) aside > :global(:not(.list-head)) {
-			margin-inline: 0.75rem;
-		}
-		.shell:not(.desktop) .list-head {
-			flex: none;
-			height: var(--bar-h);
-			padding: 0 0.25rem 0 1rem;
-			border-bottom: 1px solid var(--line);
-			background: var(--panel);
-		}
-		.shell:not(.desktop) .list-head h2 {
-			color: var(--heading);
-			font-size: 1.15rem;
-			font-weight: 700;
-			letter-spacing: 0.04em;
-			text-transform: none;
-		}
-		.shell:not(.desktop) .head-actions {
-			gap: 0;
-		}
-		.shell:not(.desktop) .head-actions button.ibtn.ibtn.primary {
-			background: transparent;
-			border-color: transparent;
-			color: var(--muted);
-		}
-		.shell:not(.desktop) .chat-head {
-			flex: none;
-			gap: 0.6rem;
-			height: var(--bar-h);
-			min-height: var(--bar-h);
-			padding: 0 0.25rem;
-		}
-		.shell:not(.desktop) .chat-head .avatar {
-			width: 2.25rem;
-			height: 2.25rem;
-		}
-		.shell:not(.desktop) .chat-head .who {
-			min-width: 0;
-			flex: 1;
-		}
-		.shell:not(.desktop) .chat-head .who strong {
-			display: flex;
-			align-items: center;
-			font-size: 1rem;
-			line-height: 1.3;
-		}
-		.shell:not(.desktop) .chat-head .who small {
-			font-size: 0.75rem;
-			line-height: 1.2;
-		}
 		.shell:not(.desktop) .about-links {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
@@ -7985,9 +7340,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		.shell:not(.desktop) :global(textarea),
 		.shell:not(.desktop) :global(select) {
 			font-size: 16px;
-		}
-		.shell:not(.desktop) .composer {
-			padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 		}
 		.shell.chat-open:not(.desktop) aside,
 		.shell:not(.chat-open):not(.desktop) main {
@@ -8055,19 +7407,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		.shell:not(.desktop) button.ibtn.ibtn.close {
 			display: none;
 		}
-		.shell:not(.desktop) .link,
-		.shell:not(.desktop) .close {
-			display: none;
-		}
 		/* Compact, phone-native composer: rounded pill + round cobalt send button. */
-		.shell:not(.desktop) .composer {
-			align-items: flex-end;
-			gap: 0.45rem;
-			padding: 0.45rem 0.65rem max(0.45rem, env(safe-area-inset-bottom));
-		}
-		.shell:not(.desktop) .composer-pill {
-			padding: 0.15rem 0.3rem;
-		}
 		.shell:not(.desktop) .composer .attach-btn,
 		.shell:not(.desktop) .composer .emoji-btn {
 			width: 2.4rem;
@@ -8086,12 +7426,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			max-height: 6.7rem;
 			padding: 0.48rem 0.45rem;
 			line-height: 1.4rem;
-		}
-		.shell:not(.desktop) .composer button.send-btn.send-btn {
-			width: 2.65rem;
-			height: 2.65rem;
-			min-height: 2.65rem;
-			border-radius: 50%;
 		}
 		.shell:not(.desktop) .picker-bar {
 			padding: 0.3rem 0.5rem;
@@ -8179,9 +7513,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			transform: translateY(0.5rem);
 		}
 	}
-	.fab {
-		display: none;
-	}
 	.install-row {
 		display: grid;
 		gap: 0.6rem;
@@ -8193,49 +7524,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		gap: 0.5rem;
 	}
 	/* Installed as an app: no links back to the website. */
-	@media (display-mode: standalone) {
-		.top .link {
-			display: none;
-		}
-	}
 	/* Touch phones: swipe-to-reply needs vertical panning left to the browser; new chat is a floating button instead of the header plus. */
 	@media (hover: none), (pointer: coarse) {
 		.bubble {
 			touch-action: pan-y pinch-zoom;
-		}
-	}
-	@media ((hover: none) or (pointer: coarse)) and (max-width: 760px) {
-		.shell:not(.desktop) .list-head .ibtn.primary {
-			display: none;
-		}
-		.shell:not(.desktop) aside.list-pane {
-			padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
-		}
-		.shell:not(.desktop) .fab {
-			position: fixed;
-			right: 1rem;
-			bottom: calc(1rem + env(safe-area-inset-bottom));
-			z-index: 20;
-			display: grid;
-			place-items: center;
-			width: 3.5rem;
-			height: 3.5rem;
-			margin: 0;
-			padding: 0;
-			border: 0;
-			border-radius: 50%;
-			background: var(--accent);
-			color: var(--accent-ink);
-			cursor: pointer;
-			transition: transform 0.2s ease-out, opacity 0.2s ease-out;
-		}
-		.shell:not(.desktop) .fab:active {
-			transform: scale(0.94);
-		}
-		.shell:not(.desktop) .fab.away {
-			opacity: 0;
-			pointer-events: none;
-			transform: translateY(calc(100% + 1.5rem));
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
@@ -8414,44 +7706,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		}
 	}
 	/* On phones the entry is a slim row above the chats. */
-	.shell:not(.desktop) .req-row .contact {
-		min-height: 0;
-		padding-block: 0.45rem;
-		border-bottom: 1px solid var(--line);
-	}
-	.shell:not(.desktop) .req-row .avatar {
-		width: 2rem;
-		height: 2rem;
-	}
 
 	/* Groups & Date separators */
-	.date-sep {
-		display: flex;
-		justify-content: center;
-		margin: 0.45rem 0;
-	}
-	.date-sep span {
-		padding: 0.18rem 0.72rem;
-		border: 1px solid var(--line);
-		border-radius: 999px;
-		background: color-mix(in srgb, var(--panel) 88%, transparent);
-		color: var(--muted);
-		font-size: var(--fs-cap);
-		font-weight: 500;
-		line-height: 1.45;
-	}
-	.sysline {
-		align-self: center;
-		max-width: 90%;
-		padding: 0.15rem 0.7rem;
-		border-radius: 999px;
-		background: var(--panel);
-		color: var(--muted);
-		font-size: var(--fs-cap);
-		line-height: 1.5;
-		text-align: center;
-		overflow-wrap: anywhere;
-	}
 	.sender {
 		display: flex;
 		align-items: center;
@@ -8459,21 +7715,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		margin: 0 0 0.2rem;
 		min-width: 0;
 	}
-	.sender img {
-		flex: none;
-		width: 20px;
-		height: 20px;
-		border-radius: 50%;
-		object-fit: cover;
-	}
 	.sender strong {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		font-size: var(--fs-small);
-	}
-	.bubble.mentioned:not(.mine) {
-		border-color: var(--accent-2);
 	}
 	.mention {
 		padding: 0 0.25em;
@@ -8499,23 +7745,634 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		inset: 0;
 		z-index: 40;
 	}
-	.newmenu {
-		position: fixed;
-		z-index: 41;
-		top: 3.6rem;
-		left: 0.75rem;
-		min-width: 12rem;
-	}
-	@media (hover: none), (pointer: coarse) {
-		.newmenu {
-			top: auto;
-			left: auto;
-			right: 1rem;
-			bottom: calc(5rem + env(safe-area-inset-bottom));
-		}
-	}
 	.agree-links {
 		justify-content: center;
 		flex-wrap: wrap;
+	}
+
+	/* ── One layout for the phone, the web and the desktop app: list, chat, and the info page over the chat ── */
+	.shell > :global(*) {
+		min-width: 0;
+	}
+	.list-pane {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
+		overflow: hidden;
+		border-right: 1px solid var(--line);
+		background: var(--panel);
+	}
+	.list-head {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: 6px;
+		height: var(--bar-h);
+		padding: 0 8px 0 10px;
+	}
+	.list-title {
+		flex: 1;
+		margin: 0 0 0 6px;
+		overflow: hidden;
+		color: var(--heading);
+		font-size: 1.2rem;
+		font-weight: 700;
+		letter-spacing: 0.01em;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.list-title::first-letter {
+		text-transform: uppercase;
+	}
+	.shell .list-head button.me-btn.me-btn {
+		position: relative;
+		flex: none;
+		width: 40px;
+		height: 40px;
+		min-height: 40px;
+		padding: 3px;
+		border: 0;
+		border-radius: 50%;
+		background: transparent;
+	}
+	.me-btn .avatar {
+		width: 34px;
+		height: 34px;
+	}
+	.me-btn.on .avatar {
+		box-shadow: 0 0 0 2px var(--accent-2);
+	}
+	.me-btn .dot {
+		position: absolute;
+		right: 2px;
+		bottom: 2px;
+		width: 11px;
+		height: 11px;
+		margin: 0;
+		border: 2px solid var(--panel);
+	}
+	.search-field {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+		height: 36px;
+		padding: 0 4px 0 12px;
+		border-radius: 18px;
+		background: var(--panel-2);
+		color: var(--muted);
+	}
+	.shell .search-field input.search-input {
+		flex: 1;
+		min-width: 0;
+		height: 36px;
+		padding: 0;
+		border: 0;
+		background: transparent;
+	}
+	.search-input::-webkit-search-cancel-button {
+		display: none;
+	}
+	.search-field:focus-within {
+		box-shadow: inset 0 0 0 1.5px var(--accent-2);
+	}
+	.shell .search-field button.clear.clear {
+		display: grid;
+		flex: none;
+		place-items: center;
+		width: 28px;
+		height: 28px;
+		min-height: 28px;
+		padding: 0;
+		border: 0;
+		border-radius: 50%;
+		background: transparent;
+		color: var(--muted);
+	}
+	.list-scroll {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+	.list-scroll > :global(.rem),
+	.list-scroll > .hx-banner,
+	.list-scroll > .notify-banner,
+	.list-scroll > .notice {
+		margin: 4px 10px 8px;
+	}
+
+	/* Rows: edge to edge, two lines. */
+	.contacts {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.contacts > .empty {
+		padding: 1rem;
+	}
+	.contact {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		grid-template-rows: 1fr 1fr;
+		column-gap: 11px;
+		row-gap: 1px;
+		width: 100%;
+		height: 62px;
+		padding: 7px 10px;
+		border: 0;
+		border-radius: 0;
+		background: transparent;
+		color: var(--text);
+		font-size: inherit;
+		font-weight: 400;
+		text-align: left;
+		transition: none;
+	}
+	.contact:hover:not(:disabled) {
+		background: var(--panel-2);
+		color: var(--text);
+	}
+	.contact:active:not(:disabled) {
+		background: var(--panel-2);
+		color: var(--text);
+	}
+	.contact.selected.selected,
+	.contact.selected.selected:hover {
+		background: color-mix(in srgb, var(--accent) 34%, var(--panel));
+	}
+	.contact.selected :is(small, .ticks, .mute-icon, .pin-mark) {
+		color: color-mix(in srgb, var(--heading) 82%, transparent);
+	}
+	.contact:focus-visible {
+		outline: 2px solid var(--accent-2);
+		outline-offset: -2px;
+	}
+	.avatar {
+		display: grid;
+		flex: none;
+		place-items: center;
+		width: 46px;
+		height: 46px;
+		overflow: hidden;
+		border-radius: 50%;
+		background: var(--panel-2);
+		color: var(--link);
+	}
+	.contact > .avatar {
+		grid-row: 1 / 3;
+		align-self: center;
+	}
+	.line1,
+	.line2 {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+	}
+	.line1 {
+		align-self: end;
+		line-height: 1.35;
+	}
+	.line2 {
+		align-self: start;
+		min-height: 20px;
+		line-height: 20px;
+	}
+	.line1 strong {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		gap: 4px;
+		min-width: 0;
+		overflow: hidden;
+		color: var(--heading);
+		font-size: var(--fs-body);
+		font-weight: 600;
+		white-space: nowrap;
+	}
+	.line1 strong :global(.icon) {
+		flex: none;
+		color: var(--muted);
+	}
+	.row-name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.line2 > small {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		font-size: var(--fs-row);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.when {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		gap: 4px;
+		font-size: var(--fs-small);
+		font-variant-numeric: tabular-nums;
+	}
+	.marks {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		gap: 4px;
+	}
+	.mute-icon {
+		flex: none;
+		color: var(--dim);
+	}
+	.badge {
+		flex: none;
+		min-width: 20px;
+		height: 20px;
+		padding: 0 6px;
+		border-radius: 10px;
+		background: var(--accent);
+		color: var(--accent-ink);
+		font-size: 12px;
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+		line-height: 20px;
+		text-align: center;
+	}
+	.badge.quiet {
+		background: var(--line-strong);
+		color: var(--heading);
+	}
+	.typing-sub.typing-sub {
+		display: flex;
+		align-items: center;
+		gap: 0.3rem;
+		color: var(--accent-2);
+	}
+	.fab {
+		position: absolute;
+		right: 16px;
+		bottom: 16px;
+		z-index: 20;
+		display: grid;
+		place-items: center;
+		width: 56px;
+		height: 56px;
+		padding: 0;
+		border: 0;
+		border-radius: 50%;
+		background: var(--accent);
+		color: var(--accent-ink);
+		box-shadow: 0 4px 14px rgb(0 0 0 / 0.35);
+		transition:
+			transform 0.2s ease-out,
+			opacity 0.2s ease-out;
+	}
+	.fab:active {
+		background: var(--accent-2);
+		transform: scale(0.95);
+	}
+	.fab.away {
+		opacity: 0;
+		pointer-events: none;
+		transform: translateY(calc(100% + 1.5rem));
+	}
+
+	/* Chat header: the whole name area opens the info page. */
+	.chat-head {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: 4px;
+		height: var(--bar-h);
+		padding: 0 8px 0 16px;
+		border-bottom: 1px solid var(--line);
+		background: var(--panel);
+	}
+	.chat-head .avatar {
+		width: 38px;
+		height: 38px;
+	}
+	.shell .chat-head button.head-who.head-who {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		gap: 11px;
+		min-width: 0;
+		height: 100%;
+		min-height: 0;
+		padding: 0;
+		border: 0;
+		border-radius: 0;
+		background: transparent;
+		color: inherit;
+		font-weight: 400;
+		line-height: 1.3;
+		text-align: left;
+	}
+	.who {
+		display: grid;
+		flex: 1;
+		min-width: 0;
+	}
+	.who strong,
+	.who small {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.who strong {
+		color: var(--heading);
+		font-size: var(--fs-body);
+		font-weight: 600;
+	}
+
+	/* Messages: no frames, tight inside a run and open between runs. */
+	.messages {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-height: 0;
+		padding: 8px 16px 10px;
+		overflow: hidden auto;
+		overscroll-behavior: contain;
+	}
+	.bubble {
+		position: relative;
+		display: flow-root;
+		align-self: flex-start;
+		max-width: min(30rem, 85%);
+		margin-top: 8px;
+		padding: 6px 11px 6px;
+		border-radius: 16px;
+		border-bottom-left-radius: 5px;
+		background: var(--bubble-in);
+		transition: background-color 0.2s;
+	}
+	.bubble.mine {
+		align-self: flex-end;
+		border-radius: 16px;
+		border-bottom-right-radius: 5px;
+		background: var(--mine);
+	}
+	.bubble.cont-prev {
+		margin-top: 2px;
+	}
+	.bubble.media-only {
+		padding: 3px;
+	}
+	.bubble.failed {
+		box-shadow: inset 0 0 0 1px var(--danger);
+	}
+	.bubble.sel,
+	.bubble.mentioned:not(.mine) {
+		box-shadow: inset 0 0 0 1.5px var(--accent-2);
+	}
+	.in-group .bubble:not(.mine) {
+		margin-left: 42px;
+	}
+	.face {
+		position: absolute;
+		bottom: 0;
+		left: -42px;
+		width: 34px;
+		height: 34px;
+		border-radius: 50%;
+		background: var(--panel-2);
+		object-fit: cover;
+	}
+	.face.px {
+		image-rendering: pixelated;
+	}
+	.date-sep {
+		display: flex;
+		justify-content: center;
+		margin: 14px 0 6px;
+	}
+	.date-sep span,
+	.sysline {
+		padding: 3px 12px;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--panel-2) 82%, transparent);
+		color: var(--text);
+		font-size: var(--fs-small);
+		font-weight: 500;
+		line-height: 1.5;
+	}
+	.sysline {
+		align-self: center;
+		max-width: 88%;
+		margin-top: 8px;
+		border-radius: 13px;
+		text-align: center;
+		overflow-wrap: anywhere;
+	}
+
+	/* Composer: one flat bar, icons on both ends. */
+	.composer {
+		display: flex;
+		flex: none;
+		align-items: flex-end;
+		min-height: 48px;
+		padding: 4px 6px;
+		border-top: 1px solid var(--line);
+		background: var(--panel);
+	}
+	.composer-pill {
+		display: flex;
+		flex: 1;
+		align-items: flex-end;
+		min-width: 0;
+	}
+	.shell .composer button.emoji-btn.emoji-btn,
+	.shell .composer button.attach-btn.attach-btn,
+	.shell .composer button.send-btn.send-btn {
+		width: 40px;
+		height: 40px;
+		min-height: 40px;
+		border: 0;
+		border-radius: 50%;
+		background: transparent;
+		color: var(--muted);
+	}
+	.shell .composer button.send-btn.send-btn:not(:disabled) {
+		color: var(--accent-2);
+	}
+	.shell .composer button.send-btn.send-btn:hover:not(:disabled) {
+		background: color-mix(in srgb, var(--accent) 22%, transparent);
+		color: var(--accent-2);
+	}
+	.shell .composer textarea.composer-input.composer-input {
+		min-height: 40px;
+		padding: 9px 6px;
+		font-size: var(--fs-body);
+		line-height: 22px;
+	}
+
+	/* Menus: plain text on a floating panel. */
+	.menu {
+		position: absolute;
+		top: calc(100% + 4px);
+		right: 0;
+		z-index: 5;
+		min-width: 13rem;
+		padding: 5px;
+		border-radius: 12px;
+		background: var(--panel-2);
+		box-shadow:
+			0 0 0 1px var(--line),
+			0 10px 32px rgb(0 0 0 / 0.4);
+		transform-origin: top right;
+		animation: menu-in 0.12s ease-out;
+	}
+	.shell .menu button,
+	.menu button {
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		width: 100%;
+		height: auto;
+		min-height: 36px;
+		padding: 0 12px;
+		border: 0;
+		border-radius: 8px;
+		background: transparent;
+		color: var(--text);
+		font-size: var(--fs-body);
+		font-weight: 400;
+		text-align: left;
+		white-space: nowrap;
+	}
+	.menu button:hover:not(:disabled) {
+		background: var(--line);
+		color: var(--heading);
+	}
+	.menu button :global(.icon) {
+		color: var(--muted);
+	}
+	.menu button.danger,
+	.menu button.danger:hover:not(:disabled),
+	.menu button.danger :global(.icon) {
+		color: var(--danger);
+	}
+	.newmenu {
+		position: fixed;
+		top: calc(env(safe-area-inset-top, 0px) + var(--bar-h));
+		right: auto;
+		left: 170px;
+		z-index: 41;
+	}
+	@keyframes menu-in {
+		from {
+			opacity: 0;
+			transform: scale(0.95);
+		}
+	}
+
+	/* Phone and other touch screens: the same parts, sized for a thumb. */
+	@media (pointer: coarse), (hover: none) {
+		.contact {
+			column-gap: 12px;
+			height: 72px;
+			padding: 8px 14px 8px 12px;
+		}
+		.contact > .avatar {
+			width: 54px;
+			height: 54px;
+		}
+		.menu button {
+			min-height: 46px;
+		}
+		.shell .composer button.emoji-btn.emoji-btn,
+		.shell .composer button.attach-btn.attach-btn,
+		.shell .composer button.send-btn.send-btn {
+			width: 44px;
+			height: 44px;
+			min-height: 44px;
+		}
+		.shell .composer textarea.composer-input.composer-input {
+			min-height: 44px;
+			padding: 10px 6px;
+			line-height: 24px;
+		}
+		.shell.desktop button:not(.contact):not(.ibtn):not(.me-btn):not(.clear):not(.head-who) {
+			height: auto;
+			min-height: 40px;
+		}
+		.shell.desktop input:not([type='checkbox']) {
+			height: 40px;
+			font-size: 16px;
+		}
+	}
+	@media (max-width: 760px) {
+		.shell:not(.desktop) .list-pane {
+			border-right: 0;
+		}
+		.shell:not(.desktop) .list-scroll {
+			padding-bottom: 88px;
+		}
+		.shell:not(.desktop) .contacts > li + li .contact::before {
+			content: '';
+			position: absolute;
+			top: 0;
+			right: 0;
+			left: 78px;
+			height: 1px;
+			background: var(--line);
+		}
+		.shell:not(.desktop) .contact {
+			position: relative;
+		}
+		.shell:not(.desktop) .chat-head {
+			padding: 0 4px 0 2px;
+		}
+		/* Settings: full-width sections, like the info page. */
+		.shell:not(.desktop) .set-nav {
+			gap: 10px;
+			padding: 0 0 1rem;
+		}
+		.shell:not(.desktop) .set-group {
+			background: var(--panel);
+		}
+		.shell:not(.desktop) .set-gh {
+			margin: 0;
+			padding: 10px 16px 2px;
+			color: var(--accent-2);
+			font-size: var(--fs-small);
+			font-weight: 600;
+			letter-spacing: 0;
+			text-transform: none;
+		}
+		.shell:not(.desktop) .set-rows {
+			border-radius: 0;
+		}
+		.shell:not(.desktop) .settings {
+			gap: 10px;
+			padding: 0 0 1rem;
+		}
+		.shell:not(.desktop) .settings .card {
+			max-width: none;
+			border-radius: 0;
+		}
+		.shell:not(.desktop) .messages {
+			padding-inline: 8px;
+		}
+		.shell:not(.desktop) .chat-head .who.title {
+			padding-left: 0.25rem;
+		}
+		.newmenu {
+			top: auto;
+			right: 16px;
+			bottom: calc(84px + env(safe-area-inset-bottom));
+			left: auto;
+			transform-origin: bottom right;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.menu {
+			animation: none;
+		}
 	}
 </style>

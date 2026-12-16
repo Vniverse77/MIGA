@@ -1,0 +1,112 @@
+<script lang="ts">
+	// Info page of a contact: who it is, the address, and everything that can be done with the chat.
+	// Opened by a tap on the name in the chat header or a swipe to the left. Same frame as the group page (Sheet, page).
+	import Sheet from './Sheet.svelte';
+	import Icon from './Icon.svelte';
+	import { t } from '../i18n.svelte';
+
+	let {
+		name,
+		address,
+		src,
+		hasPhoto,
+		verified,
+		muted,
+		pinned,
+		blocked,
+		hidePhoto,
+		onclose,
+		onsearch,
+		onmute,
+		onpin,
+		oncopy,
+		onverify,
+		onphoto,
+		onblock,
+		onreport,
+		ondeletechat,
+		ondelete
+	}: {
+		name: string;
+		address: string;
+		src: string;
+		hasPhoto: boolean;
+		verified: boolean;
+		muted: boolean;
+		pinned: boolean;
+		blocked: boolean;
+		hidePhoto: boolean;
+		onclose: () => void;
+		onsearch: () => void;
+		onmute: () => void;
+		onpin: () => void;
+		oncopy: () => Promise<boolean> | void;
+		onverify: () => void;
+		onphoto: () => void;
+		onblock: () => void;
+		onreport: () => void;
+		ondeletechat: () => void;
+		ondelete: () => void;
+	} = $props();
+
+	let copied = $state(false);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	async function copy(): Promise<void> {
+		await oncopy();
+		copied = true;
+		clearTimeout(timer);
+		timer = setTimeout(() => (copied = false), 1600);
+	}
+</script>
+
+<Sheet title={t('info')} variant="page" {onclose}>
+	<div data-contact-info>
+		<div class="info-hero">
+			<img class="info-photo" class:px={!hasPhoto} {src} alt="" width="104" height="104" />
+			<strong>{name}</strong>
+			{#if verified}<span class="ok"><Icon name="shield" size={15} />{t('safety_verified')}</span>{/if}
+		</div>
+		<div class="info-quick">
+			<button type="button" onclick={onsearch}><Icon name="search" size={21} /><span>{t('q_search')}</span></button>
+			<button type="button" aria-pressed={muted} onclick={onmute}><Icon name={muted ? 'bell' : 'bell-off'} size={21} /><span>{t(muted ? 'q_unmute' : 'q_mute')}</span></button>
+			<button type="button" onclick={onverify}><Icon name="shield" size={21} /><span>{t('q_verify')}</span></button>
+		</div>
+
+		<section class="info-sec">
+			<button type="button" class="info-line tall" title={t('copy_address')} onclick={copy}>
+				<Icon name={copied ? 'check' : 'copy'} size={20} />
+				<span><code>{address}</code><small>{copied ? t('dl_copied') : t('info_address')}</small></span>
+			</button>
+		</section>
+		<section class="info-sec">
+			<button type="button" class="info-line" aria-pressed={pinned} onclick={onpin}><Icon name={pinned ? 'pin-off' : 'pin'} size={20} /><span>{t(pinned ? 'unpin_chat' : 'pin_chat')}</span></button>
+			<button type="button" class="info-line" aria-pressed={hidePhoto} onclick={onphoto}><Icon name={hidePhoto ? 'eye' : 'eye-off'} size={20} /><span>{t(hidePhoto ? 'photo_show_for' : 'photo_hide_for')}</span></button>
+		</section>
+		<section class="info-sec">
+			<button type="button" class="info-line danger" onclick={onblock}><Icon name="block" size={20} /><span>{t(blocked ? 'unblock' : 'block')}</span></button>
+			<button type="button" class="info-line danger" onclick={onreport}><Icon name="alert" size={20} /><span>{t('report')}</span></button>
+			<button type="button" class="info-line danger" onclick={ondeletechat}><Icon name="trash" size={20} /><span>{t('delete_chat')}</span></button>
+			<button type="button" class="info-line danger" onclick={ondelete}><Icon name="user-x" size={20} /><span>{t('delete_contact')}</span></button>
+		</section>
+	</div>
+</Sheet>
+
+<style>
+	.ok {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		color: var(--accent-2);
+		font-size: var(--fs-small);
+	}
+	code {
+		overflow-wrap: anywhere;
+		color: var(--text);
+		font-size: 0.85em;
+		line-height: 1.45;
+	}
+	small {
+		color: var(--muted);
+		font-size: var(--fs-small);
+	}
+</style>
