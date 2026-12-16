@@ -119,11 +119,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import BackgroundSetting from './BackgroundSetting.svelte';
 	import { closeTopLayer, layers, onShortcutKey, shortcutsOn, type ShortcutActions } from './shortcuts.svelte';
 	import { getTheme, setTheme, type Theme } from '../theme.svelte';
-	import { getLanguage, t, type MessageKey } from '../i18n.svelte';
+	import { getLanguage, languages, t, type MessageKey } from '../i18n.svelte';
 	import { isEmojiOnly } from '../emoji';
 	import type { Component } from 'svelte';
 	import type { NotifyPermission } from '../platform/types';
 	import LangSelect from '../LangSelect.svelte';
+	import LanguageList from './LanguageList.svelte';
 	import { afterSend, nextStep, type Track } from '../outbox';
 	import { MAX_PINNED_CHATS, MAX_PINS, cleanPinState, emptyPinState, isPinned, orderWithPins, pinKey, prunePins, toggleChatPin, togglePin, unpin, type PinState } from '../pins';
 	import { TYPING_EXPIRE_MS, TYPING_IDLE, typingStep, type TypingMode, type TypingState } from '../typing';
@@ -271,7 +272,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** Desktop right-click menu on a conversation row. */
 	let ctx = $state<{ x: number; y: number; address: string } | null>(null);
 	const isDesktop = platform.target === 'desktop';
-	type SettingsPage = 'profile' | 'address' | 'appearance' | 'notifications' | 'privacy' | 'devices' | 'key' | 'about' | 'erase';
+	type SettingsPage = 'profile' | 'address' | 'appearance' | 'language' | 'notifications' | 'privacy' | 'devices' | 'key' | 'about' | 'erase';
 	/** Phone layout: the settings list is one screen and each row opens a sub screen. Wide layout: list and page side by side. */
 	let setPage = $state<SettingsPage | ''>('');
 	let narrow = $state(false);
@@ -291,7 +292,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	});
 	const setGroups: { id: string; title?: MessageKey; pages: SettingsPage[] }[] = [
 		{ id: 'account', title: 'set_g_account', pages: ['profile', 'address'] },
-		{ id: 'prefs', title: 'set_g_prefs', pages: ['appearance', 'notifications', 'privacy'] },
+		{ id: 'prefs', title: 'set_g_prefs', pages: ['appearance', 'language', 'notifications', 'privacy'] },
 		{ id: 'security', title: 'set_g_security', pages: ['devices', 'key'] },
 		{ id: 'about', pages: ['about'] },
 		{ id: 'danger', pages: ['erase'] }
@@ -300,6 +301,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		profile: 'set_profile',
 		address: 'your_address',
 		appearance: 'set_theme',
+		language: 'language',
 		notifications: 'notif_title',
 		privacy: 'set_privacy',
 		devices: 'set_devices',
@@ -311,6 +313,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		profile: 'user',
 		address: 'scan',
 		appearance: 'sun',
+		language: 'globe',
 		notifications: 'bell',
 		privacy: 'eye',
 		devices: 'laptop',
@@ -320,6 +323,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	};
 	function setSummary(p: SettingsPage): string {
 		if (p === 'appearance') return t(`theme_${getTheme()}`);
+		if (p === 'language') return languages.find((l) => l.code === getLanguage())?.name ?? '';
 		if (p === 'notifications') return t(notifyPerm === 'granted' ? 'set_on' : 'set_off');
 		if (p === 'devices') return String(devices.length + 1);
 		if (p === 'key' && needsBackup) return t('set_backup_short');
@@ -4707,10 +4711,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 						</div>
 					</section>
 
-					<section class="card">
-						<h2>{t('language')}</h2>
-						<div class="lang-row"><LangSelect /></div>
-					</section>
+							{:else if curPage === 'language'}
+					<LanguageList />
 
 							{:else if curPage === 'notifications'}
 					<section class="card">
@@ -5982,6 +5984,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 	.set-label {
 		flex: 1;
+		line-height: 1.5;
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -6945,9 +6948,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		background: var(--accent);
 		border-color: var(--accent);
 		color: var(--accent-ink);
-	}
-	.lang-row {
-		justify-self: start;
 	}
 	.about-name {
 		display: flex;

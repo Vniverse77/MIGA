@@ -30,6 +30,10 @@ const en = {
 	kb_help: "This list",
 	kb_esc: "Close the top layer",
 	language: 'Language',
+	lang_en: 'English',
+	lang_tk: 'Turkmen',
+	lang_tr: 'Turkish',
+	lang_ru: 'Russian',
 
 	// Landing page
 	nav_app: 'Open app',
@@ -619,6 +623,10 @@ const tr: Dictionary = {
 	kb_help: "Bu liste",
 	kb_esc: "En üstteki katmanı kapat",
 	language: 'Dil',
+	lang_en: 'İngilizce',
+	lang_tk: 'Türkmence',
+	lang_tr: 'Türkçe',
+	lang_ru: 'Rusça',
 
 	nav_app: 'Uygulamayı aç',
 	nav_source: 'Kaynak kod',
@@ -1205,6 +1213,10 @@ const tk: Dictionary = {
 	kb_help: "Şu sanaw",
 	kb_esc: "Iň ýokarky gatlagy ýap",
 	language: 'Dil',
+	lang_en: 'Iňlisçe',
+	lang_tk: 'Türkmençe',
+	lang_tr: 'Türkçe',
+	lang_ru: 'Rusça',
 
 	nav_app: 'Programmany aç',
 	nav_source: 'Çeşme kody',
@@ -1791,6 +1803,10 @@ const ru: Dictionary = {
 	kb_help: "Этот список",
 	kb_esc: "Закрыть верхний слой",
 	language: 'Язык',
+	lang_en: 'Английский',
+	lang_tk: 'Туркменский',
+	lang_tr: 'Турецкий',
+	lang_ru: 'Русский',
 
 	nav_app: 'Открыть приложение',
 	nav_source: 'Исходный код',

@@ -35,6 +35,7 @@
 		| 'chevron-right'
 		| 'user'
 		| 'sun'
+		| 'globe'
 		| 'eye'
 		| 'key'
 		| 'info'
@@ -157,6 +158,9 @@
 	{:else if name === 'sun'}
 		<circle cx="12" cy="12" r="4" />
 		<path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4" />
+	{:else if name === 'globe'}
+		<circle cx="12" cy="12" r="9" />
+		<path d="M3 12h18M12 3c2.6 2.6 3.9 5.6 3.9 9s-1.3 6.4-3.9 9c-2.6-2.6-3.9-5.6-3.9-9S9.4 5.6 12 3z" />
 	{:else if name === 'eye'}
 		<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z" />
 		<circle cx="12" cy="12" r="3" />
