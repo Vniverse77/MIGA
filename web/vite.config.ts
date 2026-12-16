@@ -46,6 +46,16 @@ type CssNode = {
 };
 const hoverOnly = {
 	postcssPlugin: 'miga-hover-only',
+	// The desktop app is used with a mouse. Some webviews report a touch screen there, so its styles do not ask.
+	AtRule: {
+		media(rule: CssNode): void {
+			if (target !== 'desktop' || !rule.params) return;
+			const params = rule.params
+				.replace(/\((hover: none|pointer: coarse)\)/g, '(max-width: 0px)')
+				.replace(/\((hover: hover|pointer: fine)\)/g, '(min-width: 0px)');
+			if (params !== rule.params) rule.params = params;
+		}
+	},
 	Once(root: CssNode, { AtRule }: { AtRule: new (o: { name: string; params: string }) => CssNode }): void {
 		root.walkRules(/:hover/, (rule) => {
 			for (let up = rule.parent; up; up = up.parent) if (/hover:\s*hover/.test(up.params ?? '')) return;
