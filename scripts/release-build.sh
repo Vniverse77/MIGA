@@ -140,7 +140,9 @@ f_android() {
   cd "$ROOT/desktop"; [[ -d node_modules ]] || npm install --no-audit --no-fund --no-package-lock
   [[ -d src-tauri/gen/android/app ]] || npx tauri android init --ci
   bash android-patch/apply.sh
-  npx tauri android build --apk --aab --target aarch64 --target armv7
+  # keep function names and line tables; Gradle moves them out of the libraries into the bundle (see apply.sh)
+  CARGO_PROFILE_RELEASE_STRIP=none CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
+    npx tauri android build --apk --aab --target aarch64 --target armv7
   local u="src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk"
   local apk="$OUT/MIGA_${V}-beta_android.apk"
   local aab_in="src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab"

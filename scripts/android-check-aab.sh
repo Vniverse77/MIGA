@@ -33,6 +33,14 @@ with open(sys.argv[1], 'rb') as f:
         if st and off % 16384: bad = 1
 sys.exit(bad)
 PY
+echo "== native debug symbols for Play (same build ID as the library, library itself stripped)"
+bid() { "$RE" -n "$1" 2>/dev/null | awk '/Build ID/{print $3}'; }
+for so in "$T"/x/base/lib/*/libmiga_lib.so; do
+  abi="$(basename "$(dirname "$so")")"; sym="$(ls "$T/x/BUNDLE-METADATA/com.android.tools.build.debugsymbols/$abi"/libmiga_lib.so.* 2>/dev/null | head -1 || true)"
+  if [[ -n "$sym" && -n "$(bid "$so")" && "$(bid "$so")" == "$(bid "$sym")" ]] && ! "$RE" -SW "$so" | grep -q '\.debug_info'; then
+    echo "OK   $abi build ID $(bid "$so") symbols $(stat -c %s "$sym") bytes"
+  else echo "FAIL $abi: symbols missing or not matching"; fail=1; fi
+done
 echo "== merged manifest (from the Gradle merge of this build; the AAB copy is protobuf)"
 M="$(find "$(dirname "$0")/../desktop/src-tauri/gen/android/app/build/intermediates/merged_manifests/universalRelease" -name AndroidManifest.xml 2>/dev/null | head -1)"
 if [[ -n "$M" ]]; then

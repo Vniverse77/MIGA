@@ -64,3 +64,12 @@ if ! grep -q 'com.squareup.okhttp3:okhttp' "$gradle"; then
   sed -i 's/dependencies {/dependencies {\n    implementation("com.squareup.okhttp3:okhttp:4.12.0")/' "$gradle"
 fi
 echo "patched $gradle (compileSdk 36, targetSdk 36, okhttp)"
+# Native debug symbols for Play: Gradle strips the libraries with this NDK and puts the symbols in the bundle only
+# (users do not download them). release-build.sh keeps them in the Rust build.
+# Tauri's template writes keepDebugSymbols in the debug block, but `packaging` there is the global one and stops
+# stripping for release too, so those lines go.
+sed -i '/jniLibs.keepDebugSymbols.add/d' "$gradle"
+if [[ -n "${NDK_HOME:-}" ]] && ! grep -q 'debugSymbolLevel' "$gradle"; then
+  sed -i -E "s/^(\s*)compileSdk = 36/\1compileSdk = 36\n\1ndkVersion = \"$(basename "$NDK_HOME")\"/; s/^(\s*)getByName\(\"release\"\) \{/&\n\1    ndk { debugSymbolLevel = \"FULL\" }/" "$gradle"
+  grep -q 'debugSymbolLevel = "FULL"' "$gradle" && grep -q 'ndkVersion = ' "$gradle" || { echo "failed to enable native symbols in $gradle"; exit 1; }
+fi
