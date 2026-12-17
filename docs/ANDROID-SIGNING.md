@@ -49,7 +49,7 @@ The one build command (on Thanos, in a clean `master` checkout, in a real termin
 ```
 scripts/release-build.sh X.Y.Z
 ```
-Android output in the release folder (`~/Projects/MIGA-release-X.Y.Z/`):
+Android output in the release folder (`~/Projects/MIGA/releases/MIGA-release-X.Y.Z/`):
 - `MIGA_X.Y.Z-beta_android.apk`: zip-aligned to 16 KB, signed with apksigner (v2/v3), for the website.
 - `MIGA_X.Y.Z_android.aab`: release bundle, signed with `jarsigner` (SHA256withRSA) using the same keystore, for Play.
 - `android-signing-cert.txt`: certificate SHA-256 of the signing key (also appended to `NOTES.md`).

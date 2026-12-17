@@ -19,8 +19,8 @@ done
 [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "usage: $0 [--dry-run] [--only a,b] VERSION"; exit 2; }
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT="${MIGA_OUT_ROOT:-$HOME/Projects}/MIGA-release-$V"
-AUR="${MIGA_AUR_DIR:-$HOME/Projects/aur-miga-messenger-bin}"
+OUT="${MIGA_OUT_ROOT:-$HOME/Projects/MIGA/releases}/MIGA-release-$V"
+AUR="${MIGA_AUR_DIR:-$HOME/Projects/MIGA/aur/miga-messenger-bin}"
 HOST="root@100.99.84.76"
 RROOT="/root/Projects/MIGA"
 # MIGA_LAYOUT=hardened (after the migration in docs/OPS.md): relay binary in /opt/miga run by the

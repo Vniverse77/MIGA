@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# MIGA release build: bump version, check, commit, build every artifact, collect into ~/Projects/MIGA-release-X.Y.Z/.
+# MIGA release build: bump version, check, commit, build every artifact, collect into ~/Projects/MIGA/releases/MIGA-release-X.Y.Z/.
 # Usage: scripts/release-build.sh VERSION [NOTES_FILE]      (run by a human/conductor only; no hooks)
 # Does not push, tag, publish or deploy (that is scripts/release-deploy.sh). No sudo.
-# Env: MIGA_RELEASE_BRANCH (default master), MIGA_OUT_ROOT (default ~/Projects), MIGA_SKIP="android flatpak aur deb"
+# Env: MIGA_RELEASE_BRANCH (default master), MIGA_OUT_ROOT (default ~/Projects/MIGA/releases), MIGA_SKIP="android flatpak aur deb"
 #      (space-separated steps to skip; web, relay and check always run).
 #      Android signing: MIGA_ANDROID_KEYSTORE (default ~/.config/miga-release/miga-release.p12), MIGA_ANDROID_KEY_ALIAS
 #      (default miga), password from MIGA_ANDROID_KS_PASS or an interactive prompt; MIGA_ALLOW_DEBUG_SIGNING=1 = debug key
@@ -14,7 +14,7 @@ V="${1:-}"; NOTES="${2:-}"
 [[ -z "$NOTES" || -f "$NOTES" ]] || { echo "notes file not found: $NOTES"; exit 2; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BRANCH="${MIGA_RELEASE_BRANCH:-master}"
-OUT="${MIGA_OUT_ROOT:-$HOME/Projects}/MIGA-release-$V"
+OUT="${MIGA_OUT_ROOT:-$HOME/Projects/MIGA/releases}/MIGA-release-$V"
 LOG="$OUT/build.log"
 SKIP=" ${MIGA_SKIP:-} "
 BASE="${V%%-*}"                                   # Android/Tauri reject pre-release suffixes
