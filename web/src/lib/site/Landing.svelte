@@ -39,6 +39,10 @@
 
 	let why = $derived(list('lp_why', 4));
 	let androidSteps = $derived(list('lp_a', 5));
+	// Android testers write to us; the owner adds them to the Play closed test by hand. Nothing is stored by the site.
+	let testerMail = $derived(
+		`mailto:support@vniverse77.com?subject=${encodeURIComponent(t('lp_test_subject'))}&body=${encodeURIComponent(t('lp_test_body'))}`
+	);
 	let webSteps = $derived(list('lp_w', 3));
 	let startSteps = $derived(list('lp_s', 6));
 	let features = $derived(list('lp_ft', 12));
@@ -250,6 +254,12 @@
 						<div class="actions">
 							<a class="btn primary" href={URLS.apk} download>{t('dl_android_btn')}</a>
 							<a class="btn outline" href="/download/">{t('lp_inst_files')}</a>
+						</div>
+						<div class="tester" id="tester">
+							<h3>{t('lp_test_title')}</h3>
+							<p>{t('lp_test_lead')}</p>
+							<a class="btn outline" href={testerMail}>{t('lp_test_btn')}</a>
+							<p class="fine">{t('lp_test_note')}</p>
 						</div>
 					{:else if os === 'linux'}
 						<p class="intro">{t('lp_l_intro')}</p>
@@ -895,6 +905,24 @@
 		flex-wrap: wrap;
 		gap: 0.6rem;
 		margin-top: 1rem;
+	}
+	.tester {
+		margin-top: 1.4rem;
+		padding-top: 1.2rem;
+		border-top: 1px solid var(--line);
+	}
+	.tester h3 {
+		margin: 0 0 0.4rem;
+	}
+	.tester p {
+		margin: 0 0 0.9rem;
+		color: var(--text);
+		font-size: 0.9rem;
+	}
+	.tester .fine {
+		margin: 0.75rem 0 0;
+		color: var(--muted);
+		font-size: 0.8rem;
 	}
 
 	/* Getting started */

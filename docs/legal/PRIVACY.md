@@ -5,7 +5,7 @@ Turkish version: PRIVACY.tr.md. Turkish KVKK notice: KVKK.tr.md. Rendered at /pr
 -->
 # MIGA Privacy Policy
 
-Last updated: 2026-12-16
+Last updated: 2026-12-20
 
 > **The short version**
 > No accounts, no phone number, no e-mail, no ads, no analytics, and your data is never sold. The relay cannot read
@@ -29,6 +29,9 @@ and web app operated by the person named above. The Turkish information notice u
 ## 2. What MIGA does not collect
 
 - No phone number, e-mail address, name or account. You do not sign up.
+- One exception, only if you write to us: if you e-mail support@vniverse77.com to become an Android tester, we use
+  your e-mail address only to add you to the Google Play closed test in Google Play Console (Google then sees it as a
+  tester address) and delete it from our list when the test ends. The app and the website never ask for it.
 - No analytics, advertising or tracking cookies. The only request to a third party is the optional link preview
   (see section 5): in the Android and desktop apps, when you type or paste a link in the message box (before you press Send), your device itself may load that web page and its picture.
   It is on by default and can be switched off in Settings, Privacy. The web app never does this.

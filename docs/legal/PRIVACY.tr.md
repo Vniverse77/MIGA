@@ -5,7 +5,7 @@ incelemedi; aşağıda "pending legal review" işaretli maddeler açıktır.
 -->
 # MIGA Gizlilik Politikası
 
-Son güncelleme: 2026-12-16
+Son güncelleme: 2026-12-20
 
 > **Kısaca**
 > Hesap yok, telefon numarası yok, e-posta yok, reklam yok, analitik yok ve verilerin satılmaz. Aktarıcı (relay)
@@ -29,6 +29,9 @@ adı geçen kişinin işlettiği aktarıcıyı ve web uygulamasını kapsar. KVK
 ## 2. MIGA'nın toplamadıkları
 
 - Telefon numarası, e-posta adresi, ad veya hesap yok. Kayıt olmazsın.
+- Tek istisna, yalnızca bize kendin yazarsan: Android testçisi olmak için support@vniverse77.com adresine e-posta
+  gönderirsen, e-posta adresini yalnızca seni Google Play Console'da kapalı teste eklemek için kullanırız (Google onu
+  testçi adresi olarak görür) ve test bitince listemizden sileriz. Uygulama ve web sitesi bunu hiç istemez.
 - Analitik, reklam veya takip çerezi yok. Üçüncü tarafa tek istek isteğe bağlı bağlantı önizlemesidir (bölüm 5):
   Android ve masaüstü uygulamalarında mesaj kutusuna bir bağlantı yazdığında veya yapıştırdığında (Gönder'e basmadan önce) cihazın o web sayfasını ve resmini kendisi yükleyebilir. Varsayılan
   olarak açıktır; Ayarlar, Gizlilik'ten kapatılır. Web uygulaması bunu hiç yapmaz.
