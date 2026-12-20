@@ -40,8 +40,15 @@
 	let why = $derived(list('lp_why', 4));
 	let androidSteps = $derived(list('lp_a', 5));
 	// Android testers write to us; the owner adds them to the Play closed test by hand. Nothing is stored by the site.
-	let testerMail = $derived(
-		`mailto:support@vniverse77.com?subject=${encodeURIComponent(t('lp_test_subject'))}&body=${encodeURIComponent(t('lp_test_body'))}`
+	// mailto does nothing when the phone has no mail app or the page is open in another app's built-in browser,
+	// so the box also offers Gmail's web compose page and the address to copy.
+	const TESTER_MAIL = 'support@vniverse77.com';
+	let testerQuery = $derived(
+		`subject=${encodeURIComponent(t('lp_test_subject'))}&body=${encodeURIComponent(t('lp_test_body'))}`
+	);
+	let testerMail = $derived(`mailto:${TESTER_MAIL}?${testerQuery}`);
+	let testerGmail = $derived(
+		`https://mail.google.com/mail/?view=cm&fs=1&to=${TESTER_MAIL}&${testerQuery.replace('subject=', 'su=')}`
 	);
 	let webSteps = $derived(list('lp_w', 3));
 	let startSteps = $derived(list('lp_s', 6));
@@ -258,7 +265,11 @@
 						<div class="tester" id="tester">
 							<h3>{t('lp_test_title')}</h3>
 							<p>{t('lp_test_lead')}</p>
-							<a class="btn outline" href={testerMail}>{t('lp_test_btn')}</a>
+							<div class="actions">
+								<a class="btn outline" href={testerMail}>{t('lp_test_btn')}</a>
+								<a class="btn outline" href={testerGmail} target="_blank" rel="noopener noreferrer">{t('lp_test_gmail')}</a>
+							</div>
+							<div class="cmd"><code>{TESTER_MAIL}</code><CopyButton text={TESTER_MAIL} /></div>
 							<p class="fine">{t('lp_test_note')}</p>
 						</div>
 					{:else if os === 'linux'}
@@ -915,7 +926,7 @@
 		margin: 0 0 0.4rem;
 	}
 	.tester p {
-		margin: 0 0 0.9rem;
+		margin: 0 0 0.4rem;
 		color: var(--text);
 		font-size: 0.9rem;
 	}
