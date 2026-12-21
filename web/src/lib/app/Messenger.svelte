@@ -818,6 +818,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	});
 	/** No backup and no second device: losing this device would lose the account. */
 	const needsBackup = $derived(!!identity && !backupInfo && !auto.status.on && devices.length === 0);
+	// Android app: ask for the notification permission once by itself, after the backup screen is out of the way.
+	// The system remembers the answer; "default" comes back only while it was never asked (MainActivity.kt).
+	let askedEarly = false;
+	$effect(() => {
+		if (askedEarly || !platform.notifier.askEarly || !identity || !ready || protectOpen || notifyPerm !== 'default') return;
+		askedEarly = true;
+		void enableNotifications();
+	});
 
 	// First-run screen
 	let onboard = $state<'create' | 'link'>('create');

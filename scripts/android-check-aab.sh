@@ -46,9 +46,10 @@ M="$(find "$(dirname "$0")/../desktop/src-tauri/gen/android/app/build/intermedia
 if [[ -n "$M" ]]; then
   grep -E 'versionCode|versionName|minSdkVersion|targetSdkVersion|uses-permission|<permission|foregroundServiceType' "$M" | sed 's/^ *//'
   [[ -z "$WANT_C" ]] || grep -q "android:versionCode=\"$WANT_C\"" "$M" || { echo "versionCode mismatch (want $WANT_C)"; fail=1; }
-  for p in REQUEST_IGNORE_BATTERY_OPTIMIZATIONS RECEIVE_BOOT_COMPLETED USE_FULL_SCREEN_INTENT READ_MEDIA_ com.google.android.gms.permission.AD_ID; do
+  for p in REQUEST_IGNORE_BATTERY_OPTIMIZATIONS USE_FULL_SCREEN_INTENT READ_MEDIA_ com.google.android.gms.permission.AD_ID; do
     ! grep -q "uses-permission.*$p" "$M" || { echo "permission that Play restricts: $p"; fail=1; }
   done
+  grep -q 'uses-permission.*RECEIVE_BOOT_COMPLETED' "$M" || { echo "RECEIVE_BOOT_COMPLETED missing (closed-app notifications after a restart)"; fail=1; }
   grep -q 'targetSdkVersion="36"' "$M" || { echo "targetSdk is not 36"; fail=1; }
 else echo "(merged manifest not found)"; fi
 if command -v bundletool >/dev/null; then bundletool validate --bundle="$AAB" && echo "bundletool validate: OK"; fi

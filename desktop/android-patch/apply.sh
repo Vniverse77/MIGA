@@ -4,8 +4,8 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 dest="$here/../src-tauri/gen/android/app/src/main/java/com/vniverse77/miga"
-cp "$here/MainActivity.kt" "$here/MigaService.kt" "$here/MigaWatchService.kt" "$dest/"
-echo "patched $dest (MainActivity, MigaService, MigaWatchService)"
+cp "$here/MainActivity.kt" "$here/MigaService.kt" "$here/MigaWatchService.kt" "$here/MigaBootReceiver.kt" "$dest/"
+echo "patched $dest (MainActivity, MigaService, MigaWatchService, MigaBootReceiver)"
 # Opt in to predictive back: at the list (no page layer open) the system plays its back-to-home preview.
 manifest="$here/../src-tauri/gen/android/app/src/main/AndroidManifest.xml"
 if ! grep -q enableOnBackInvokedCallback "$manifest"; then
@@ -15,16 +15,21 @@ fi
 if ! grep -q android.permission.CAMERA "$manifest"; then
   sed -i '0,/<uses-permission/s//<uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-feature android:name="android.hardware.camera" android:required="false" \/>\n    <uses-permission/' "$manifest"
 fi
+# RECEIVE_BOOT_COMPLETED is needed by MigaBootReceiver (watcher after a phone restart). Older trees removed it from the
+# merge with tools:node="remove"; drop that line so the loop below adds the permission. Play needs no declaration for it.
+sed -i '/android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove"/d' "$manifest"
 # Background connection: permissions and the foreground service declaration (see docs/NOTIFICATIONS.md).
-for p in ACCESS_NETWORK_STATE POST_NOTIFICATIONS FOREGROUND_SERVICE FOREGROUND_SERVICE_REMOTE_MESSAGING WAKE_LOCK; do
+for p in ACCESS_NETWORK_STATE POST_NOTIFICATIONS FOREGROUND_SERVICE FOREGROUND_SERVICE_REMOTE_MESSAGING WAKE_LOCK RECEIVE_BOOT_COMPLETED; do
   if ! grep -q "android.permission.$p\"" "$manifest"; then
     sed -i "0,\\|<uses-permission|s||    <uses-permission android:name=\"android.permission.$p\" />\n    <uses-permission|" "$manifest"
   fi
 done
 # MigaService keeps the open app's connection alive; MigaWatchService announces messages while the app is closed and has
 # its own process, because closing the window ends the app's process. Rewritten on every run so old trees are updated.
+# MigaBootReceiver starts the watcher again after a phone restart or an app update (in the watcher's process).
 sed -i '/android:name="\.Miga\(Watch\)\?Service"/d' "$manifest"
-sed -i 's#</application>#    <service android:name=".MigaService" android:exported="false" android:foregroundServiceType="remoteMessaging" />\n        <service android:name=".MigaWatchService" android:process=":watch" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="remoteMessaging" />\n    </application>#' "$manifest"
+sed -i '/<receiver android:name="\.MigaBootReceiver"/,/<\/receiver>/d' "$manifest"
+sed -i 's#</application>#    <service android:name=".MigaService" android:exported="false" android:foregroundServiceType="remoteMessaging" />\n        <service android:name=".MigaWatchService" android:process=":watch" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="remoteMessaging" />\n        <receiver android:name=".MigaBootReceiver" android:process=":watch" android:exported="false">\n            <intent-filter>\n                <action android:name="android.intent.action.BOOT_COMPLETED" />\n                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n            </intent-filter>\n        </receiver>\n    </application>#' "$manifest"
 # No Android backup of app data (adb backup, Auto Backup to Google, device transfer): the account key and the chats
 # live in the app's storage and the owner's own encrypted backup file is the only supported copy (docs/BACKUP.md).
 # The two rule files come from res/xml (copied below); they exclude everything for API levels that ignore allowBackup.
@@ -41,12 +46,6 @@ for attr in 'dataExtractionRules=@xml/miga_data_extraction_rules' 'fullBackupCon
     sed -i "0,\\|<application|s||<application android:$name=\"${attr#*=}\"|" "$manifest"
   fi
 done
-# Play: RECEIVE_BOOT_COMPLETED comes only from tauri-plugin-notification's restore receiver (scheduled notifications,
-# which MIGA does not use on Android; the background service is started by the app, not at boot). Drop it from the merge.
-if ! grep -q 'RECEIVE_BOOT_COMPLETED" tools:node' "$manifest"; then
-  grep -q 'xmlns:tools=' "$manifest" || sed -i '0,/<manifest/s//<manifest xmlns:tools="http:\/\/schemas.android.com\/tools"/' "$manifest"
-  sed -i '0,/<application/s//<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" \/>\n    <application/' "$manifest"
-fi
 echo "patched $manifest"
 # Launcher icon: adaptive icon (background + foreground + monochrome for themed icons) and legacy PNG fallbacks.
 resdir="$here/../src-tauri/gen/android/app/src/main/res"

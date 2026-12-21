@@ -85,7 +85,7 @@ versionCode, targetSdk 36, and the merged permission list is printed. Review tha
 | `POST_NOTIFICATIONS` | None (runtime permission, Android 13+). |
 | `CAMERA` (+ `uses-feature camera required=false`) | None; QR scanner only. Data safety: no photos or video collected or stored. |
 | `WAKE_LOCK`, `INTERNET` | None. |
-| `RECEIVE_BOOT_COMPLETED` | Removed from the merge (only the unused notification-plugin restore receiver needed it). |
+| `RECEIVE_BOOT_COMPLETED` | None (normal permission). `MigaBootReceiver` starts the closed-app watcher again after a phone restart; it also receives `MY_PACKAGE_REPLACED` (no permission) after an update. |
 | Absent (good): `READ_MEDIA_*`, `READ/WRITE_EXTERNAL_STORAGE`, `AD_ID`, `USE_FULL_SCREEN_INTENT` | Data safety: no advertising ID. No photo/video permission declaration needed. |
 
 ## If the key is lost

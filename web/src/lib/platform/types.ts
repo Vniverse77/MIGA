@@ -8,8 +8,13 @@ export type NotifyPermission = 'granted' | 'denied' | 'default' | 'unsupported';
 export interface Notifier {
 	/** Current permission, without asking. */
 	permission(): Promise<NotifyPermission>;
-	/** Asks the user. Call it only from a click on a visible control, never at start. */
+	/** Asks the user. Call it only from a click on a visible control, never at start (except `askEarly`). */
 	request(): Promise<NotifyPermission>;
+	/**
+	 * The installed Android app: its system dialog may be shown once on its own, as soon as the account exists. Without
+	 * the permission Android shows no notification at all, and an optional banner alone left most people without any.
+	 */
+	askEarly?: boolean;
 	/** Shows a notification; the same `tag` replaces the earlier one. `onClick` runs if the platform supports clicks. */
 	show(n: { tag: string; title: string; body: string; onClick: () => void }): void;
 	/** Removes the notification with this tag, if the platform allows it. */

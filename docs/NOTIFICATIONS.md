@@ -10,7 +10,9 @@
   list but never notifies and is left out of the title total. The muted list is synced to linked devices.
 - **Web:** the Notification API, only while MIGA is open in a tab or window and that chat is not in front.
   Permission is asked only after a click on "Turn on notifications" (banner in the chat list, or the settings
-  card). Never at start. One notification per chat (the `tag` replaces the previous one). A click focuses the
+  card). Never at start. On Android the system question comes by itself once, as soon as the account is
+  ready and the "Protect your account" sheet is closed (`Notifier.askEarly`), because without the permission
+  the closed-app watcher below shows nothing. One notification per chat (the `tag` replaces the previous one). A click focuses the
   window and opens that chat.
 - **Desktop (Tauri 2):** the official notification plugin (libnotify on Linux). The desktop plugin cannot report
   clicks or replace a shown notification, so those two web features do not exist there. Closing the window hides
@@ -43,9 +45,12 @@ required later, and then keep it a separate flavour with empty payloads.
 1. The page generates an opaque per-device watch token (`miga.watchToken`) and registers its SHA-256 hash on the relay (`{t:"watch_reg", token}`) over its authenticated Ed25519 socket; account wipe revokes it (`{t:"watch_del", token}`).
 2. `MigaWatchService` runs in its own process (`android:process=":watch"`, `stopWithTask="false"`, `START_STICKY`) and opens an OkHttp WebSocket with `{t:"watch", pub: address, token}`. Closing the app's window ends the app's process; a watcher inside it would count as a crashing service, and Android then delays its restart (seen on Android 16: 1 s, 4 s, then 30 minutes).
 3. A `watch` connection is read-only: the relay never delivers message bodies and refuses `send`/`ack`/`unsend` on it. For every non-`silent` message it sends `{t:"wake", from, id, ts}`. On connect it also sends one wake per sender for what is still waiting, so a message that came in while the phone had no signal is announced later. The service remembers the newest announced `ts` and never announces the same message twice.
-4. `MainActivity` talks to the service by intent only: window state, `HANDLED` (the page took the message), the watch settings, and the list of muted and blocked addresses. Window closed: the generic "New message" notification is shown at once. App in the background or in front: only if the page did not take the message within 2.5 s or 6 s.
+4. `MigaBootReceiver` (also in `:watch`) starts the service again after a phone restart (`BOOT_COMPLETED`) and after an app update (`MY_PACKAGE_REPLACED`), if background mode is on and a watch token is stored. Before this, both left the phone silent until the app was opened again, and Play updates apps on their own.
+5. `MainActivity` talks to the service by intent only: window state, `HANDLED` (the page took the message), the watch settings, and the list of muted and blocked addresses. Window closed: the generic "New message" notification is shown at once. App in the background or in front: only if the page did not take the message within 2.5 s or 6 s.
 
-Limits: a muted **group** still causes the generic notification while the app is closed (the relay and the service only see the sender, not the group). Contacts on versions before 0.10.9 do not mark receipts as `silent`, so a receipt from them can cause a "New message" while the app is closed. After a phone restart the app must be opened once. Some vendors (Xiaomi, Huawei, Samsung) stop background services unless the user allows autostart or unrestricted battery use for MIGA.
+Limits: a muted **group** still causes the generic notification while the app is closed (the relay and the service only see the sender, not the group). Contacts on versions before 0.10.9 do not mark receipts as `silent`, so a receipt from them can cause a "New message" while the app is closed. **Force stop** in Android settings blocks everything (no service, no broadcasts) until the app is opened again; this is by design in Android. Some vendors (Xiaomi, Huawei, Samsung) stop background services unless the user allows autostart or unrestricted battery use for MIGA.
+
+Tested 2026-12-22 on an Android 16 emulator with a local relay: app in front, in the background, swiped from recents, after an update while closed, after a restart without opening the app, and in deep Doze all showed "New message"; Force stop showed nothing, as expected.
 
 ## Background and tray (v0.8.x, P1-c)
 

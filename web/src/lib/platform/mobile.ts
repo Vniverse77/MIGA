@@ -91,6 +91,7 @@ if (typeof window !== 'undefined') {
 }
 
 const nativeNotifier: Notifier = {
+	askEarly: true,
 	async permission() {
 		const n = native();
 		if (!n?.notifyPermission) return webNotifier.permission();
