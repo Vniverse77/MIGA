@@ -79,8 +79,18 @@ export interface BackupTarget {
 	readonly silent: boolean;
 	/** Lets the person choose where the file goes. Null when they cancelled. Must be called straight from a tap. */
 	pick(name: string): Promise<BackupPlace | null>;
-	/** Replaces the file. Throws BackupWriteError. */
-	write(ref: string, name: string, bytes: Uint8Array): Promise<void>;
+	/**
+	 * The platform's own MIGA folder, shown to the person (Android 10+: "Documents/MIGA"). Unset where there is none; the
+	 * first backup then goes through `pick`.
+	 */
+	readonly folder?: string;
+	/** A new file in `folder`, without asking; it is created by the first `write`. Null where that is not possible (`pick` is used instead). */
+	auto?(name: string): Promise<BackupPlace | null>;
+	/**
+	 * Replaces the file. Throws BackupWriteError. Answers with the real place when this write created the file (a place
+	 * from `auto` exists only once it has content), otherwise with nothing.
+	 */
+	write(ref: string, name: string, bytes: Uint8Array): Promise<BackupPlace | void>;
 	/** The file as stored, to check it after writing. Null when this target cannot read it back. */
 	read(ref: string): Promise<Uint8Array | null>;
 	check(ref: string): Promise<'ok' | 'permission' | 'lost'>;

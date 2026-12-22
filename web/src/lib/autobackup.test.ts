@@ -389,3 +389,44 @@ Deno.test('a stale error is cleared at start when the stored file verifies', asy
 	await new Promise((r) => setTimeout(r, 300));
 	assert.equal(auto.status().error, undefined);
 });
+
+Deno.test('with a MIGA folder the first file goes there without a picker; without one the picker is used', async () => {
+	const { state, auto } = make();
+	const target = (auto as unknown as { deps: { target: Record<string, unknown> } }).deps.target;
+	const made: string[] = [];
+	target.auto = async (name: string) => (made.push(name), { place: 'Documents/MIGA/' + name, ref: 'folder-new' });
+	// The file only exists once the first write made it; that write answers with its real ref and name.
+	const plain = target.write as (ref: string, name: string, bytes: Uint8Array) => Promise<void>;
+	const refs: string[] = [];
+	target.write = async (ref: string, name: string, bytes: Uint8Array) => {
+		refs.push(ref);
+		await plain(ref, name, bytes);
+		return ref === 'folder-new' ? { place: 'Documents/MIGA/taken (1).miga', ref: 'content://media/1' } : undefined;
+	};
+	assert.equal(await auto.setup(PASS, true), true);
+	assert.equal(state.picked, 0);
+	assert.equal(made.length, 1);
+	assert.match(made[0], /^miga-backup-\d{4}-\d{2}-\d{2}\.miga$/);
+	assert.equal(auto.status().place, 'Documents/MIGA/taken (1).miga');
+	// Later writes go to the real file, never create another one.
+	auto.touch('chats');
+	assert.equal(await auto.run(true), true);
+	assert.deepEqual(refs, ['folder-new', 'content://media/1']);
+	// Changing the place later still opens the picker.
+	assert.equal(await auto.changePlace(), true);
+	assert.equal(state.picked, 1);
+
+	const second = make();
+	const t2 = (second.auto as unknown as { deps: { target: Record<string, unknown> } }).deps.target;
+	t2.auto = async () => null;
+	assert.equal(await second.auto.setup(PASS, true), true);
+	assert.equal(second.state.picked, 1);
+});
+
+Deno.test('a failed first write into the MIGA folder forgets that file (the platform removes it while empty)', async () => {
+	const { state, auto } = make();
+	(auto as unknown as { deps: { target: Record<string, unknown> } }).deps.target.auto = async () => ({ place: 'Documents/MIGA/x.miga', ref: 'folder-ref' });
+	state.failWith = 'io';
+	await assert.rejects(auto.setup(PASS, true));
+	assert.deepEqual(state.forgotten, ['folder-ref']);
+});

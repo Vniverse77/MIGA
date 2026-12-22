@@ -119,7 +119,7 @@ reuse it).
 | Platform | Where the file goes | Silent rewrite | If the place is gone |
 | --- | --- | --- | --- |
 | Desktop app (Tauri) | native save dialog; the shell remembers the path (`backup-target.json` in the app config folder) and writes only there, temp file + rename in the same folder | yes, also after restarts | folder missing (drive pulled): red state, "Choose location" |
-| Android app | system "create document" screen (Storage Access Framework); persisted read/write grant; `openOutputStream(uri, "wt")` | yes | grant revoked or document deleted: red state, "Choose location" |
+| Android app | Android 10+: `Documents/MIGA` without a dialog (MediaStore, the app's own file, no storage permission, kept when the app is removed); "Change location" or Android 9 and older: system "create document" screen (Storage Access Framework) with a persisted read/write grant. Both rewrite with `openOutputStream(uri, "wt")` | yes | grant revoked or document deleted: red state, "Choose location" |
 | Chrome, Edge, other Chromium | File System Access API; the file handle is kept in IndexedDB | yes while the permission holds. After a browser restart the permission is usually `prompt`: a one-tap "Resume automatic backup" appears (the browser only allows asking from a tap) | handle gone or not found: red state, "Choose location" |
 | Firefox, Safari | no way to write to a chosen file | no. The same passphrase-derived key makes the file; the page says so plainly and shows a "Download backup" reminder once a day | not applicable |
 
@@ -140,6 +140,16 @@ file with a backup it made, or open the save dialog again.
   every write and again at every start; a damaged, missing or no longer permitted file shows the red state, and a damaged one is
   rewritten at once. The older copy is not kept. A second `...-prev.miga` document was considered and left out: each
   would need its own picker and grant. If that matters, keep the file in a folder with version history.
+- **The MIGA folder is `Documents/MIGA`, not the top of the storage.** A folder at the storage root would need
+  all-files access (`MANAGE_EXTERNAL_STORAGE`), which Play allows only for file managers and similar apps. `Documents/MIGA`
+  is the closest place every file manager shows. The file there is created by the first write together with its content
+  (`writeNewInBackupFolder`), so it never exists empty. After a reinstall the app no longer owns the old file: it makes a
+  new one next to it (`... (1).miga`) and leaves the old one alone; the old one still restores through "Restore from backup".
+- **No empty file named like a backup.** The system save screen creates the document as soon as SAVE is tapped. Up to
+  0.10.9 a first save that never finished (app closed during the key derivation, a failed write) left that empty file
+  behind, and restoring it said "This is not a MIGA backup". Now a place that never got a complete backup is deleted when
+  it is empty (`forgetBackup`, and the manual save on a write error), and the restore screen says "empty or cut off"
+  instead. A failure while storing an opened backup says so too and is no longer blamed on the file (`restore-file.ts`).
 - **Download mode** (Firefox, Safari) verifies the bytes it hands to the browser, but cannot see whether the browser
   saved them. The screen says "created and checked, then handed to your browser".
 - A restore of a *different* account turns automatic backup off and asks again, so the old account's file is never

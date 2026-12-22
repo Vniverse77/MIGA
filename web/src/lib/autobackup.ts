@@ -162,8 +162,10 @@ export class AutoBackup {
 	 * what the person typed. Returns false when they cancelled the picker.
 	 */
 	async setup(password: string, chats: boolean, existing?: BackupPlace): Promise<boolean> {
-		// The place is chosen outside the lock (a dialog can stay open for a long time), the rest runs alone.
-		const place = existing ?? (await this.deps.target.pick(backupFileName(new Date(this.now()))));
+		// The place is chosen outside the lock (a dialog can stay open for a long time), the rest runs alone. Where the
+		// platform has its own MIGA folder the first file goes there without a dialog; another place can be picked later.
+		const name = backupFileName(new Date(this.now()));
+		const place = existing ?? (await this.deps.target.auto?.(name)) ?? (await this.deps.target.pick(name));
 		if (!place) return false;
 		// Re-checked after every wake-up; nothing awaits between leaving the loop and taking the lock below, so two
 		// concurrent setups cannot both pass.
@@ -183,6 +185,7 @@ export class AutoBackup {
 		const salt = randomBytes(SALT);
 		const key = await deriveKey(password, salt, DEFAULT_KDF);
 		const previous = this.cfg ? hexToBytes(this.cfg.key) : null;
+		let ref = place.ref; // the first write into a new MIGA-folder file answers with that file's real ref
 		try {
 			const next: AutoBackupConfig = {
 				v: 1,
@@ -196,7 +199,8 @@ export class AutoBackup {
 			};
 			// The file is written before the configuration is kept: if writing fails, nothing is half set up.
 			const bytes = await buildFile(identity, await this.deps.snapshot(), next, this.now());
-			await this.deps.target.write(next.ref, backupFileName(new Date(this.now())), bytes);
+			const made = await this.deps.target.write(next.ref, backupFileName(new Date(this.now())), bytes);
+			if (made) (next.ref = ref = made.ref), (next.place = made.place || next.place);
 			await this.check(bytes, identity, next, password);
 			this.cfg = { ...next, lastOk: this.now(), lastSize: bytes.length, dirty: this.dirty ? true : undefined };
 			this.deps.save(this.cfg);
@@ -208,7 +212,7 @@ export class AutoBackup {
 		} catch (e) {
 			this.dirty = true;
 			// A place that never got a verified file must not stay remembered (desktop path, browser handle, Android grant).
-			if (fresh) await this.deps.target.forget(place.ref).catch(() => {});
+			if (fresh) await this.deps.target.forget(ref).catch(() => {});
 			throw e;
 		} finally {
 			key.fill(0);

@@ -1,9 +1,10 @@
 <script lang="ts">
-	import { BackupError, KIND_FILE, hexToBytesSafe, openRecoveryCode, parseHeader, parseRecoveryCode } from '../backup';
+	import { BackupError, hexToBytesSafe, openRecoveryCode, parseRecoveryCode } from '../backup';
 	import { decodeBackup, type BackupContent } from '../backup-data';
 	import { sizeOf } from '../format';
 	import { t, type MessageKey } from '../i18n.svelte';
 	import type { Scanned } from '../qr';
+	import { MAX_FILE, checkBackupFile, restoreProblem } from '../restore-file';
 	import Icon from './Icon.svelte';
 	import PassphraseField from './PassphraseField.svelte';
 	import Scanner from './Scanner.svelte';
@@ -26,8 +27,6 @@
 		| { kind: 'file'; name: string; size: number; bytes: Uint8Array }
 		| { kind: 'code'; text: string }
 		| { kind: 'raw'; secret: Uint8Array };
-	/** Backups are small; this only stops a wrong, huge file from being read into memory. */
-	const MAX_FILE = 128 * 1024 * 1024;
 
 	let source = $state<Source | null>(null);
 	let pass = $state('');
@@ -47,15 +46,17 @@
 		if (!file) return;
 		error = '';
 		if (file.size > MAX_FILE) return setError('rs_bad_file');
+		let bytes: Uint8Array;
 		try {
-			const bytes = new Uint8Array(await file.arrayBuffer());
-			const header = parseHeader(bytes);
-			if (header.kind !== KIND_FILE) return setError('rs_bad_file');
-			source = { kind: 'file', name: file.name, size: file.size, bytes };
-			wrong = false;
-		} catch (e) {
-			setError(e instanceof BackupError && e.code === 'version' ? 'rs_newer' : 'rs_bad_file');
+			bytes = new Uint8Array(await file.arrayBuffer());
+		} catch {
+			// The file exists but the system did not hand over its bytes (cloud file not on the phone, revoked access).
+			return setError('rs_read');
 		}
+		const problem = checkBackupFile(bytes);
+		if (problem) return setError(problem);
+		source = { kind: 'file', name: file.name, size: bytes.length, bytes };
+		wrong = false;
 	}
 
 	function onPaste(): void {
@@ -95,22 +96,28 @@
 		busy = true;
 		error = '';
 		wrong = false;
+		let stage: 'opening' | 'applying' = 'opening';
 		try {
 			if (source.kind === 'file') {
 				const content = await decodeBackup(source.bytes, pass);
 				const secret = hexToBytesSafe(content.secret);
 				if (!secret) throw new BackupError('format');
+				stage = 'applying';
 				await onrestore({ secret, content });
 			} else if (source.kind === 'code') {
-				await onrestore({ secret: await openRecoveryCode(source.text, pass) });
+				const secret = await openRecoveryCode(source.text, pass);
+				stage = 'applying';
+				await onrestore({ secret });
 			} else {
+				stage = 'applying';
 				await onrestore({ secret: source.secret });
 			}
 			pass = '';
 		} catch (e) {
-			const code = e instanceof BackupError ? e.code : 'format';
-			wrong = code === 'passphrase';
-			setError(code === 'passphrase' ? 'rs_wrong' : code === 'version' ? 'rs_newer' : code === 'unsupported' ? 'rs_unsupported' : 'rs_bad_file');
+			if (stage === 'applying') console.error('restore: storing the opened backup failed', e);
+			const problem = restoreProblem(e, stage);
+			wrong = problem === 'rs_wrong';
+			setError(problem);
 		} finally {
 			busy = false;
 		}

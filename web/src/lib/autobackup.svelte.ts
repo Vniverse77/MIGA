@@ -47,6 +47,10 @@ export function createAutoBackup(identity: () => Identity | null, snapshot: () =
 		get kind() {
 			return platform.backupTarget.kind;
 		},
+		/** The platform's own MIGA folder ("Documents/MIGA" on Android 10+), where the first backup goes without a dialog. */
+		get folder() {
+			return platform.backupTarget.folder;
+		},
 		/** Bytes the message history would add to the file. */
 		async historySize(): Promise<number> {
 			return chatsSize(await snapshot());

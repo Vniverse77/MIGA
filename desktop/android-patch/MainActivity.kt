@@ -13,12 +13,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import android.net.Uri
+import android.content.ContentValues
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.os.Bundle
 import android.util.Base64
 import android.webkit.JavascriptInterface
@@ -67,6 +71,8 @@ class MainActivity : TauriActivity() {
         contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: throw java.io.IOException("no stream")
         "saved"
       } catch (e: Exception) {
+        // The save screen already created the document; an empty file named like a backup only misleads later.
+        dropIfEmpty(uri)
         "error"
       }
     }
@@ -96,9 +102,37 @@ class MainActivity : TauriActivity() {
 
   private val maxBackupBytes = 64 * 1024 * 1024
 
+  // The MIGA folder (Android 10+): Documents/MIGA in shared storage, written through MediaStore. No storage permission and
+  // no all-files access is needed, the files stay when the app is removed, and any file manager shows them. The device root
+  // cannot be used without all-files access, so Documents/MIGA is the closest visible place. Files made there are this
+  // app's own; their URIs are remembered here instead of a persisted grant.
+  private val migaFolder = Environment.DIRECTORY_DOCUMENTS + "/MIGA"
+  private fun ownBackups(): Set<String> = prefs().getStringSet("own_backups", emptySet()) ?: emptySet()
+  private fun setOwn(uri: Uri, own: Boolean) {
+    val next = ownBackups().toMutableSet()
+    if (own) next.add(uri.toString()) else next.remove(uri.toString())
+    prefs().edit().putStringSet("own_backups", next).apply()
+  }
+
+  /** Deletes a document that holds no bytes (a save that never got its content). Never touches a file with content. */
+  private fun dropIfEmpty(uri: Uri) {
+    try {
+      var size = -1L
+      contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+        if (c.moveToFirst() && !c.isNull(0)) size = c.getLong(0)
+      }
+      if (size != 0L) return
+      if (uri.authority == MediaStore.AUTHORITY) contentResolver.delete(uri, null, null)
+      else DocumentsContract.deleteDocument(contentResolver, uri)
+    } catch (e: Exception) {
+      // not ours to delete, or already gone
+    }
+  }
+
   /** Only `content:` documents, and only with a persisted grant for exactly this URI (write for writing, read for reading). */
   private fun backupGrant(uri: Uri, write: Boolean): Boolean {
     if (uri.scheme != "content") return false
+    if (uri.toString() in ownBackups()) return true
     return contentResolver.persistedUriPermissions.any { it.uri == uri && (if (write) it.isWritePermission else it.isReadPermission) }
   }
 
@@ -389,10 +423,13 @@ class MainActivity : TauriActivity() {
         contentResolver.openOutputStream(u, "wt")?.use { it.write(bytes); it.flush() } ?: return "lost"
         "ok"
       } catch (e: SecurityException) {
+        android.util.Log.w("MIGA", "backup write: no access", e)
         "lost"
       } catch (e: java.io.FileNotFoundException) {
+        android.util.Log.w("MIGA", "backup write: document gone", e)
         "lost"
       } catch (e: Exception) {
+        android.util.Log.w("MIGA", "backup write failed", e)
         "io"
       }
     }
@@ -423,9 +460,48 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun checkBackup(uri: String): String = if (backupUriOk(Uri.parse(uri))) "ok" else "lost"
 
+    // The MIGA folder as shown to the person ("Documents/MIGA"), or "" where it is not available (Android 9 and older:
+    // the system save screen is used there, as before).
+    @JavascriptInterface
+    fun backupFolder(): String = if (Build.VERSION.SDK_INT >= 29) migaFolder else ""
+
+    // Creates the backup file in the MIGA folder together with its first content, in one call: the file never exists
+    // empty, so a save cut short cannot leave something that looks like a backup. Answer: JSON {"uri","name"} or "" when
+    // it cannot be made (nothing is left behind then). A name already taken gets a number from the system.
+    @JavascriptInterface
+    fun writeNewInBackupFolder(name: String, base64: String): String {
+      if (Build.VERSION.SDK_INT < 29) return ""
+      if (base64.length > maxBackupBytes / 3 * 4 + 8) return ""
+      var uri: Uri? = null
+      return try {
+        val bytes = Base64.decode(base64, Base64.DEFAULT)
+        val values = ContentValues().apply {
+          put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+          put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+          put(MediaStore.MediaColumns.RELATIVE_PATH, migaFolder)
+        }
+        uri = contentResolver.insert(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values) ?: return ""
+        contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes); it.flush() } ?: throw java.io.IOException("no stream")
+        setOwn(uri, true)
+        var shown = name
+        contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+          if (c.moveToFirst()) shown = c.getString(0) ?: name
+        }
+        org.json.JSONObject().put("uri", uri.toString()).put("name", "$migaFolder/$shown").toString()
+      } catch (e: Exception) {
+        android.util.Log.w("MIGA", "backup folder: cannot write the file", e)
+        uri?.let { u -> try { contentResolver.delete(u, null, null) } catch (_: Exception) {} }
+        ""
+      }
+    }
+
     // Gives the grant back (another place was chosen, or the person turned automatic backup off).
     @JavascriptInterface
     fun forgetBackup(uri: String) {
+      val u = Uri.parse(uri)
+      // A place that never got a complete backup (setup failed or was cut short) is removed instead of left empty.
+      dropIfEmpty(u)
+      if (uri in ownBackups()) setOwn(u, false)
       try {
         contentResolver.releasePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
       } catch (e: Exception) {

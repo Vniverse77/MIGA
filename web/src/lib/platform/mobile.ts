@@ -38,6 +38,9 @@ type Native = {
 	readBackup?(uri: string): string;
 	checkBackup?(uri: string): string;
 	forgetBackup?(uri: string): void;
+	// The MIGA folder (Android 10+): "Documents/MIGA" or "", and a new file there made with its content (JSON {uri,name} or "").
+	backupFolder?(): string;
+	writeNewInBackupFolder?(name: string, base64: string): string;
 	// Closed-app read-only watch bridge (MainActivity.kt).
 	configureWatch?(url: string, address: string, token: string): void;
 	clearWatch?(): void;
@@ -168,9 +171,19 @@ const toBase64 = (data: Uint8Array): string => {
 	for (let i = 0; i < data.length; i += 0x8000) binary += String.fromCharCode(...data.subarray(i, i + 0x8000));
 	return btoa(binary);
 };
+/** Ref of a MIGA-folder file that does not exist yet; the first write makes it and answers with its real place. */
+const NEW_IN_FOLDER = 'miga-folder-new:';
 const nativeBackupTarget: BackupTarget = {
 	kind: 'native',
 	silent: true,
+	get folder() {
+		return native()?.backupFolder?.() || undefined;
+	},
+	async auto(name) {
+		// Nothing is created yet: the file is made by the first write, together with its content (see write below).
+		const folder = native()?.writeNewInBackupFolder && native()?.backupFolder?.();
+		return folder ? { place: `${folder}/${name}`, ref: NEW_IN_FOLDER + name } : null;
+	},
 	pick(name) {
 		const n = native();
 		if (!n?.pickBackupFile) return Promise.resolve(null);
@@ -185,10 +198,17 @@ const nativeBackupTarget: BackupTarget = {
 		if (!n?.writeBackup || !ref) throw new BackupWriteError('lost');
 		// Let the page paint first: the bridge call blocks the script while the file is written.
 		await new Promise((r) => setTimeout(r, 0));
+		if (ref.startsWith(NEW_IN_FOLDER)) {
+			const json = n.writeNewInBackupFolder?.(ref.slice(NEW_IN_FOLDER.length), toBase64(bytes));
+			const r = json ? (JSON.parse(json) as { uri?: unknown; name?: unknown }) : null;
+			if (!r || typeof r.uri !== 'string' || !r.uri) throw new BackupWriteError('io');
+			return { place: typeof r.name === 'string' && r.name ? r.name : ref.slice(NEW_IN_FOLDER.length), ref: r.uri };
+		}
 		const answer = n.writeBackup(ref, toBase64(bytes));
 		if (answer !== 'ok') throw new BackupWriteError(answer === 'lost' ? 'lost' : 'io');
 	},
 	async read(ref) {
+		if (ref.startsWith(NEW_IN_FOLDER)) return null;
 		const out = native()?.readBackup?.(ref);
 		return out ? Uint8Array.from(atob(out), (c) => c.charCodeAt(0)) : null;
 	},
@@ -197,6 +217,7 @@ const nativeBackupTarget: BackupTarget = {
 	},
 	resume: async () => true,
 	async forget(ref) {
+		if (ref.startsWith(NEW_IN_FOLDER)) return;
 		native()?.forgetBackup?.(ref);
 	}
 };

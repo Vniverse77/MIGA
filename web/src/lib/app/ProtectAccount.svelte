@@ -23,6 +23,8 @@
 	const mismatch = $derived(pass2.length > 0 && pass !== pass2);
 	const ready = $derived(long && pass === pass2 && step === 'form');
 	const silent = $derived(auto.silent);
+	/** Android 10+: the first file goes to Documents/MIGA without a dialog. */
+	const folder = $derived(auto.folder);
 
 	onMount(() => {
 		void auto.historySize().then((n) => (history = n));
@@ -87,11 +89,11 @@
 			</label>
 			<p class="where" class:note={!silent}>
 				<Icon name={silent ? 'file' : 'alert'} size={16} />
-				<span>{silent ? t('prot_where') : t('prot_where_dl')}</span>
+				<span>{!silent ? t('prot_where_dl') : folder ? t('prot_where_folder', { folder }) : t('prot_where')}</span>
 			</p>
 			{#if error}<p class="error" role="alert">{error}</p>{/if}
 			<button type="button" class="primary" disabled={!ready} onclick={go}>
-				{step === 'working' ? t('prot_working') : silent ? t('prot_go') : t('prot_go_dl')}
+				{step === 'working' ? t('prot_working') : !silent ? t('prot_go_dl') : folder ? t('prot_go_folder') : t('prot_go')}
 			</button>
 			<button type="button" class="quiet" disabled={step === 'working'} onclick={() => (step = 'skip')}>{t('prot_skip')}</button>
 		{/if}
