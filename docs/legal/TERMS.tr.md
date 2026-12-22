@@ -6,7 +6,7 @@ orada görünmez.
 -->
 # MIGA Kullanım Koşulları
 
-Son güncelleme: 2026-12-09
+Son güncelleme: 2026-12-22
 
 > **Kısaca**
 > MIGA ücretsiz, deneysel, şifreli bir mesajlaşma uygulamasıdır. Düzgün davran, yasa dışı bir şey gönderme, spam yapma
@@ -23,7 +23,7 @@ Vniverse77 (bağımsız bir geliştirici). Posta adresi: Yetkili makamlara ve il
 
 ## 2. Kimler kullanabilir
 
-En az 17 yaşında olmalısınız. <!-- pending legal review --> Gönderdiklerinizden, gizli anahtarınızı ve
+En az 18 yaşında olmalısınız. <!-- pending legal review --> Gönderdiklerinizden, gizli anahtarınızı ve
 cihazlarınızı korumaktan siz sorumlusunuz. Hesap ve şifre sıfırlama yoktur: anahtarınızı kaybederseniz geri
 getirilemez.
 

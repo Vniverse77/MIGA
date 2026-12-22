@@ -1777,6 +1777,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** On the new device: fetch the bundle that the code points to and adopt the account. */
 	async function linkThisDevice(event: SubmitEvent): Promise<void> {
 		event.preventDefault();
+		if (!agreed) return void (notice = t('ob_agree_first'));
 		const code = normalizeLinkCode(codeInput);
 		if (!code) {
 			notice = t('link_fail');
@@ -4582,6 +4583,15 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	<p class="hint">{t('profile_note')} {t('photo_note')}</p>
 {/snippet}
 
+<!-- Age (18+) and Terms: required before this device gets an account in any way (create, link, restore). -->
+{#snippet agreeBox()}
+	<label class="check"><input type="checkbox" bind:checked={agreed} /><span>{t('ob_agree')}</span></label>
+	<div class="row agree-links">
+		<button type="button" onclick={() => platform.openExternal('https://miga.vniverse77.com/terms')}>{t('legal_terms')}</button>
+		<button type="button" onclick={() => platform.openExternal('https://miga.vniverse77.com/privacy')}>{t('legal_privacy')}</button>
+	</div>
+{/snippet}
+
 <div class="shell" use:swipeNav={{ rules: navRules, haptic: () => platform.haptic?.(), ondrag: () => (pressEnd(), rowPressEnd()) }} class:desktop={wide} class:sub={view !== 'chat' && !!identity} class:chat-open={active !== null || view !== 'chat'} class:nav-fwd={nav === 'fwd'} class:nav-back={nav === 'back'} class:nav-fade={nav === 'fade'} class:nav-panel={nav === 'panel'}>
 	{#if ready && !identity}
 		<div class="onboard">
@@ -4592,17 +4602,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					<h1>{t('ob_title')}</h1>
 					<p class="lead">{t('ob_text')}</p>
 					{@render profileFields()}
-					<label class="check"><input type="checkbox" bind:checked={agreed} /><span>{t('ob_agree')}</span></label>
-					<div class="row agree-links">
-						<button type="button" onclick={() => platform.openExternal('https://miga.vniverse77.com/terms')}>{t('legal_terms')}</button>
-						<button type="button" onclick={() => platform.openExternal('https://miga.vniverse77.com/privacy')}>{t('legal_privacy')}</button>
-					</div>
+					{@render agreeBox()}
 					<button type="submit" class="primary" disabled={!agreed}>{t('ob_create')}</button>
 					<div class="row stack">
 						<button type="button" class="with-icon" onclick={() => ((onboard = 'link'), (notice = ''))}>
 							<Icon name="device-add" size={16} />{t('ob_link')}
 						</button>
-						<button type="button" class="with-icon" onclick={() => ((restoreOpen = true), (notice = ''))}><Icon name="upload" size={16} />{t('ob_restore')}</button>
+						<button type="button" class="with-icon" onclick={() => (agreed ? ((restoreOpen = true), (notice = '')) : (notice = t('ob_agree_first')))}><Icon name="upload" size={16} />{t('ob_restore')}</button>
 					</div>
 					{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 				</form>
@@ -4621,7 +4627,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 						maxlength="20"
 						disabled={linking}
 					/>
-					<button type="submit" class="primary" disabled={linking || !codeInput.trim()}>
+					{@render agreeBox()}
+					<button type="submit" class="primary" disabled={linking || !agreed || !codeInput.trim()}>
 						{linking ? t('link_wait') : t('link_go')}
 					</button>
 					<button type="button" class="with-icon" disabled={linking} onclick={() => (scanning = 'link')}><Icon name="scan" size={16} />{t('scan_button')}</button>

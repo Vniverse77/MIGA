@@ -5,7 +5,7 @@ Turkish version: PRIVACY.tr.md. Turkish KVKK notice: KVKK.tr.md. Rendered at /pr
 -->
 # MIGA Privacy Policy
 
-Last updated: 2026-12-20
+Last updated: 2026-12-22
 
 > **The short version**
 > No accounts, no phone number, no e-mail, no ads, no analytics, and your data is never sold. The relay cannot read
@@ -134,7 +134,7 @@ We do not add backdoors or weaken the encryption. Because of end-to-end encrypti
 
 ## 12. Children
 
-MIGA is for people aged 17 and over and is not directed at children. Do not use it if you are younger. If you
+MIGA is for people aged 18 and over and is not directed at children. Do not use it if you are younger. If you
 believe a child is using it, write to the contact above and we may remove queued data for the address you name.
 Our standards against child sexual abuse and exploitation, and how to report it, are on the
 [child safety page](/child-safety).

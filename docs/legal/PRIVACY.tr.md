@@ -5,7 +5,7 @@ incelemedi; aşağıda "pending legal review" işaretli maddeler açıktır.
 -->
 # MIGA Gizlilik Politikası
 
-Son güncelleme: 2026-12-20
+Son güncelleme: 2026-12-22
 
 > **Kısaca**
 > Hesap yok, telefon numarası yok, e-posta yok, reklam yok, analitik yok ve verilerin satılmaz. Aktarıcı (relay)
@@ -130,7 +130,7 @@ Cloudflare ve barındırıcı kendi verilerinden kendileri sorumludur. Arka kap�
 
 ## 12. Çocuklar
 
-MIGA 17 yaş ve üzeri içindir ve çocuklara yönelik değildir. Daha gençsen kullanma. Bir çocuğun kullandığını düşünüyorsan
+MIGA 18 yaş ve üzeri içindir ve çocuklara yönelik değildir. Daha gençsen kullanma. Bir çocuğun kullandığını düşünüyorsan
 yukarıdaki iletişime yaz; belirttiğin adresin bekleyen verilerini kaldırabiliriz. Çocukların cinsel istismarına ve sömürülmesine
 karşı standartlarımız ve nasıl bildirileceği [çocuk güvenliği sayfasındadır](/child-safety).
 

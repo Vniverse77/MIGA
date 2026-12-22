@@ -5,7 +5,7 @@ Turkish version: TERMS.tr.md. Rendered at /terms in the web app; this comment is
 -->
 # MIGA Terms of Use
 
-Last updated: 2026-12-09
+Last updated: 2026-12-22
 
 > **The short version**
 > MIGA is a free, experimental, encrypted messenger. Be a decent human, send nothing illegal, do not spam or attack
@@ -22,7 +22,7 @@ Vniverse77 (an independent developer). Postal address: Provided to authorities a
 
 ## 2. Who may use MIGA
 
-You must be at least 17 years old. <!-- pending legal review --> You are responsible for what you send
+You must be at least 18 years old. <!-- pending legal review --> You are responsible for what you send
 and for keeping your secret key and devices safe. There is no account and no password reset: if you lose your
 key, it cannot be recovered.
 

@@ -4,7 +4,7 @@ Not legal advice; no lawyer has reviewed it yet.
 -->
 # KVKK Information Notice (English summary)
 
-Last updated: 2026-12-16
+Last updated: 2026-12-22
 
 > **The short version**
 > Turkish law (KVKK, Law No. 6698, Art. 10) requires a notice in Turkish. This is a summary. MIGA asks for no account,
@@ -56,6 +56,6 @@ to the [Personal Data Protection Board](https://www.kvkk.gov.tr).
 
 ## Age limit and changes
 
-MIGA is for people aged 17 and over. If this text changes, the date at the top changes too.
+MIGA is for people aged 18 and over. If this text changes, the date at the top changes too.
 
 Prepared by an independent developer. Not legal advice; not yet reviewed by a lawyer.

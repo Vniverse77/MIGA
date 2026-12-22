@@ -5,7 +5,7 @@ Turkish version: CHILD-SAFETY.tr.md. Rendered at /child-safety; this comment is 
 -->
 # MIGA: Child Safety Standards
 
-Last updated: 2026-11-30
+Last updated: 2026-12-22
 
 > **The short version**
 > We have zero tolerance for child sexual abuse and exploitation (CSAE), including child sexual abuse material
@@ -20,7 +20,7 @@ Vniverse77 runs at miga.vniverse77.com. See also the [Terms](/terms) and the [Pr
 
 - Child sexual abuse and exploitation, CSAM, grooming, sextortion and any sexualised contact with children are
   forbidden (Terms, section 3). We remove what we can, may limit or stop the service, and report where the law requires.
-- MIGA is for people aged 17 and over (Terms, section 2). It is a private messenger: there are no public feeds,
+- MIGA is for people aged 18 and over (Terms, section 2). It is a private messenger: there are no public feeds,
   no search for strangers, no discovery of people. Someone can write to you only if they already know your address.
 - MIGA does not recommend contacts, show nearby people or match strangers.
 

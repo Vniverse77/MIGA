@@ -68,7 +68,7 @@ versionCode, targetSdk 36, and the merged permission list is printed. Review tha
 ## Upload the first AAB to Google Play (Play App Signing)
 1. Play Console: create the app (name MIGA; the package `com.vniverse77.miga` is fixed forever; free app).
 2. Fill in the app content declarations (see the table below), store listing, privacy policy URL, target audience
-   (17+, matches the onboarding) and the data safety form.
+   (18+, matches the onboarding) and the data safety form.
 3. Testing > Internal testing (later Production) > Create new release.
 4. Play App Signing is on by default for new apps. At the first upload keep **"Use Google-generated key"**
    (the default). Do NOT hand over your `.p12` as the app signing key.

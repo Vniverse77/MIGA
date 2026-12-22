@@ -3,7 +3,7 @@ Hukuki tavsiye değildir; henüz bir avukat incelemedi. 6698 sayılı Kanun m. 1
 -->
 # KVKK Aydınlatma Metni
 
-Son güncelleme: 2026-12-16
+Son güncelleme: 2026-12-22
 
 > **Kısaca**
 > MIGA hesap, telefon veya e-posta istemez. İşlenen kişisel veri çok azdır: IP adresin (yalnızca bellekte), gönderen ve
@@ -84,6 +84,6 @@ belirterek gönder. Başvurular ücretsizdir ve en geç 30 gün içinde yanıtla
 
 ## 8. Yaş sınırı ve değişiklikler
 
-MIGA 17 yaş ve üzeri içindir. Bu metin değişirse üstteki tarih de değişir.
+MIGA 18 yaş ve üzeri içindir. Bu metin değişirse üstteki tarih de değişir.
 
 Bu metin bağımsız bir geliştirici tarafından hazırlanmıştır. Hukuki tavsiye değildir; henüz bir avukat incelemedi.

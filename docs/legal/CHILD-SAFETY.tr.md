@@ -5,7 +5,7 @@ makamlar ve hukuki yükümlülükler bir avukatça doğrulanmalıdır.
 -->
 # MIGA: Çocuk Güvenliği Standartları
 
-Son güncelleme: 2026-11-30
+Son güncelleme: 2026-12-22
 
 > **Kısaca**
 > Çocukların cinsel istismarına ve sömürülmesine (CSAE), çocuk istismarı materyaline (CSAM) karşı sıfır toleransımız
@@ -21,7 +21,7 @@ miga.vniverse77.com adresinde işlettiği aktarıcı için geçerlidir. Bkz. [Ko
 
 - Çocukların cinsel istismarı ve sömürülmesi, CSAM, çocuğu kandırma (grooming), cinsel şantaj ve çocuklarla her türlü
   cinselleştirilmiş temas yasaktır (Koşullar, bölüm 3). Kaldırabildiğimizi kaldırırız, hizmeti sınırlayabilir veya durdurabiliriz ve kanunun gerektirdiği yerde bildiririz.
-- MIGA 17 yaş ve üzeri içindir (Koşullar, bölüm 2). Özel bir mesajlaşma uygulamasıdır: herkese açık akış, yabancı arama
+- MIGA 18 yaş ve üzeri içindir (Koşullar, bölüm 2). Özel bir mesajlaşma uygulamasıdır: herkese açık akış, yabancı arama
   veya kişi keşfi yoktur. Birisi sana ancak adresini biliyorsa yazabilir.
 - MIGA kişi önermez, yakındaki insanları göstermez, yabancıları eşleştirmez.
 
