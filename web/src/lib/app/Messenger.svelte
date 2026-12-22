@@ -277,15 +277,18 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** Phone layout: the settings list is one screen and each row opens a sub screen. Wide layout: list and page side by side. */
 	let setPage = $state<SettingsPage | ''>('');
 	let narrow = $state(false);
+	// The phone app always uses the phone layout, one screen at a time, also on a wide screen (landscape, tablet, foldable):
+	// no list beside the chat there. Everything of the list stays one Back or swipe away.
+	const alwaysPhone = platform.target === 'mobile';
 	$effect(() => {
 		const mq = matchMedia('(max-width: 760px)');
-		narrow = mq.matches;
-		const on = (): void => void (narrow = mq.matches);
+		narrow = alwaysPhone || mq.matches;
+		const on = (): void => void (narrow = alwaysPhone || mq.matches);
 		mq.addEventListener('change', on);
 		return () => mq.removeEventListener('change', on);
 	});
 	const phoneLayout = $derived(!isDesktop && narrow);
-	/** List and chat side by side: the desktop app, and the web app in a window wide enough. Both look and work the same. */
+	/** List and chat side by side: the desktop app, and the web app in a window wide enough (never the phone app). */
 	const wide = $derived(isDesktop || !narrow);
 	const curPage = $derived<SettingsPage | ''>(phoneLayout ? setPage : setPage || 'profile');
 	$effect(() => {
@@ -588,7 +591,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	function slideChatOut(): void {
 		const shell = document.querySelector('.shell:not(.desktop)');
 		const main = shell?.querySelector(':scope > main');
-		if (!shell || !main || !matchMedia('(max-width: 760px) and (prefers-reduced-motion: no-preference)').matches) return;
+		if (!shell || !main || !matchMedia('(prefers-reduced-motion: no-preference)').matches) return;
 		const ghost = main.cloneNode(true) as HTMLElement;
 		const from = main.querySelectorAll('*');
 		const to = ghost.querySelectorAll('*');
@@ -7309,7 +7312,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			opacity: 0;
 		}
 	}
-	@media (max-width: 760px) {
+	/* Phone layout (`.shell:not(.desktop)`): the script decides it (narrow window, or the phone app at any width). */
+	@media all {
 		.shell:not(.desktop) {
 			grid-template-columns: minmax(0, 1fr);
 		}
@@ -8316,12 +8320,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			font-size: 16px;
 		}
 	}
-	@media (max-width: 760px) {
+	/* Phone layout (`.shell:not(.desktop)`): the script decides it (narrow window, or the phone app at any width). */
+	@media all {
 		.shell:not(.desktop) .list-pane {
 			border-right: 0;
 		}
 		/* The strips behind the status and gesture bars match the header and the composer. */
-		:global(body:has(.shell)) {
+		:global(body:has(.shell:not(.desktop))) {
 			background: var(--panel);
 		}
 		.shell:not(.desktop) .list-scroll {
@@ -8380,7 +8385,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		.shell:not(.desktop) .chat-head .who.title {
 			padding-left: 0.25rem;
 		}
-		.newmenu {
+		:global(body:has(.shell:not(.desktop))) .newmenu {
 			top: auto;
 			right: 16px;
 			bottom: calc(84px + env(safe-area-inset-bottom));

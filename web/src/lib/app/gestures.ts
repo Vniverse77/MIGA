@@ -203,8 +203,8 @@ let quietUntil = 0;
 export function quiet(ms: number): void {
 	quietUntil = performance.now() + ms;
 }
-/** A new message bubble fades in and rises a few px (180 ms, transform + opacity only). Phone width only (desktop is unchanged), not with reduced motion. */
+/** A new message bubble fades in and rises a few px (180 ms, transform + opacity only). Phone layout only (desktop is unchanged), not with reduced motion. */
 export function appear(node: HTMLElement): void {
-	if (performance.now() < quietUntil || !node.animate || node.closest('.shell.desktop') || matchMedia('(prefers-reduced-motion: reduce), (min-width: 761px)').matches) return;
+	if (performance.now() < quietUntil || !node.animate || node.closest('.shell.desktop') || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 	node.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'ease-out' });
 }
