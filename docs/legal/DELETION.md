@@ -31,7 +31,8 @@ cannot, because it never has them.
 
 ## 2. Delete the data on your device
 
-1. Open MIGA, then Settings, then **Erase this device** (the last page in Settings), then confirm.
+1. Open MIGA, then Settings, then **Advanced** (in the Account group, labelled "Erase this device"), then
+   **Erase everything here**, then confirm.
 2. This removes from the device: your secret key, address, contacts, chats and their pictures (the local database),
    your profile, the list of linked devices, blocked and muted lists, pins and most settings. It cannot be undone.
    If this is the only device that holds your key and you made no backup, your address is gone for good; nobody,

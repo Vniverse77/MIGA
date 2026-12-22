@@ -31,7 +31,8 @@ hiçbirine sahip olmaz.
 
 ## 2. Cihazındaki verileri sil
 
-1. MIGA'yı aç, Ayarlar'a git, **Bu cihazı temizle** seçeneğini seç (Ayarlar'ın son sayfası) ve onayla.
+1. MIGA'yı aç, Ayarlar'a git, **Gelişmiş** sayfasını aç (Hesap grubunda, yanında "Bu cihazı temizle" yazar),
+   **Buradaki her şeyi sil** düğmesine bas ve onayla.
 2. Bu, cihazdan şunları siler: gizli anahtarın, adresin, kişilerin, sohbetlerin ve resimleri (yerel veritabanı), profilin,
    bağlı cihaz listesi, engellenen ve sessize alınan listeler, sabitlemeler ve ayarların çoğu. Geri alınamaz. Anahtarını
    tutan tek cihaz buysa ve yedek almadıysan adresin sonsuza dek kaybolur; biz dahil kimse geri getiremez.

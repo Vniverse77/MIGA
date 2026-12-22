@@ -273,7 +273,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** Desktop right-click menu on a conversation row. */
 	let ctx = $state<{ x: number; y: number; address: string } | null>(null);
 	const isDesktop = platform.target === 'desktop';
-	type SettingsPage = 'profile' | 'address' | 'appearance' | 'language' | 'notifications' | 'privacy' | 'devices' | 'key' | 'about' | 'erase';
+	type SettingsPage = 'profile' | 'address' | 'appearance' | 'language' | 'notifications' | 'privacy' | 'devices' | 'key' | 'about' | 'advanced';
 	/** Phone layout: the settings list is one screen and each row opens a sub screen. Wide layout: list and page side by side. */
 	let setPage = $state<SettingsPage | ''>('');
 	let narrow = $state(false);
@@ -292,11 +292,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (view !== 'settings') setPage = '';
 	});
 	const setGroups: { id: string; title?: MessageKey; pages: SettingsPage[] }[] = [
-		{ id: 'account', title: 'set_g_account', pages: ['profile', 'address'] },
+		// Erasing the account lives under Account > Advanced: findable (Play requires deletion inside the app), not in the open.
+		{ id: 'account', title: 'set_g_account', pages: ['profile', 'address', 'advanced'] },
 		{ id: 'prefs', title: 'set_g_prefs', pages: ['appearance', 'language', 'notifications', 'privacy'] },
 		{ id: 'security', title: 'set_g_security', pages: ['devices', 'key'] },
-		{ id: 'about', pages: ['about'] },
-		{ id: 'danger', pages: ['erase'] }
+		{ id: 'about', pages: ['about'] }
 	];
 	const setTitle: Record<SettingsPage, MessageKey> = {
 		profile: 'set_profile',
@@ -308,7 +308,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		devices: 'set_devices',
 		key: 'set_key',
 		about: 'set_about',
-		erase: 'set_erase'
+		advanced: 'set_advanced'
 	};
 	const setIcon: Record<SettingsPage, IconName> = {
 		profile: 'user',
@@ -320,13 +320,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		devices: 'laptop',
 		key: 'key',
 		about: 'info',
-		erase: 'trash'
+		advanced: 'settings'
 	};
 	function setSummary(p: SettingsPage): string {
 		if (p === 'appearance') return t(`theme_${getTheme()}`);
 		if (p === 'language') return languages.find((l) => l.code === getLanguage())?.name ?? '';
 		if (p === 'notifications') return t(notifyPerm === 'granted' ? 'set_on' : 'set_off');
 		if (p === 'devices') return String(devices.length + 1);
+		if (p === 'advanced') return t('set_erase');
 		if (p === 'key' && needsBackup) return t('set_backup_short');
 		return '';
 	}
@@ -1743,7 +1744,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			const choice = await askChoice({ title: t('erase_nb_title'), body: `${t('erase_nb_body')}\n\n${t('q_erase')}`, confirm: t('erase_nb_anyway'), alt: t('erase_nb_backup'), danger: true });
 			if (choice === 'alt') backupOpen = true;
 			if (choice !== 'confirm') return;
-		} else if (!(await ask({ body: t('q_erase'), confirm: t('erase'), danger: true }))) return;
+		} else if (!(await ask({ title: t('set_erase'), body: t('q_erase'), confirm: t('erase'), danger: true }))) return;
 		if (linkMailbox) endLink('');
 		if (device && sync) {
 			for (const other of devices) {
@@ -4692,7 +4693,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 						<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 						<nav class="set-nav" aria-label={t('settings')} onkeydown={setNavKeys}>
 							{#each setGroups as group (group.id)}
-								<div class="set-group" class:danger={group.id === 'danger'}>
+								<div class="set-group">
 									{#if group.title}<h3 class="set-gh">{t(group.title)}</h3>{/if}
 									<div class="set-rows">
 										{#each group.pages as p (p)}
@@ -4908,7 +4909,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 								<button type="button" onclick={() => platform.openExternal('https://miga.vniverse77.com/child-safety')}>{t('legal_child')}</button>
 							</div>
 						</section>
-							{:else if curPage === 'erase'}
+							{:else if curPage === 'advanced'}
 					<section class="card">
 						<h2>{t('set_erase')}</h2>
 						<p class="hint">{t('set_erase_help')}</p>
@@ -6027,17 +6028,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		outline: 2px solid var(--accent-2);
 		outline-offset: -2px;
 	}
-	.set-group.danger .set-row,
-	.set-group.danger .set-row > :global(.icon) {
-		color: var(--danger);
-	}
 	.set.two .set-nav {
 		grid-auto-rows: max-content;
-	}
-	.set.two .set-group.danger {
-		margin-top: auto;
-		padding-top: 0.5rem;
-		border-top: 1px solid var(--line);
 	}
 	.set.two .set-nav {
 		align-content: start;
@@ -6065,7 +6057,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.set.two .set-sum {
 		display: none;
 	}
-	.set:not(.two) .set-body:not([data-page='privacy']) > :global(.card:first-child > h2) {
+	/* The page title repeats the first card's heading on a phone; Advanced keeps it (the title there is only "Advanced"). */
+	.set:not(.two) .set-body:not([data-page='privacy']):not([data-page='advanced']) > :global(.card:first-child > h2) {
 		display: none;
 	}
 	.set-body {
