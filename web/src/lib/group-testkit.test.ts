@@ -18,6 +18,8 @@ export class Client {
 	blocked = new Set<string>();
 	strict = false;
 	online = true;
+	/** Copies the relay still takes right now (the send limit). */
+	room = Infinity;
 	/** Everything this client handed to the relay: [to, wid]. */
 	sentLog: { to: string; wid: string }[] = [];
 	liveLog: string[] = [];
@@ -29,7 +31,8 @@ export class Client {
 			store: this.store,
 			transport: {
 				send: (to, wid, body) => {
-					if (!this.online) return false;
+					if (!this.online || this.room < 1) return false;
+					this.room--;
 					this.sentLog.push({ to, wid });
 					net.queue.push({ from: this.id.address, to, wid, body, eph: false });
 					return true;

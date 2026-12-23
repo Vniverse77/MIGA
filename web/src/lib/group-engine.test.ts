@@ -585,6 +585,59 @@ Deno.test('a restarted client keeps its groups and its undelivered copies', asyn
 	assertEquals((await b.messages(gid)).map((m) => m.text), ['survive restart']);
 });
 
+Deno.test('order: copies that wait for room go first, for every member; also after a restart', async () => {
+	const { net, cs, gid } = await makeGroup(3);
+	const [a, b, c] = cs;
+	a.room = 3;
+	for (const text of ['one', 'two', 'three', 'four']) await a.engine.sendMessage(gid, { text });
+	a.room = 1; // room again, but not enough: a new message must not take it
+	await a.engine.sendMessage(gid, { text: 'five' });
+	await net.pump();
+	const texts = async (x: typeof a) => (await x.messages(gid)).map((m) => m.text).join(' ');
+	const all = 'one two three four five';
+	for (const x of [b, c]) assert(all.startsWith(await texts(x)), 'a later message arrived first: ' + (await texts(x)));
+
+	const again = new (a.constructor as never as { new (n: Net, name: string, id: typeof a.id): typeof a })(net, 'Test Alpha', a.id);
+	again.store.groups = a.store.groups;
+	again.store.messages = a.store.messages;
+	// IndexedDB returns the copies by id, not by age.
+	again.store.out = new Map([...a.store.out].sort(([x], [y]) => (x < y ? -1 : 1)));
+	const waiting = [...again.store.out.values()];
+	assertEquals(waiting.length, 6);
+	waiting.sort((x, y) => x.ts - y.ts).forEach((o, i) => (o.ts += i)); // written in different milliseconds
+	await again.engine.init();
+	net.clients.set(a.address, again);
+	const from = again.sentLog.length;
+	again.engine.resendPending(Date.now() + 1000);
+	for (const to of [b.address, c.address]) {
+		const sent = again.sentLog.slice(from).filter((x) => x.to === to).map((x) => x.wid);
+		assertEquals(sent, waiting.filter((o) => o.to === to).map((o) => o.wid));
+	}
+	await net.pump();
+	for (const x of [b, c]) assertEquals((await texts(x)).split(' ').sort().join(' '), all.split(' ').sort().join(' '));
+});
+
+Deno.test('a refused copy: that member rests, the others get theirs, and it goes out later', async () => {
+	const { net, cs, gid } = await makeGroup(3);
+	const [a, b, c] = cs;
+	a.online = false;
+	await a.engine.sendMessage(gid, { text: 'x' });
+	a.online = true;
+	const from = a.sentLog.length;
+	a.engine.resendPending();
+	net.queue.length = 0; // the relay answers `queue_full` for b and nothing yet for c
+	const wid = a.sentLog.slice(from).find((x) => x.to === b.address)!.wid;
+	a.engine.refused(wid, true);
+	await a.engine.sendMessage(gid, { text: 'y' });
+	assertEquals(a.sentLog.slice(from).filter((x) => x.to === b.address).length, 1);
+	assertEquals(a.sentLog.slice(from).filter((x) => x.to === c.address).length, 2);
+	a.engine.resendPending(Date.now() + 31_000);
+	await net.pump();
+	assertEquals((await b.messages(gid)).map((m) => m.text), ['x', 'y']);
+	assertEquals((await c.messages(gid)).map((m) => m.text).sort(), ['x', 'y']);
+	assertEquals(a.engine.pendingCount(), 0);
+});
+
 // ── Old clients ─────────────────────────────────────────────────────────────────────────
 
 /** What v0.9.4's `decrypt` does with a payload that has no string `text` (crypto.ts, copied as it was): it needs one of these keys. */

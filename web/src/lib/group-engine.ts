@@ -6,7 +6,7 @@ import { cleanAtt } from './attach';
 import { cleanReply, editTime, encryptGroup, encryptGroupLive, isAddress, MAX_TEXT, randomId, type Identity, type Plain, type Reply } from './crypto';
 import { cleanGroupMessage, cleanGroupName, MAX_GONE, cleanMentions, cleanMsgIds, cleanRecord, GroupError, isGid, isMsgId, judgeState, newState, photoSysId, renamed, signState, sysId, systemLines, transferred, unbanned, wireId, withMember, withoutMember, type GroupMessage, type GroupRecord, type GroupState, type GroupSync, type SysLine } from './groups';
 import type { GroupStore, OutItem } from './group-store';
-import { afterSend, FAIL_AFTER_MS, nextStep, type Track } from './outbox';
+import { afterSend, HOLD_MS, plan, type Track } from './outbox';
 import type { Pow } from './pow';
 import { classify } from './requests';
 import type { Contact } from './storage';
@@ -18,6 +18,8 @@ export type GroupTransport = {
 	sendLive(to: string, body: string): boolean;
 	/** Optional: false while the relay connection is down, so nothing is sealed (sealing advances the send counter). */
 	ready?(): boolean;
+	/** Optional: false while the relay takes no more copies (its limit is near). Live frames have their own limit. */
+	room?(): boolean;
 	/** Copy to my other devices (the host seals it with the account sync key). */
 	syncAll(message: GroupSync): void;
 };
@@ -51,6 +53,8 @@ export class GroupEngine {
 	groups = new Map<string, GroupRecord>();
 	private out = new Map<string, OutItem>();
 	private track = new Map<string, Track>();
+	/** Copies the relay takes nothing for right now, by `gid:member`, and until when (memory only). */
+	private held = new Map<string, number>();
 	private chain: Promise<unknown> = Promise.resolve();
 	private ephTs = new Map<string, number>();
 	onEvent: (e: GroupEvent) => void = () => {};
@@ -75,7 +79,8 @@ export class GroupEngine {
 				const rec = cleanRecord(g);
 				if (rec) this.groups.set(rec.state.id, rec);
 			}
-			for (const o of await this.d.store.loadOut()) this.out.set(o.wid, o);
+			// The store returns them by id; they must go out in the order they were written.
+			for (const o of (await this.d.store.loadOut()).sort((a, b) => a.ts - b.ts)) this.out.set(o.wid, o);
 		});
 	}
 
@@ -136,7 +141,7 @@ export class GroupEngine {
 		const item: OutItem = { wid, to, gid, payload, ts: this.now(), ...(extra.mid ? { mid: extra.mid } : {}), ...(extra.pow ? { pow: extra.pow } : {}) };
 		await this.d.store.putOut(item);
 		this.out.set(wid, item);
-		this.attempt(item, this.now());
+		this.pump(this.now(), item);
 	}
 
 	/** Content copies use one relay id per (message, member) so a retry is a duplicate for the relay. */
@@ -145,21 +150,38 @@ export class GroupEngine {
 		const item: OutItem = { wid, to, gid, mid, payload, ts: this.now() };
 		await this.d.store.putOut(item);
 		this.out.set(wid, item);
-		this.attempt(item, this.now());
+		this.pump(this.now(), item);
 	}
 
-	private attempt(item: OutItem, now: number): void {
-		const step = nextStep({ state: 'pending', ts: item.ts }, this.track.get(item.wid), now);
-		if (step === 'fail') {
-			void this.fail(item);
-			return;
+	/**
+	 * Sends what is due, oldest first for every member of every group, one each in turn (see `plan`). With `only`: just
+	 * the copies for the same member and group, so a new one cannot overtake those that still wait.
+	 */
+	private pump(now: number, only?: OutItem): void {
+		const lanes = new Map<string, { id: string; state: string; ts: number; item: OutItem }[]>();
+		for (const item of this.out.values()) {
+			if (only && (item.to !== only.to || item.gid !== only.gid)) continue;
+			const key = item.gid + ':' + item.to;
+			const lane = lanes.get(key) ?? [];
+			if (!lane.length) lanes.set(key, lane);
+			lane.push({ id: item.wid, state: 'pending', ts: item.ts, item });
 		}
-		if (step !== 'send') return;
-		if (this.d.transport.ready && !this.d.transport.ready()) return;
+		const { send, failed } = plan(lanes, this.track, this.held, now, Infinity);
+		for (const { m } of failed) void this.fail(m.item);
+		for (const { m } of send) {
+			if (this.d.transport.ready && !this.d.transport.ready()) return;
+			if (this.d.transport.room && !this.d.transport.room()) return;
+			if (!this.attempt(m.item, now)) return;
+		}
+	}
+
+	private attempt(item: OutItem, now: number): boolean {
 		const body = encryptGroup(this.d.me, item.to, item.wid, item.payload, item.pow);
 		const p = item.payload as { group?: { op?: string }; g?: { t?: string } };
 		const notifyWorthy = p.g?.t === 'msg' || p.group?.op === 'invite';
-		if (this.d.transport.send(item.to, item.wid, body, !notifyWorthy)) this.track.set(item.wid, afterSend(this.track.get(item.wid), now));
+		const ok = this.d.transport.send(item.to, item.wid, body, !notifyWorthy);
+		if (ok) this.track.set(item.wid, afterSend(this.track.get(item.wid), now));
+		return ok;
 	}
 
 	private async fail(item: OutItem): Promise<void> {
@@ -177,10 +199,21 @@ export class GroupEngine {
 
 	/** Call after every (re)connect and on a timer: sends what is due. */
 	resendPending(now = this.now()): void {
-		for (const item of this.out.values()) {
-			if (now - item.ts >= FAIL_AFTER_MS) void this.fail(item);
-			else this.attempt(item, now);
-		}
+		if (this.out.size) this.pump(now);
+	}
+
+	/** A new relay connection: everything still pending counts as not sent. The next `resendPending` sends it in order. */
+	reconnected(): void {
+		this.track.clear();
+		this.held.clear();
+	}
+
+	/** The relay refused copy `wid`. `rest`: because of this member, who is left alone for a while. */
+	refused(wid: string, rest: boolean): void {
+		const item = this.out.get(wid);
+		if (!item) return;
+		this.track.delete(wid);
+		if (rest) this.held.set(item.gid + ':' + item.to, this.now() + HOLD_MS);
 	}
 
 	/** The relay confirmed copy `wid`. Returns the message it belonged to, if any. */

@@ -1,6 +1,7 @@
 // WebSocket client for the MIGA relay. See docs/PROTOCOL.md.
 // This is one possible transport: it only moves opaque encrypted bodies.
 import { signAuth, type Identity } from './crypto';
+import { Pacer } from './outbox';
 
 export type Status = 'connecting' | 'online' | 'offline';
 export type Incoming = { from: string; id: string; body: string; ts: number };
@@ -59,6 +60,8 @@ export class RelayClient {
 	private ephUnsupported = false;
 	private lastLiveAt = 0;
 	private retryTimer: ReturnType<typeof setTimeout> | undefined;
+	/** Counts every frame the relay counts. Callers ask it before they send; `send` itself never refuses. */
+	readonly pacer = new Pacer();
 
 	constructor(
 		private url: string,
@@ -192,6 +195,7 @@ export class RelayClient {
 	/** Returns false when offline; the caller keeps the message pending. */
 	send(to: string, id: string, body: string, silent = false): boolean {
 		if (!this.ready || !this.ws) return false;
+		this.pacer.note(Date.now());
 		this.ws.send(JSON.stringify({ t: 'send', to, id, body, ...(silent ? { silent: true } : {}) }));
 		return true;
 	}
@@ -224,7 +228,9 @@ export class RelayClient {
 	 * a relay that does not know the frame answers `bad_frame`, which the caller ignores.
 	 */
 	unsend(to: string, id: string): void {
-		if (this.ready && this.ws) this.ws.send(JSON.stringify({ t: 'unsend', to, id }));
+		if (!this.ready || !this.ws) return;
+		this.pacer.note(Date.now());
+		this.ws.send(JSON.stringify({ t: 'unsend', to, id }));
 	}
 
 	private handle(ws: WebSocket, frame: Record<string, unknown>): void {
@@ -240,6 +246,7 @@ export class RelayClient {
 				break;
 			case 'ready':
 				this.ready = true;
+				this.pacer.reset();
 				this.ephUnsupported = false;
 				this.backoff = 1000;
 				clearTimeout(this.handshakeTimer);

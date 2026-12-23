@@ -227,6 +227,13 @@ Rules enforced by the relay:
 - Ephemeral frames (`eph: true`) have their own budget of 10 per second per connection; frames over
   it are dropped silently. They do not count against the `send` limit above.
 - A connection that sends nothing for 90 seconds is closed.
+- Each connection gets its messages in the order the relay accepted them (oldest first, also across a reconnect). A
+  client that reads too slowly holds up nobody else: what does not fit into its short queue stays in the database and
+  is read from there later, so a message can be delivered twice, but never late behind a newer one.
+
+Clients stay under the `send` limit by themselves (`web/src/lib/outbox.ts`): at most 26 messages in 11 seconds, a few
+more frames for receipts, edits and deletes. Within a chat the oldest unsent message goes first, and chats take turns.
+A message the relay still refuses stays pending; after `queue_full` that chat rests for 30 seconds.
 
 Clients must de-duplicate deliveries by `(from, id)`: a message is re-sent on every
 reconnect until it is acknowledged.

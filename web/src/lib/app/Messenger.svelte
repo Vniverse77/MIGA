@@ -126,7 +126,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import type { NotifyPermission } from '../platform/types';
 	import LangSelect from '../LangSelect.svelte';
 	import LanguageList from './LanguageList.svelte';
-	import { afterSend, nextStep, type Track } from '../outbox';
+	import { afterSend, HOLD_MS, plan, type Track } from '../outbox';
 	import { MAX_PINNED_CHATS, MAX_PINS, cleanPinState, emptyPinState, isPinned, orderWithPins, pinKey, prunePins, toggleChatPin, togglePin, unpin, type PinState } from '../pins';
 	import { TYPING_EXPIRE_MS, TYPING_IDLE, typingStep, type TypingMode, type TypingState } from '../typing';
 	import { RelayClient, type Incoming, type RelayEvents, type Status } from '../relay';
@@ -1035,6 +1035,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			send: (to, id, body, silent) => relay?.send(to, id, body, silent) ?? false,
 			sendLive: (to, body) => relay?.sendLive(to, body) ?? false,
 			ready: () => relay?.isReady ?? false,
+			room: () => !!relay && relay.pacer.free(Date.now()) > keepForChats,
 			syncAll: (m) => syncAll(m),
 			contactOf: (a) => contacts.find((c) => c.address === a),
 			isBlocked: (a) => blocked.includes(a),
@@ -1072,8 +1073,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		relay = new RelayClient(relayUrl(), me, {
 			onStatus: (s) => (status = s),
 			onReady: () => {
-				gc?.resend();
-				resendPending(me);
+				// Unanswered on the old connection counts as not sent: everything goes out again, in order.
+				gc?.reconnected();
+				retryTrack.clear();
+				held.clear();
+				pumpRetries();
 				flushAcks();
 				checkSeen();
 			},
@@ -1279,13 +1283,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				// An older relay does not know the `unsend` frame and answers bad_frame without an id.
 				if (code === 'bad_frame' && !id) return;
 				if (code === 'rate_limited' || code === 'queue_full') {
-					// Temporary pressure on the relay: keep the message pending and send it again shortly.
+					// Temporary pressure on the relay: the message stays pending and goes out again in its turn.
 					notice = t('n_relay_busy');
-					clearTimeout(busyRetry);
-					busyRetry = setTimeout(() => {
-						const me = identity;
-						if (me) resendPending(me);
-					}, 30_000);
+					const rest = code === 'queue_full' || !relay?.pacer.refused(Date.now());
+					if (!id) return;
+					if (gc?.engine.owns(id)) return gc.engine.refused(id, rest);
+					retryTrack.delete(id);
+					const peer = rest && Object.keys(chats).find((p) => chats[p].some((m) => m.mine && m.id === id));
+					if (peer) held.set(peer, Date.now() + HOLD_MS);
 					return;
 				}
 				if (id) setMessageState(id, 'failed');
@@ -1975,7 +1980,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			const all = [...set];
 			for (let i = 0; i < all.length; i += MAX_DELETE) {
 				const chunk = all.slice(i, i + MAX_DELETE);
-				if (!sendCtl(peer, (mid) => encryptReceipt(identity!, peer, mid, 'ack', chunk))) return;
+				if (!sendReceipt(peer, (mid) => encryptReceipt(identity!, peer, mid, 'ack', chunk))) return;
 				for (const id of chunk) set.delete(id);
 			}
 			if (!set.size) ackQueue.delete(peer);
@@ -2070,9 +2075,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			return;
 		}
 		if (!identity || !relay) return;
+		seenWaiting = false;
 		for (let i = 0; i < todo.length; i += MAX_DELETE) {
 			const chunk = todo.slice(i, i + MAX_DELETE);
-			if (!sendCtl(peer, (mid) => encryptReceipt(identity!, peer, mid, 'seen', chunk.map((m) => m.id)))) return;
+			if (!sendReceipt(peer, (mid) => encryptReceipt(identity!, peer, mid, 'seen', chunk.map((m) => m.id)))) {
+				seenWaiting = true;
+				return;
+			}
 			for (const m of chunk) m.seen = true;
 			persist();
 		}
@@ -2609,10 +2618,15 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		return null;
 	}
 
-	let busyRetry: ReturnType<typeof setTimeout> | undefined;
-
-	/** Per pending message: tries so far and when the next one is due (memory only; a restart starts again). */
+	/** Per pending message: tries on this connection and when the next one is due (memory only). None: not sent yet. */
 	const retryTrack = new Map<string, Track>();
+	/** Chats the relay takes nothing for right now, and until when (memory only). */
+	const held = new Map<string, number>();
+	/** While groups send first: how much of the pace they leave to the 1:1 chats. */
+	let keepForChats = 0;
+	let groupsRoundUp = false;
+	/** Read receipts that did not fit into the pace; the next pump sends them, batched. */
+	let seenWaiting = false;
 
 	/** Last capabilities ping per peer (memory only): at most one every 5 minutes. */
 	const helloAt = new Map<string, number>();
@@ -2640,7 +2654,17 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (!todo.length) return;
 		resendAt.set(peer, now);
 		if (resendAt.size > 200) resendAt.delete(resendAt.keys().next().value as string);
-		for (const m of todo) transmit(me, peer, m);
+		resendList(me, peer, todo.map((m) => m.id));
+	}
+
+	/** Sends these messages again as far as the pace allows, the rest a second later. */
+	function resendList(me: Identity, peer: string, ids: string[]): void {
+		while (ids.length && relay?.isReady && relay.pacer.free(Date.now()) > 0) {
+			const m = chats[peer]?.find((x) => x.mine && x.id === ids[0]);
+			ids.shift();
+			if (m?.state === 'sent' && !m.delivery) transmit(me, peer, m);
+		}
+		if (ids.length && relay?.isReady) setTimeout(() => resendList(me, peer, ids), 1000);
 	}
 
 	/** Sends a control message under a fresh relay id; `make` seals it bound to that id (envelope v1). */
@@ -2651,9 +2675,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		return relay.send(to, mid, make(mid), true);
 	}
 
-	/** Puts one own message on the wire (same id every time, so nobody gets it twice). */
+	/** Like `sendCtl`, for receipts: false also when too many went out just now. The caller keeps them for the next pump. */
+	function sendReceipt(to: string, make: (mid: string) => string): boolean {
+		return !!relay?.isReady && relay.pacer.takeReceipt(Date.now()) && sendCtl(to, make);
+	}
+
+	/** Puts one own message on the wire (same id every time, so nobody gets it twice). Use `pumpMessages`, which keeps the order. */
 	function transmit(me: Identity, peer: string, m: Message): boolean {
-		if (!relay?.isReady) return false;
+		if (!relay?.isReady || relay.pacer.free(Date.now()) < 1) return false;
 		// First contact: a proof of work goes along (solved once per recipient and day, in a Web Worker).
 		let pow: Pow | undefined;
 		if (needsPow(chats[peer])) {
@@ -2678,36 +2707,49 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		} finally {
 			powBusy = powBusy.filter((a) => a !== peer);
 		}
-		for (const m of chats[peer] ?? []) if (m.mine && m.state === 'pending') transmit(me, peer, m);
+		pumpMessages(peer);
 	}
 
-	/** After every (re)connect and after a "relay busy" pause: everything still pending goes out now. */
-	function resendPending(me: Identity): void {
-		for (const [address, list] of Object.entries(chats)) {
-			for (const m of list) {
-				if (m.mine && m.state === 'pending') transmit(me, address, m);
-			}
-		}
-	}
-
-	/** Once a second: pending messages whose retry is due are sent again; after 24 h they become `failed`. */
-	function pumpRetries(): void {
-		gc?.resend();
+	/**
+	 * Sends pending 1:1 messages that are due, as many as the relay takes: per chat the oldest first, chats in turn.
+	 * With `only`, just that chat (a new message goes out at once, but not before older ones that still wait).
+	 */
+	function pumpMessages(only?: string): void {
 		const me = identity;
 		if (!me) return;
 		const now = Date.now();
-		for (const [address, list] of Object.entries(chats)) {
-			for (const m of list) {
-				if (!m.mine || m.state !== 'pending') continue;
-				const step = nextStep(m, retryTrack.get(m.id), now);
-				if (step === 'send') transmit(me, address, m);
-				else if (step === 'fail') {
-					retryTrack.delete(m.id);
-					const found = setMessageState(m.id, 'failed');
-					if (found) syncAll({ k: 'msg', peer: found.peer, message: $state.snapshot(found.message) });
-				}
+		const lists: [string, Message[]][] = only ? [[only, chats[only] ?? []]] : Object.entries(chats);
+		const mine = lists.map(([peer, list]) => [peer, list.filter((m) => m.mine && m.state === 'pending')] as const);
+		const { send, failed } = plan(mine, retryTrack, held, now, relay?.isReady ? relay.pacer.free(now) : 0);
+		for (const { peer, m } of send) {
+			try {
+				transmit(me, peer, m);
+			} catch (e) {
+				// One message that cannot be sealed must not stop the others: it backs off like an unanswered one.
+				console.error(e);
+				retryTrack.set(m.id, afterSend(retryTrack.get(m.id), now));
 			}
 		}
+		for (const { m } of failed) {
+			retryTrack.delete(m.id);
+			const found = setMessageState(m.id, 'failed');
+			if (found) syncAll({ k: 'msg', peer: found.peer, message: $state.snapshot(found.message) });
+		}
+	}
+
+	/** Once a second and after every (re)connect: receipts that waited, then groups and 1:1 chats, which share the pace. */
+	function pumpRetries(): void {
+		if (relay?.isReady) {
+			if (ackQueue.size) flushAcks();
+			if (seenWaiting) checkSeen();
+			const half = relay.pacer.free(Date.now()) / 2;
+			groupsRoundUp = !groupsRoundUp;
+			keepForChats = groupsRoundUp ? Math.floor(half) : Math.ceil(half);
+		}
+		gc?.resend();
+		keepForChats = 0;
+		pumpMessages();
+		gc?.resend();
 	}
 
 	/** "Retry" on a failed message: pending again with a fresh 24 h window, sent right away if connected. */
@@ -2719,7 +2761,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		message.retried = Date.now();
 		retryTrack.delete(message.id);
 		persist();
-		transmit(me, peer, message);
+		pumpMessages(peer);
 	}
 
 	/** "Delete" on a failed message: it never reached the relay, so there is nothing to confirm. */
@@ -2960,8 +3002,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		draft = '';
 		replyTo = null;
 		// When offline it stays "pending"; pumpRetries and the next connection send it.
-		const own = chats[peer][chats[peer].length - 1];
-		transmit(identity, peer, own);
+		pumpMessages(peer);
 	}
 
 	// ── Attachments ─────────────────────────────────────────────────────────────────────
@@ -3053,8 +3094,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		void saveMedia(att.blob, new Blob([data.prepared.bytes as BlobPart], { type: att.mime }), att.mime);
 		uploads = uploads.filter((u) => u.key !== key);
 		uploadData.delete(key);
-		const own = chats[peer][chats[peer].length - 1];
-		if (identity) transmit(identity, peer, own);
+		pumpMessages(peer);
 	}
 
 	function cancelUpload(key: string): void {
