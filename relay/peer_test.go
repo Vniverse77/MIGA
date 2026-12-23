@@ -201,10 +201,44 @@ func TestUnsendDropsWaitingCopies(t *testing.T) {
 }
 
 func TestStampOnlyGoesForward(t *testing.T) {
+	const h = 3_600_000
 	s := &server{}
-	for i, c := range [][2]int64{{100_000, 100_000}, {100_000, 100_001}, {99_990, 100_002}, {100_050, 100_050}, {40_000, 40_000}, {40_000, 40_001}} {
+	for i, c := range [][2]int64{
+		{9 * h, 9 * h}, {9 * h, 9*h + 1}, {9*h - 10, 9*h + 2}, {9*h + 50, 9*h + 50},
+		{9*h - 60_000, 9*h + 51}, // corrected by a minute: the order stays
+		{2 * h, 2 * h},           // it was hours ahead: follow the clock, or every message would carry a wrong time
+		{2 * h, 2*h + 1},
+	} {
 		if got := s.stamp(c[0]); got != c[1] {
 			t.Fatalf("step %d: clock %d gave %d, want %d", i, c[0], got, c[1])
+		}
+	}
+}
+
+// After a restart new messages still sort behind the waiting ones, even if the clock was set back meanwhile.
+// One absurd time in the database does not pull the times of all later messages with it.
+func TestStampAfterRestart(t *testing.T) {
+	now := time.Now().UnixMilli()
+	for _, c := range []struct {
+		name    string
+		waiting []int64
+		want    int64
+	}{
+		{"empty", nil, now},
+		{"older", []int64{now - 5000}, now},
+		{"clock set back a minute", []int64{now - 5, now + 60_000}, now + 60_001},
+		{"one from 2099", []int64{4_070_908_800_000}, now},
+		{"both", []int64{now + 60_000, 4_070_908_800_000}, now + 60_001},
+	} {
+		s, _ := testServer(t)
+		for i, ts := range c.waiting {
+			if _, err := s.db.Exec(`INSERT INTO messages (rcpt, sender, id, body, ts, silent) VALUES ('r','s',?,'x',?,0)`, i, ts); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.resumeClock(now)
+		if got := s.stamp(now); got != c.want {
+			t.Errorf("%s: %d, want %d (%+d)", c.name, got, c.want, got-c.want)
 		}
 	}
 }

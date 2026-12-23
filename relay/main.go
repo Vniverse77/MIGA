@@ -30,6 +30,7 @@ const (
 	maxFrameBytes         = 32 << 10
 	maxQueue              = 1000
 	messageTTL            = 30 * 24 * time.Hour
+	maxAhead              = 10 * 60 * 1000 // ms, see stamp
 	watchTokenTTL         = 90 * 24 * time.Hour
 	maxWatchTokensPerUser = 16
 	maxPendingWakes       = 50
@@ -111,6 +112,7 @@ func main() {
 	lim := limitsFromEnv()
 	s.g = newGuard(lim, os.Getenv("MIGA_TRUST_PROXY") == "1")
 	s.refreshQueueTotal()
+	s.resumeClock(time.Now().UnixMilli())
 	go s.g.pruneLoop()
 	go s.purgeLoop()
 	go func() {
@@ -398,16 +400,31 @@ func (s *server) handleWS(w http.ResponseWriter, r *http.Request) {
 }
 
 // stamp makes the time of a message from the clock: always later than the one before. Clients sort by it, so two
-// messages in one millisecond, or a clock that is corrected by a moment, must not change the order. A larger
-// correction (over 5 s) is followed at once.
+// messages in one millisecond, or a clock that is set back, must not change the order.
+//
+// The rule has a limit, maxAhead: the last time counts only while it is at most that far ahead of the clock. So a clock
+// that was set back by minutes changes nothing but adds a millisecond per message until it catches up, while one absurd
+// time (a clock that was days ahead) is not carried on into every later message. Beyond the limit a right time wins over the order.
 func (s *server) stamp(now int64) int64 {
 	s.stampMu.Lock()
 	defer s.stampMu.Unlock()
-	if now <= s.lastTS && s.lastTS-now < 5000 {
+	if now <= s.lastTS && s.lastTS-now <= maxAhead {
 		now = s.lastTS + 1
 	}
 	s.lastTS = now
 	return now
+}
+
+// resumeClock continues after the newest waiting message when the relay starts, by the same rule as stamp.
+func (s *server) resumeClock(now int64) {
+	var last int64
+	if err := s.db.QueryRow(`SELECT COALESCE(MAX(ts),0) FROM messages WHERE ts<=?`, now+maxAhead).Scan(&last); err != nil {
+		log.Printf("last message time: %v", err)
+		return
+	}
+	s.stampMu.Lock()
+	defer s.stampMu.Unlock()
+	s.lastTS = max(s.lastTS, last)
 }
 
 // accept stores a message and pushes it to the recipient if online. False: the sender's connection is over.
