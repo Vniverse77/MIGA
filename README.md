@@ -83,4 +83,5 @@ changed relay as a service for others, you must publish your changes under the s
 
 ## Android APK signing certificate
 Releases are signed with the MIGA release key. Verify with `apksigner verify --print-certs <apk>`.
-SHA-256: `TBD (published after the key is created, see docs/ANDROID-SIGNING.md)`
+SHA-256: `04:8F:1B:A6:D8:CD:9A:34:F3:49:3F:A3:17:6F:1B:8E:00:AE:A6:A9:C0:24:BC:00:77:16:7E:8A:AF:4B:8E:4D`
+(taken from the published v0.10.10 APK; an app installed from Google Play has another certificate, see docs/ANDROID-SIGNING.md)
