@@ -41,3 +41,20 @@ Deno.test('groupPhotos round-trip when matching a backed-up group and drop inval
 	const bad = cleanBackup({ v: 1, created: 1, secret, groups: [rec], groupPhotos: { [gid]: { type: 'image/svg+xml', data: 'QUJD' } } });
 	assert.equal(bad.groupPhotos, undefined);
 });
+
+Deno.test('contact names: new ones are capped at 40 characters, an existing longer one still loads', async () => {
+	const { cleanName } = await import('./devices.ts');
+	const long = 'Long Name '.repeat(30).trim();
+	assert.equal(cleanName('  Test   Name '), 'Test Name');
+	assert.equal(cleanName(long), long.slice(0, 40));
+	const contact = { address: 'c'.repeat(64), name: long, custom: true };
+	// Stored on this device: untouched. From a backup: accepted, shortened, never dropped.
+	const { loadData } = await import('./storage.ts');
+	localStorage.setItem('miga.contacts', JSON.stringify([contact]));
+	try {
+		assert.deepEqual((await loadData()).contacts, [contact]);
+	} finally {
+		localStorage.removeItem('miga.contacts');
+	}
+	assert.deepEqual(cleanBackup({ v: 1, created: 1, secret, contacts: [contact] }).contacts, [{ ...contact, name: long.slice(0, 40) }]);
+});

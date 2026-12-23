@@ -729,6 +729,24 @@ Deno.test('nothing is sealed while the relay is down (the send counter does not 
 	assertEquals(a.engine.sendTyping([...a.engine.list()][0].state.id, true), 0);
 });
 
+Deno.test('a group message too big for the relay is refused with a clear code; an old waiting one fails and blocks nobody', async () => {
+	const { net, admin, rest, gid } = await makeGroup(2);
+	const control = '\u0001'.repeat(4000);
+	assertEquals(await codeOf(admin.engine.sendMessage(gid, { text: control })), 'too_large');
+	const ok = await admin.engine.sendMessage(gid, { text: 'one' });
+	assertEquals(await codeOf(admin.engine.sendEdit(gid, ok.id, control)), 'too_large');
+	await net.pump();
+	// Queued by an older version, which did not check.
+	const to = rest[0].address;
+	const out = (admin.engine as unknown as { out: Map<string, unknown> }).out;
+	const wid = wireId(gid, 'c'.repeat(32), to);
+	out.set(wid, { wid, to, gid, payload: { g: { gid, epoch: 1, t: 'msg', id: 'c'.repeat(32), text: control } }, ts: 1 + Date.now() - 1000 });
+	await admin.engine.sendMessage(gid, { text: 'two' });
+	await net.pump();
+	assertFalse(out.has(wid));
+	assertEquals([...rest[0].store.messages.values()].filter((m) => !m.sys).map((m) => m.text), ['one', 'two']);
+});
+
 const samplePhoto = (seed: string) => ({
 	blob: seed.repeat(32).slice(0, 32),
 	key: seed.repeat(64).slice(0, 64),

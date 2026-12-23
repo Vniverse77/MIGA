@@ -208,6 +208,27 @@ export function encrypt(
 /** The relay's body limit (relay/main.go `maxBody`), in characters. */
 export const MAX_BODY = 24000;
 
+/** A message whose sealed body the relay would refuse. Nothing was sealed or sent. */
+export class TooLargeError extends Error {
+	constructor() {
+		super('message body over the relay limit');
+	}
+}
+
+/**
+ * True if `text` is small enough for every kind of message, with a reply, an attachment and a name around it. All ordinary
+ * text up to MAX_TEXT is (at most 3 bytes per UTF-16 unit); control characters and halves of emoji take 6 bytes in JSON.
+ */
+export function textFits(text: string): boolean {
+	return utf8ToBytes(JSON.stringify(text)).length - 2 <= 3 * MAX_TEXT;
+}
+
+/** Length of the sealed body (base64) of `json`: the header (v1 only), nonce, padded text and tag. */
+function sealedLength(json: string, v1: boolean): number {
+	const padded = Math.ceil(utf8ToBytes(json).length / PAD) * PAD;
+	return Math.ceil(((v1 ? 2 : 0) + NONCE + padded + 16) / 3) * 4 + (v1 ? E1_PREFIX.length : 0);
+}
+
 /** Upper bound of the wire length of a message with these fields: JSON + v1 header fields, padded, base64, prefix. */
 export function fitsRelay(fields: object): boolean {
 	const bytes = utf8ToBytes(JSON.stringify(fields)).length + 240;
@@ -282,7 +303,7 @@ export function encryptReceipt(
  * ephemeral relay frame only. No top-level `text`, so v0.5.0 clients drop it.
  */
 export function encryptLive(id: Identity, peer: string, text: string): string {
-	return seal(id, peer, null, { ts: Date.now(), live: { text: text.slice(0, MAX_TEXT) } });
+	return seal(id, peer, null, { ts: Date.now(), live: { text: textFits(text.slice(0, MAX_TEXT)) ? text.slice(0, MAX_TEXT) : '' } });
 }
 
 /**
@@ -385,16 +406,23 @@ export function sealV1(
  * Seals `fields` for `peer`. `msgId` is the relay id the message travels under; `null` = an ephemeral frame (live typing),
  * which has no relay id and its own type byte. Format by negotiation: v1 only when the peer advertised `e1`, otherwise v0,
  * which advertises our own `e1` and names its sender (`f`, so a bounced copy is recognised).
+ * Throws TooLargeError instead of making a body the relay refuses (or a frame it closes the connection for).
  */
 function seal(id: Identity, peer: string, msgId: string | null, fields: object): string {
 	if (msgId !== null && !MSG_ID.test(msgId)) throw new Error('bad message id');
 	const wire = wireStore();
 	const st = wire.get(id.address, peer);
-	if (!st.e1) return sealV0(sharedKey(id, peer), JSON.stringify({ v: 0, caps: CAPS, f: id.address, ...fields }));
+	if (!st.e1) {
+		const json = JSON.stringify({ v: 0, caps: CAPS, f: id.address, ...fields });
+		if (sealedLength(json, false) > MAX_BODY) throw new TooLargeError();
+		return sealV0(sharedKey(id, peer), json);
+	}
 	const seq = msgId === null ? undefined : nextSeq(st);
+	const json = JSON.stringify({ v: 1, id: msgId ?? '', ...(seq ? { seq, dev: wire.devTag(id.address) } : {}), caps: CAPS, ...fields });
+	if (sealedLength(json, true) > MAX_BODY) throw new TooLargeError();
 	const body = sealV1(
 		sharedKey(id, peer),
-		JSON.stringify({ v: 1, id: msgId ?? '', ...(seq ? { seq, dev: wire.devTag(id.address) } : {}), caps: CAPS, ...fields }),
+		json,
 		id.address,
 		peer,
 		msgId ?? '',

@@ -144,7 +144,8 @@ export function open<T>(key: Uint8Array, body: string, bind = ''): T | null {
 // Everything below treats synced data as untrusted input, even though it comes from our own
 // devices: a bug or an old version on one device must not corrupt another.
 
-const cleanName = (value: unknown) =>
+/** A name as it is stored: one line, at most 40 characters. */
+export const cleanName = (value: unknown) =>
 	typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').slice(0, 40) : '';
 
 export function cleanProfile(value: unknown): Profile {

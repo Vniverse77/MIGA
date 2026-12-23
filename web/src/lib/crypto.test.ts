@@ -24,6 +24,11 @@ import {
 	sealV0,
 	sealV1,
 	sharedKey,
+	encryptEdit,
+	MAX_BODY,
+	MAX_TEXT,
+	textFits,
+	TooLargeError,
 	toBase64
 } from './crypto.ts';
 import { cleanPeerWire, DEVS_MAX, LocalWireStore, localWireStore, MemoryWireStore, mergeInto, SEEN_MAX, setWireStore, wireStore, type WireStore } from './wire.ts';
@@ -519,6 +524,52 @@ Deno.test('worst-case message stays under the relay body limit (24000 chars)', (
 	const small = randomId();
 	const raw = encrypt(a, b.address, small, 'hi', undefined, undefined, { ...att, thumb });
 	assertEquals(decrypt(b, a.address, raw, small)?.text, 'hi');
+});
+
+Deno.test('a body the relay would refuse is never made: TooLargeError, in both envelopes, and ordinary text always fits', () => {
+	fresh();
+	const v1 = negotiate();
+	const v0 = { from: newIdentity(), to: newIdentity() };
+	const control = '\u0001'.repeat(MAX_TEXT); // 6 bytes each in JSON
+	assert(!textFits(control));
+	assert(!textFits('\ud83d'.repeat(MAX_TEXT)), 'half emoji');
+	for (const c of ['a', '\n', '"', '\u20ac', '\u{1F600}'.slice(0, 2)]) assert(textFits(c.repeat(MAX_TEXT / c.length)), JSON.stringify(c));
+	const g = { gid: 'a'.repeat(32), epoch: 1, t: 'msg', id: 'b'.repeat(32) };
+	for (const { from, to } of [v1, v0]) {
+		assertThrows(() => encrypt(from, to.address, randomId(), control), TooLargeError);
+		assertThrows(() => encryptEdit(from, to.address, randomId(), randomId(), control), TooLargeError);
+		assertThrows(() => encryptGroup(from, to.address, randomId(), { g: { ...g, text: control } }), TooLargeError);
+		// Every size around the limit: made only if the relay takes it.
+		let [made, refused] = [0, 0];
+		for (let n = 17_000; n < 18_400; n += 7) {
+			try {
+				assert(encryptGroup(from, to.address, randomId(), { g: { ...g, text: 'a'.repeat(n) } }).length <= MAX_BODY);
+				made++;
+				assertEquals(refused, 0);
+			} catch (e) {
+				if (!(e instanceof TooLargeError)) throw e;
+				refused++;
+			}
+		}
+		assert(made > 0 && refused > 0);
+		// Live text only disappears; typing must never throw.
+		assertEquals(decryptLive(to, from.address, encryptLive(from, to.address, control))?.live, '');
+		// The next ordinary message still goes through.
+		const id = randomId();
+		assertEquals(decrypt(to, from.address, encrypt(from, to.address, id, 'hi'), id)?.text, 'hi');
+	}
+});
+
+Deno.test('the biggest ordinary group message fits: 4000 characters, reply, mentions, photo and name', () => {
+	fresh();
+	const { from: a, to: b } = negotiate();
+	const att = { blob: 'a'.repeat(32), key: 'b'.repeat(64), nonce: 'c'.repeat(48), hash: 'd'.repeat(64), mime: 'image/webp', size: 9_000_000, w: 2048, h: 2048, thumb: 'data:image/webp;base64,' + 'A'.repeat(3970) };
+	const g = {
+		gid: 'a'.repeat(32), epoch: 999, t: 'msg', id: 'b'.repeat(32), text: '\u20ac'.repeat(MAX_TEXT), att,
+		reply: { id: randomId(), from: A.address, text: '\u{1F600}'.repeat(120) }, mentions: Array(4).fill(A.address), name: '\u20ac'.repeat(40)
+	};
+	const body = encryptGroup(a, b.address, randomId(), { g });
+	assert(body.length <= MAX_BODY, String(body.length));
 });
 
 // ── Review fixes, round 2 ────────────────────────────────────────────────────────────────

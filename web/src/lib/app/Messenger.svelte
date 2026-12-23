@@ -71,6 +71,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		isAddress,
 		randomId,
 		safetyNumber,
+		textFits,
+		TooLargeError,
 		type Identity,
 		type Reply
 	} from '../crypto';
@@ -81,6 +83,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		cleanDeleteItems,
 		cleanDevices,
 		cleanMessage,
+		cleanName,
 		cleanProfile,
 		deriveLink,
 		formatLinkCode,
@@ -2725,6 +2728,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			try {
 				transmit(me, peer, m);
 			} catch (e) {
+				if (e instanceof TooLargeError) {
+					failed.push({ peer, m });
+					notice = t('n_too_large');
+					continue;
+				}
 				// One message that cannot be sealed must not stop the others: it backs off like an unanswered one.
 				console.error(e);
 				retryTrack.set(m.id, afterSend(retryTrack.get(m.id), now));
@@ -2804,6 +2812,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		}
 		if (text.length > MAX_TEXT) {
 			notice = t('n_too_long', { max: MAX_TEXT });
+			return;
+		}
+		if (!textFits(text)) {
+			notice = t('n_too_large');
 			return;
 		}
 		if (text === message.text) return cancelEdit();
@@ -2976,6 +2988,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			notice = t('n_too_long', { max: MAX_TEXT });
 			return;
 		}
+		if (!textFits(text)) {
+			notice = t('n_too_large');
+			return;
+		}
 		const peer = active;
 		previewSending = true;
 		let preview: Preview | undefined;
@@ -3028,6 +3044,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				continue;
 			}
 			const caption = draft.trim().slice(0, MAX_TEXT);
+			if (!textFits(caption)) {
+				notice = t('n_too_large');
+				return;
+			}
 			const reply = replyTo ?? undefined;
 			draft = '';
 			replyTo = null;
@@ -3155,7 +3175,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		// Adding someone who already wrote to me accepts the request.
 		if (waiting?.request) acceptRequest(address, false);
 		else if (!waiting) {
-			const typed = newName.trim();
+			const typed = cleanName(newName);
 			const contact: Contact = {
 				address,
 				name: typed || t('name_contact') + ' ' + address.slice(0, 6),
@@ -3678,6 +3698,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			}
 			const mine = gTimeline.find((m) => m.mine && m.id === edit.id);
 			if (!mine || text === mine.text) return cancelEdit();
+			if (!textFits(text)) {
+				notice = t('n_too_large');
+				return;
+			}
 			if (await gc.engine.sendEdit(gid, edit.id, text)) {
 				editing = null;
 				draft = '';
@@ -3688,6 +3712,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (!text) return;
 		if (text.length > MAX_TEXT) {
 			notice = t('n_too_long', { max: MAX_TEXT });
+			return;
+		}
+		if (!textFits(text)) {
+			notice = t('n_too_large');
 			return;
 		}
 		const reply = replyTo ?? undefined;

@@ -141,7 +141,9 @@ true of v0, which has no protection at all).
 **Size.** The relay refuses bodies over 24000 characters. v1 adds about 130 bytes of plaintext fields. When a message
 would not fit, optional extras are dropped in this order: the old-client copy of an attachment caption (`text` carries the
 placeholder only; the real caption stays in `cap`), the link-preview image, the link preview. `crypto.test.ts` checks the
-worst case.
+worst case. All ordinary text up to 4000 characters fits. Text that does not (thousands of control characters, 6 bytes each
+in JSON) is refused by the client before it is sealed: past 32 KiB the relay would not answer `too_large` but close the
+connection.
 
 **What Phase 0 does not give.** Still one static key per pair for life: no forward secrecy, no post-compromise
 security, no post-quantum protection (recorded traffic can be decrypted later if a secret key or a quantum computer

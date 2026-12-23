@@ -3,7 +3,7 @@
 // runs in the app and in tests with real relay clients and no browser. See docs/PROTOCOL.md, "Groups (v1)".
 import type { Att } from './attach';
 import { cleanAtt } from './attach';
-import { cleanReply, editTime, encryptGroup, encryptGroupLive, isAddress, MAX_TEXT, randomId, type Identity, type Plain, type Reply } from './crypto';
+import { cleanReply, editTime, encryptGroup, encryptGroupLive, isAddress, MAX_TEXT, randomId, textFits, TooLargeError, type Identity, type Plain, type Reply } from './crypto';
 import { cleanGroupMessage, cleanGroupName, MAX_GONE, cleanMentions, cleanMsgIds, cleanRecord, GroupError, isGid, isMsgId, judgeState, newState, photoSysId, renamed, signState, sysId, systemLines, transferred, unbanned, wireId, withMember, withoutMember, type GroupMessage, type GroupRecord, type GroupState, type GroupSync, type SysLine } from './groups';
 import type { GroupStore, OutItem } from './group-store';
 import { afterSend, HOLD_MS, plan, type Track } from './outbox';
@@ -176,7 +176,14 @@ export class GroupEngine {
 	}
 
 	private attempt(item: OutItem, now: number): boolean {
-		const body = encryptGroup(this.d.me, item.to, item.wid, item.payload, item.pow);
+		let body: string;
+		try {
+			body = encryptGroup(this.d.me, item.to, item.wid, item.payload, item.pow);
+		} catch (e) {
+			if (!(e instanceof TooLargeError)) throw e;
+			void this.fail(item); // the relay would refuse it every time; the others go on
+			return true;
+		}
 		const p = item.payload as { group?: { op?: string }; g?: { t?: string } };
 		const notifyWorthy = p.g?.t === 'msg' || p.group?.op === 'invite';
 		const ok = this.d.transport.send(item.to, item.wid, body, !notifyWorthy);
@@ -421,6 +428,7 @@ export class GroupEngine {
 			const rec = this.activeOrThrow(gid);
 			const text = input.text.slice(0, MAX_TEXT);
 			if (!text.trim() && !input.att) throw new GroupError('bad_message');
+			if (!textFits(text)) throw new GroupError('too_large');
 			const att = input.att ? cleanAtt(input.att, true) : null;
 			if (input.att && !att) throw new GroupError('bad_message');
 			const reply = input.reply ? cleanReply(input.reply) : null;
@@ -452,6 +460,7 @@ export class GroupEngine {
 			const m = await this.d.store.getMessage(gid, id);
 			const clean = text.trim().slice(0, MAX_TEXT);
 			if (!m || !m.mine || !clean) return false;
+			if (!textFits(clean)) throw new GroupError('too_large');
 			const ts = this.now();
 			m.text = clean;
 			m.edited = ts;

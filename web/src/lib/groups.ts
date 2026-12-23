@@ -145,6 +145,7 @@ export type GroupErrorCode =
 	| 'not_member'
 	| 'already_member'
 	| 'bad_name'
+	| 'too_large'
 	| 'bad_address'
 	| 'not_active'
 	| 'transfer_first'
