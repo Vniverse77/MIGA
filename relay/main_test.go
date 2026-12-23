@@ -21,6 +21,7 @@ import (
 type tc struct {
 	c    *websocket.Conn
 	addr string
+	priv ed25519.PrivateKey
 }
 
 func testServer(t *testing.T) (*server, string) {
@@ -34,7 +35,7 @@ func testServer(t *testing.T) (*server, string) {
 	if err := createSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	s := &server{db: db, clients: map[string]map[*websocket.Conn]struct{}{}, watchers: map[string]map[*websocket.Conn]string{}}
+	s := &server{db: db, clients: map[string]map[*peer]struct{}{}, watchers: map[string]map[*peer]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", s.handleWS)
 	ts := httptest.NewServer(mux)
@@ -44,6 +45,12 @@ func testServer(t *testing.T) (*server, string) {
 
 func dial(t *testing.T, url string) *tc {
 	t.Helper()
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	return dialAs(t, url, priv)
+}
+
+func dialAs(t *testing.T, url string, priv ed25519.PrivateKey) *tc {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	c, _, err := websocket.Dial(ctx, url, nil)
@@ -51,7 +58,7 @@ func dial(t *testing.T, url string) *tc {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.CloseNow() })
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	pub := priv.Public().(ed25519.PublicKey)
 	var ch frame
 	if err := wsjson.Read(ctx, c, &ch); err != nil {
 		t.Fatal(err)
@@ -63,7 +70,7 @@ func dial(t *testing.T, url string) *tc {
 	if err := wsjson.Read(ctx, c, &r); err != nil || r.T != "ready" {
 		t.Fatalf("ready: %v %v", err, r)
 	}
-	return &tc{c, addr}
+	return &tc{c, addr, priv}
 }
 
 func (x *tc) write(t *testing.T, f frame) {
@@ -455,7 +462,7 @@ func TestSchemaUpgradeKeepsOldQueueQuiet(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if w := (&server{db: db}).pendingWakes("r"); len(w) != 0 {
+	if w := (&server{db: db}).pendingWakes("r", 0); len(w) != 0 {
 		t.Fatalf("old rows must stay quiet, got %v", w)
 	}
 }

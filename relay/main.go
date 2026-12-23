@@ -70,8 +70,8 @@ type server struct {
 	g       *guard // per-IP and global limits; nil allows everything
 
 	mu       sync.RWMutex
-	clients  map[string]map[*websocket.Conn]struct{}
-	watchers map[string]map[*websocket.Conn]string // conn -> token_hash
+	clients  map[string]map[*peer]struct{}
+	watchers map[string]map[*peer]string // connection -> token_hash
 }
 
 func main() {
@@ -96,8 +96,8 @@ func main() {
 
 	s := &server{
 		db:       db,
-		clients:  map[string]map[*websocket.Conn]struct{}{},
-		watchers: map[string]map[*websocket.Conn]string{},
+		clients:  map[string]map[*peer]struct{}{},
+		watchers: map[string]map[*peer]string{},
 	}
 	if o := os.Getenv("MIGA_ORIGINS"); o != "" {
 		s.origins = strings.Split(o, ",")
@@ -300,16 +300,16 @@ func (s *server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	me := a.Pub
 
-	s.register(me, c)
-	defer s.unregister(me, c)
 	if send(c, frame{T: "ready"}) != nil {
 		return
 	}
-	for _, m := range s.pending(me) {
-		if send(c, m) != nil {
-			return
-		}
-	}
+	// From here on only p.run writes to the connection: first what waited, then what arrives.
+	p := newPeer(c, func(since int64) []frame { return s.pending(me, since) })
+	s.register(me, p)
+	defer s.unregister(me, p)
+	stop := make(chan struct{})
+	defer close(stop)
+	go p.run(stop)
 
 	ip := ""
 	if s.g != nil {
@@ -318,34 +318,34 @@ func (s *server) handleWS(w http.ResponseWriter, r *http.Request) {
 	ipOK := func() bool { return s.g == nil || s.g.msgRate.allow(ip, time.Now()) }
 	windowStart, sent := time.Now(), 0
 	ephStart, ephSent := time.Now(), 0
-	for {
+	for ok := true; ok; {
 		var f frame
 		if read(ctx, c, &f, idleTimeout) != nil {
 			return
 		}
 		switch f.T {
 		case "ping":
-			send(c, frame{T: "pong"})
+			ok = p.answer(frame{T: "pong"})
 		case "ack":
 			if isAddr(f.From) && idPattern.MatchString(f.ID) {
 				s.db.Exec(`DELETE FROM messages WHERE rcpt=? AND sender=? AND id=?`, me, f.From, f.ID)
 			}
 		case "watch_reg":
 			if !watchPattern.MatchString(f.Token) {
-				send(c, frame{T: "error", Err: "bad_frame"})
+				ok = p.answer(frame{T: "error", Err: "bad_frame"})
 				continue
 			}
 			if err := s.registerWatchToken(me, f.Token); err != nil {
 				log.Printf("watch_reg: %v", err)
-				send(c, frame{T: "error", Err: "bad_frame"})
+				ok = p.answer(frame{T: "error", Err: "bad_frame"})
 				continue
 			}
-			send(c, frame{T: "watch_ok"})
+			ok = p.answer(frame{T: "watch_ok"})
 		case "watch_del":
 			if watchPattern.MatchString(f.Token) {
 				s.deleteWatchToken(me, f.Token)
 			}
-			send(c, frame{T: "watch_ok"})
+			ok = p.answer(frame{T: "watch_ok"})
 		case "unsend":
 			if now := time.Now(); now.Sub(windowStart) > rateWindow {
 				windowStart, sent = now, 0
@@ -353,11 +353,11 @@ func (s *server) handleWS(w http.ResponseWriter, r *http.Request) {
 			sent++
 			switch {
 			case sent > rateLimit || !ipOK():
-				send(c, frame{T: "error", Err: "rate_limited", ID: f.ID})
+				ok = p.answer(frame{T: "error", Err: "rate_limited", ID: f.ID})
 			case !isAddr(f.To) || !idPattern.MatchString(f.ID):
-				send(c, frame{T: "error", Err: "bad_frame", ID: f.ID})
+				ok = p.answer(frame{T: "error", Err: "bad_frame", ID: f.ID})
 			default:
-				s.unsend(c, me, f)
+				ok = s.unsend(p, me, f)
 			}
 		case "send":
 			if f.Eph {
@@ -377,22 +377,22 @@ func (s *server) handleWS(w http.ResponseWriter, r *http.Request) {
 			sent++
 			switch {
 			case sent > rateLimit || !ipOK():
-				send(c, frame{T: "error", Err: "rate_limited", ID: f.ID})
+				ok = p.answer(frame{T: "error", Err: "rate_limited", ID: f.ID})
 			case !isAddr(f.To) || !idPattern.MatchString(f.ID) || f.Body == "":
-				send(c, frame{T: "error", Err: "bad_frame", ID: f.ID})
+				ok = p.answer(frame{T: "error", Err: "bad_frame", ID: f.ID})
 			case len(f.Body) > maxBody:
-				send(c, frame{T: "error", Err: "too_large", ID: f.ID})
+				ok = p.answer(frame{T: "error", Err: "too_large", ID: f.ID})
 			default:
-				s.accept(c, me, ip, f)
+				ok = s.accept(p, me, ip, f)
 			}
 		default:
-			send(c, frame{T: "error", Err: "bad_frame"})
+			ok = p.answer(frame{T: "error", Err: "bad_frame"})
 		}
 	}
 }
 
-// accept stores a message and pushes it to the recipient if online.
-func (s *server) accept(c *websocket.Conn, from, ip string, f frame) {
+// accept stores a message and pushes it to the recipient if online. False: the sender's connection is over.
+func (s *server) accept(p *peer, from, ip string, f frame) bool {
 	lim := defaultLimits()
 	if s.g != nil {
 		lim = s.g.l
@@ -403,22 +403,19 @@ func (s *server) accept(c *websocket.Conn, from, ip string, f frame) {
 	var queuedBytes int64
 	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(LENGTH(body)),0) FROM messages WHERE rcpt=?`, f.To).Scan(&queued, &queuedBytes); err != nil {
 		log.Printf("count queue: %v", err)
-		return
+		return true
 	}
 	if queued >= lim.QueueMsgs || queuedBytes+int64(len(f.Body)) > lim.QueueBytes {
-		send(c, frame{T: "error", Err: "queue_full", ID: f.ID})
-		return
+		return p.answer(frame{T: "error", Err: "queue_full", ID: f.ID})
 	}
 	if s.g != nil {
 		if s.g.queueTotal.Load()+int64(len(f.Body)) > lim.QueueTotalBytes {
-			send(c, frame{T: "error", Err: "queue_full", ID: f.ID})
-			return
+			return p.answer(frame{T: "error", Err: "queue_full", ID: f.ID})
 		}
 		// A message to a recipient who has nothing queued and is not online is the cheap way to
 		// create junk queues for addresses nobody owns: budget it per IP.
 		if queued == 0 && !s.online(f.To) && !s.g.newRcpt.allow(ip, time.Now()) {
-			send(c, frame{T: "error", Err: "rate_limited", ID: f.ID})
-			return
+			return p.answer(frame{T: "error", Err: "rate_limited", ID: f.ID})
 		}
 	}
 	ts := time.Now().UnixMilli()
@@ -426,11 +423,11 @@ func (s *server) accept(c *websocket.Conn, from, ip string, f frame) {
 		f.To, from, f.ID, f.Body, ts, f.Silent)
 	if err != nil {
 		log.Printf("store message: %v", err)
-		return
+		return true
 	}
-	send(c, frame{T: "sent", ID: f.ID})
+	sent := frame{T: "sent", ID: f.ID}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return // duplicate id from a client retry; already stored and pushed
+		return p.answer(sent) // duplicate id from a client retry; already stored and pushed
 	}
 	if s.g != nil {
 		s.g.queueTotal.Add(int64(len(f.Body)))
@@ -440,14 +437,15 @@ func (s *server) accept(c *websocket.Conn, from, ip string, f frame) {
 	wake := frame{T: "wake", From: from, ID: f.ID, TS: ts}
 	s.mu.RLock()
 	for rc := range s.clients[f.To] {
-		go send(rc, out)
+		rc.push(out)
 	}
 	if !f.Silent {
 		for wc := range s.watchers[f.To] {
-			go send(wc, wake)
+			wc.push(wake)
 		}
 	}
 	s.mu.RUnlock()
+	return p.answer(sent) // last: a sender that is slow to read must not delay the delivery
 }
 
 // forwardEphemeral pushes a frame to the recipient's connected devices and forgets it.
@@ -456,25 +454,27 @@ func (s *server) forwardEphemeral(from string, f frame) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for rc := range s.clients[f.To] {
-		go send(rc, out)
+		rc.pushLive(out)
 	}
 }
 
 // unsend deletes a message that is still queued. Only its original sender can do that:
 // the sender comes from the authenticated connection, never from the frame.
-func (s *server) unsend(c *websocket.Conn, from string, f frame) {
+func (s *server) unsend(p *peer, from string, f frame) bool {
 	res, err := s.db.Exec(`DELETE FROM messages WHERE rcpt=? AND sender=? AND id=?`, f.To, from, f.ID)
 	if err != nil {
 		log.Printf("unsend: %v", err)
-		return
+		return true
 	}
 	n, _ := res.RowsAffected()
 	found := n > 0
-	send(c, frame{T: "unsent", ID: f.ID, Found: &found})
+	return p.answer(frame{T: "unsent", ID: f.ID, Found: &found})
 }
 
-func (s *server) pending(rcpt string) []frame {
-	rows, err := s.db.Query(`SELECT sender, id, body, ts FROM messages WHERE rcpt=? ORDER BY ts`, rcpt)
+// pending returns the waiting messages with ts >= since in the order they were accepted (rowid breaks ties
+// within one millisecond).
+func (s *server) pending(rcpt string, since int64) []frame {
+	rows, err := s.db.Query(`SELECT sender, id, body, ts FROM messages WHERE rcpt=? AND ts>=? ORDER BY ts, rowid`, rcpt, since)
 	if err != nil {
 		log.Printf("load queue: %v", err)
 		return nil
@@ -490,13 +490,13 @@ func (s *server) pending(rcpt string) []frame {
 	return out
 }
 
-func (s *server) register(addr string, c *websocket.Conn) {
+func (s *server) register(addr string, p *peer) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.clients[addr] == nil {
-		s.clients[addr] = map[*websocket.Conn]struct{}{}
+		s.clients[addr] = map[*peer]struct{}{}
 	}
-	s.clients[addr][c] = struct{}{}
+	s.clients[addr][p] = struct{}{}
 }
 
 // createSchema creates the tables and adds what older databases lack.
@@ -526,10 +526,10 @@ func createSchema(db *sql.DB) error {
 	return err
 }
 
-func (s *server) unregister(addr string, c *websocket.Conn) {
+func (s *server) unregister(addr string, p *peer) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.clients[addr], c)
+	delete(s.clients[addr], p)
 	if len(s.clients[addr]) == 0 {
 		delete(s.clients, addr)
 	}
@@ -560,7 +560,7 @@ func (s *server) deleteWatchToken(rcpt, tok string) {
 	h := hashWatchToken(tok)
 	_, _ = s.db.Exec(`DELETE FROM watch_tokens WHERE rcpt=? AND token_hash=?`, rcpt, h)
 	s.mu.RLock()
-	var drop []*websocket.Conn
+	var drop []*peer
 	for wc, wh := range s.watchers[rcpt] {
 		if wh == h {
 			drop = append(drop, wc)
@@ -568,7 +568,7 @@ func (s *server) deleteWatchToken(rcpt, tok string) {
 	}
 	s.mu.RUnlock()
 	for _, wc := range drop {
-		go wc.Close(websocket.StatusNormalClosure, "revoked")
+		go wc.c.Close(websocket.StatusNormalClosure, "revoked")
 	}
 }
 
@@ -586,27 +586,27 @@ func (s *server) checkWatchToken(rcpt, tok string) (string, bool) {
 	return h, true
 }
 
-func (s *server) registerWatcher(addr string, c *websocket.Conn, tokenHash string) {
+func (s *server) registerWatcher(addr string, p *peer, tokenHash string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.watchers[addr] == nil {
-		s.watchers[addr] = map[*websocket.Conn]string{}
+		s.watchers[addr] = map[*peer]string{}
 	}
-	s.watchers[addr][c] = tokenHash
+	s.watchers[addr][p] = tokenHash
 }
 
-func (s *server) unregisterWatcher(addr string, c *websocket.Conn) {
+func (s *server) unregisterWatcher(addr string, p *peer) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.watchers[addr], c)
+	delete(s.watchers[addr], p)
 	if len(s.watchers[addr]) == 0 {
 		delete(s.watchers, addr)
 	}
 }
 
 // pendingWakes returns a wake for the newest waiting message of each sender, oldest first.
-func (s *server) pendingWakes(rcpt string) []frame {
-	rows, err := s.db.Query(`SELECT sender, id, MAX(ts) AS t FROM messages WHERE rcpt=? AND silent=0 GROUP BY sender ORDER BY t DESC LIMIT ?`, rcpt, maxPendingWakes)
+func (s *server) pendingWakes(rcpt string, since int64) []frame {
+	rows, err := s.db.Query(`SELECT sender, id, MAX(ts) AS t FROM messages WHERE rcpt=? AND silent=0 AND ts>=? GROUP BY sender ORDER BY t DESC LIMIT ?`, rcpt, since, maxPendingWakes)
 	if err != nil {
 		log.Printf("pending wakes: %v", err)
 		return nil
@@ -635,17 +635,16 @@ func (s *server) handleWatch(ctx context.Context, c *websocket.Conn, a frame) {
 		c.Close(websocket.StatusPolicyViolation, "bad watch token")
 		return
 	}
-	s.registerWatcher(addr, c, tokHash)
-	defer s.unregisterWatcher(addr, c)
 	if send(c, frame{T: "watch_ok"}) != nil {
 		return
 	}
-	// What came in while the watcher was away (no signal, service restart) must not stay unannounced.
-	for _, w := range s.pendingWakes(addr) {
-		if send(c, w) != nil {
-			return
-		}
-	}
+	// What came in while the watcher was away (no signal, service restart) must not stay unannounced: p.run starts with it.
+	p := newPeer(c, func(since int64) []frame { return s.pendingWakes(addr, since) })
+	s.registerWatcher(addr, p, tokHash)
+	defer s.unregisterWatcher(addr, p)
+	stop := make(chan struct{})
+	defer close(stop)
+	go p.run(stop)
 	for {
 		var f frame
 		if read(ctx, c, &f, idleTimeout) != nil {
@@ -653,11 +652,13 @@ func (s *server) handleWatch(ctx context.Context, c *websocket.Conn, a frame) {
 		}
 		switch f.T {
 		case "ping":
-			if send(c, frame{T: "pong"}) != nil {
+			if !p.answer(frame{T: "pong"}) {
 				return
 			}
 		default:
-			send(c, frame{T: "error", Err: "read_only"})
+			if !p.answer(frame{T: "error", Err: "read_only"}) {
+				return
+			}
 		}
 	}
 }
