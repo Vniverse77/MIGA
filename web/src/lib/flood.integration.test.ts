@@ -1,13 +1,54 @@
 // A flood on the real Go relay, sent the way Messenger does it: `plan` and the relay client's pacer, once a second and
 // right away for a new message. Takes about a minute. Run: deno test --no-check --allow-all src/lib/flood.integration.test.ts
+//
+// Duplicates are part of the protocol, for two reasons:
+//  - resent: the connection ended after the relay took a message but before the sender read `sent`. The sender offers it
+//    again under the same id. If the receiver has acknowledged the first copy by then, the relay no longer knows the id
+//    and delivers it a second time, with a NEW, later time.
+//  - re-read: the relay reads waiting messages from its database (after a connect, or when a receiver was slow) and one of
+//    them was queued at the same moment. Same id, same time.
+// The receiver drops both by id and keeps the first copy with its time (`mergeMessages`, what Messenger stores with).
+// `judge` accepts nothing else: a lost, unknown, reordered or unexplained message is an error.
 import { newIdentity, randomId } from './crypto.ts';
 import { afterSend, HOLD_MS, plan, type Track } from './outbox.ts';
-import { RelayClient } from './relay.ts';
+import { RelayClient, type Incoming } from './relay.ts';
 import { Harness, connect, sleep } from './relay-harness.test.ts';
+import type { Message } from './storage.ts';
+
+(globalThis as Record<string, unknown>).__MIGA_TARGET__ = 'web'; // a build-time constant of the app
+const { mergeMessages } = await import('./devices.ts');
 
 type M = { id: string; state: string; ts: number };
 
-/** The sending half of Messenger.svelte without the UI. `list` survives a restart, everything else is memory. */
+/** What the receiver's chat holds after `got`, and what is wrong with it. `sends`: how often each id was put on the wire. */
+function judge(want: string[], got: Incoming[], sends: ReadonlyMap<string, number>) {
+	const chat: Message[] = [];
+	const first: string[] = [];
+	const errors: string[] = [];
+	let [resent, reread] = [0, 0];
+	for (const m of got) {
+		const have = chat.find((x) => x.id === m.id);
+		const ts = have?.ts;
+		const added = mergeMessages(chat, [{ id: m.id, mine: false, text: m.body, ts: m.ts, state: 'received' }]);
+		if (added !== !have) errors.push(`${m.id} was not dropped by its id`);
+		if (added) first.push(m.id);
+		else if (have!.ts !== ts) errors.push(`${m.id} lost its first time`);
+		else if (m.ts === ts) reread++;
+		else if (m.ts > ts! && (sends.get(m.id) ?? 0) > 1) resent++;
+		else errors.push(`duplicate without a reason: ${m.id} sent ${sends.get(m.id)}x, ${ts} then ${m.ts}`);
+	}
+	const breaks = (ids: string[]) => ids.filter((id, i) => i > 0 && want.indexOf(id) < want.indexOf(ids[i - 1])).length;
+	const shown = chat.map((m) => m.id);
+	const lost = want.filter((id) => !shown.includes(id)).length;
+	const unknown = shown.filter((id) => !want.includes(id)).length;
+	const orderBreaks = breaks(first) + breaks(shown);
+	if (lost) errors.push(`${lost} lost`);
+	if (unknown) errors.push(`${unknown} unknown`);
+	if (orderBreaks) errors.push(`${orderBreaks} order breaks: ` + got.map((m) => want.indexOf(m.id) + '@' + m.ts).join(' ').slice(0, 1500));
+	return { errors, lost, orderBreaks, resent, reread, chat };
+}
+
+/** The sending half of Messenger.svelte without the UI. `chats` and `sends` survive a restart, everything else is memory. */
 class Sender {
 	track = new Map<string, Track>();
 	held = new Map<string, number>();
@@ -15,7 +56,7 @@ class Sender {
 	client: RelayClient;
 	private timer: ReturnType<typeof setInterval>;
 
-	constructor(url: string, id: ReturnType<typeof newIdentity>, private chats: Map<string, M[]>) {
+	constructor(url: string, id: ReturnType<typeof newIdentity>, private chats: Map<string, M[]>, private sends: Map<string, number>) {
 		this.client = new RelayClient(url, id, {
 			onStatus: () => {},
 			onReady: () => {
@@ -42,7 +83,9 @@ class Sender {
 		const now = Date.now();
 		const lists = [...this.chats].filter(([p]) => !only || p === only);
 		for (const { peer, m } of plan(lists, this.track, this.held, now, this.client.isReady ? this.client.pacer.free(now) : 0).send) {
-			if (this.client.send(peer, m.id, 'x')) this.track.set(m.id, afterSend(this.track.get(m.id), now));
+			if (!this.client.send(peer, m.id, 'x')) continue;
+			this.track.set(m.id, afterSend(this.track.get(m.id), now));
+			this.sends.set(m.id, (this.sends.get(m.id) ?? 0) + 1);
 		}
 	}
 	write(peer: string): string {
@@ -60,10 +103,62 @@ class Sender {
 const until = async (cond: () => boolean, what: string, ms: number) => {
 	for (const t0 = performance.now(); !cond(); await sleep(20)) if (performance.now() - t0 > ms) throw new Error('timeout: ' + what);
 };
-const breaks = (want: string[], got: string[]) => {
-	const at = got.map((id) => want.indexOf(id));
-	return at.filter((n, i) => i > 0 && n < at[i - 1]).length;
-};
+
+Deno.test('the judge: explained duplicates pass; lost, swapped, unknown and unexplained messages do not', () => {
+	const msg = (id: string, ts: number): Incoming => ({ from: 'a', id, body: 'x', ts });
+	const [a, b, c] = [msg('a', 1), msg('b', 2), msg('c', 3)];
+	const want = ['a', 'b', 'c'];
+	const once = new Map([['a', 1], ['b', 1], ['c', 1]]);
+	const twice = new Map([...once, ['a', 2]]);
+	const ok = (got: Incoming[], sends = once) => judge(want, got, sends).errors.length === 0;
+	const cases: [string, boolean, boolean][] = [
+		['in order', ok([a, b, c]), true],
+		['re-read, same time', ok([a, b, a, b, c]), true],
+		['resent, later time', ok([a, b, msg('a', 9), c], twice), true],
+		['later copy, but sent once', ok([a, b, msg('a', 9), c]), false],
+		['copy with an earlier time', ok([msg('a', 2), b, a, c], twice), false],
+		['lost', ok([a, c]), false],
+		['swapped on arrival', ok([b, a, c]), false],
+		['swapped by time', ok([msg('a', 4), b, c]), false],
+		['unknown', ok([a, b, c, msg('d', 4)]), false]
+	];
+	for (const [name, is, should] of cases) if (is !== should) throw new Error(name);
+});
+
+Deno.test({
+	name: 'the answer "sent" is lost: the message is resent, arrives twice with a later time, and is dropped by its id',
+	sanitizeOps: false,
+	sanitizeResources: false,
+	async fn() {
+		const h = new Harness();
+		await h.init();
+		const [me, bob] = [newIdentity(), newIdentity()];
+		const b = connect(h, bob);
+		const sends = new Map<string, number>();
+		const chats = new Map<string, M[]>([[bob.address, []]]);
+		let s = new Sender(h.url, me, chats, sends);
+		try {
+			b.client.connect();
+			await Promise.all([b.waitReady(1), until(() => s.client.isReady, 'sender', 5000)]);
+			const want = [s.write(bob.address), s.write(bob.address)];
+			await until(() => b.got.length === 2, 'both', 5000);
+			await sleep(300); // the receiver's acknowledgement reaches the relay
+			s.stop();
+			chats.get(bob.address)![0].state = 'pending'; // closed before the first answer was read
+			s = new Sender(h.url, me, chats, sends);
+			await until(() => b.got.length === 3, 'the copy', 5000);
+			want.push(s.write(bob.address));
+			await until(() => b.got.length === 4, 'the next message', 5000);
+			const j = judge(want, b.got, sends);
+			console.log(`  resent ${j.resent}, times ${b.got.map((m) => m.ts - b.got[0].ts).join(' ')}`);
+			if (j.errors.length || j.resent !== 1 || j.chat.length !== 3) throw new Error(j.errors.join('; ') || 'no copy');
+		} finally {
+			s.stop();
+			b.client.close();
+			await h.dispose();
+		}
+	}
+});
 
 Deno.test({
 	name: '130 messages at once on the real relay, one more while they wait, another chat, and a restart in the middle',
@@ -77,7 +172,8 @@ Deno.test({
 		const b = connect(h, bob);
 		const c = connect(h, carol);
 		const chats = new Map<string, M[]>([[bob.address, []], [carol.address, []]]);
-		let s = new Sender(h.url, me, chats);
+		const sends = new Map<string, number>();
+		let s = new Sender(h.url, me, chats, sends);
 		try {
 			b.client.connect();
 			c.client.connect();
@@ -99,15 +195,20 @@ Deno.test({
 
 			let refused = s.refused;
 			s.stop(); // the app is closed with messages still pending, and opened again
-			s = new Sender(h.url, me, chats);
+			s = new Sender(h.url, me, chats, sends);
 			await until(() => new Set(b.got.map((m) => m.id)).size >= want.length, 'all messages', 80_000);
+			const last = (performance.now() - start) / 1000;
+			await sleep(1500); // a late copy or stray message counts too
 			refused += s.refused;
 
-			const got = [...new Set(b.got.map((m) => m.id))];
-			const byTime = [...new Set([...b.got].sort((x, y) => x.ts - y.ts).map((m) => m.id))]; // how the app shows them
-			console.log(`  last of 131 after ${((performance.now() - start) / 1000).toFixed(1)} s, refused ${refused}, order breaks ${breaks(want, got)}`);
+			const j = judge(want, b.got, sends);
+			const k = judge([first, other], c.got, sends);
+			console.log(
+				`  last of 131 after ${last.toFixed(1)} s, refused ${refused}, lost ${j.lost + k.lost}, order breaks ${j.orderBreaks + k.orderBreaks}, ` +
+					`copies dropped: ${j.resent + k.resent} resent, ${j.reread + k.reread} re-read`
+			);
 			if (refused) throw new Error(`${refused} refused`);
-			if (breaks(want, got) || breaks(want, byTime)) throw new Error('out of order: ' + [...b.got].sort((x, y) => x.ts - y.ts).map((m) => want.indexOf(m.id) + '@' + m.ts).join(' ').slice(0, 1500));
+			if (j.errors.length || k.errors.length) throw new Error([...j.errors, ...k.errors].join('; '));
 		} finally {
 			s.stop();
 			b.client.close();
