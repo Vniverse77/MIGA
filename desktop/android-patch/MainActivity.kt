@@ -194,6 +194,9 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     MigaService.ensureChannels(this)
+    ContextCompat.registerReceiver(
+      this, wakePage, android.content.IntentFilter(MigaWatchService.ACTION_WAKE_PAGE), ContextCompat.RECEIVER_NOT_EXPORTED
+    )
     routeTap(intent)
     applyBackground()
     window.setBackgroundDrawable(backdrop)
@@ -209,17 +212,50 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  // Chromium freezes a page 60 seconds after it was hidden: no timers, no network, the relay connection dies. When the
+  // watcher hears of a message, the page is shown to Chromium (not to the user) for a moment, so that it connects, takes
+  // the message and applies mute, block and the notification setting. `__migaBackground` tells the page that nobody is
+  // looking: no read receipts, and notifications as usual (platform/front.ts).
+  private var front = false
+  private var pausedAt = 0L
+  private val main = android.os.Handler(android.os.Looper.getMainLooper())
+  private val sleepAgain = Runnable {
+    if (!front) web?.let {
+      it.onPause()
+      it.dispatchWindowVisibilityChanged(android.view.View.GONE)
+      pausedAt = android.os.SystemClock.elapsedRealtime()
+    }
+  }
+  private val wakePage = object : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+      val w = web ?: return
+      if (front || android.os.SystemClock.elapsedRealtime() - pausedAt < PAGE_AWAKE_MS) return
+      w.onResume()
+      w.dispatchWindowVisibilityChanged(android.view.View.VISIBLE)
+      main.removeCallbacks(sleepAgain)
+      main.postDelayed(sleepAgain, PAGE_WAKE_MS)
+    }
+  }
+
   override fun onResume() {
     super.onResume()
+    front = true
+    main.removeCallbacks(sleepAgain)
+    web?.evaluateJavascript("window.__migaBackground=false;document.dispatchEvent(new Event('visibilitychange'))", null)
     tellWatcher(MigaWatchService.ACTION_UI_FOREGROUND)
   }
 
   override fun onPause() {
+    front = false
+    pausedAt = android.os.SystemClock.elapsedRealtime()
+    web?.evaluateJavascript("window.__migaBackground=true", null)
     tellWatcher(MigaWatchService.ACTION_UI_BACKGROUND)
     super.onPause()
   }
 
   override fun onDestroy() {
+    main.removeCallbacks(sleepAgain)
+    unregisterReceiver(wakePage)
     tellWatcher(MigaWatchService.ACTION_UI_DESTROYED)
     super.onDestroy()
   }
@@ -623,5 +659,10 @@ class MainActivity : TauriActivity() {
       pendingTapTag = null
       return tag
     }
+  }
+
+  private companion object {
+    const val PAGE_AWAKE_MS = 55_000L // Chromium freezes a hidden page after 60 s
+    const val PAGE_WAKE_MS = 8_000L // long enough to connect and store; the watcher waits 6 s
   }
 }

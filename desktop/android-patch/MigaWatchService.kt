@@ -281,7 +281,10 @@ class MigaWatchService : Service() {
     // The relay repeats waiting messages on every reconnect; what was announced once stays announced.
     if (ts <= watchPrefs().getLong("lastTs", 0L)) return
     if (isHandledOrNotified(id) || isQuiet(from)) return
-    // The page normally takes the message itself and says so (markHandled). If it does not, say it here.
+    // The page normally takes the message itself and says so (markHandled). If it does not, say it here. After a minute
+    // in the background the page is frozen and would miss it, so it is woken first: only the page knows whether the
+    // message belongs to a muted group, and only it can show a name.
+    if (uiState == UiState.BACKGROUND) sendBroadcast(Intent(ACTION_WAKE_PAGE).setPackage(packageName))
     val grace = when (uiState) {
       UiState.FOREGROUND -> FOREGROUND_GRACE_MS
       UiState.BACKGROUND -> BACKGROUND_GRACE_MS
@@ -362,6 +365,7 @@ class MigaWatchService : Service() {
     const val ACTION_CONFIGURE = "com.vniverse77.miga.CONFIGURE_WATCH"
     const val ACTION_CLEAR = "com.vniverse77.miga.CLEAR_WATCH"
     const val ACTION_HANDLED = "com.vniverse77.miga.HANDLED"
+    const val ACTION_WAKE_PAGE = "com.vniverse77.miga.WAKE_PAGE"
     const val ACTION_UI_FOREGROUND = "com.vniverse77.miga.UI_FOREGROUND"
     const val ACTION_UI_BACKGROUND = "com.vniverse77.miga.UI_BACKGROUND"
     const val ACTION_UI_DESTROYED = "com.vniverse77.miga.UI_DESTROYED"
@@ -376,7 +380,7 @@ class MigaWatchService : Service() {
     private const val MIN_BACKOFF_MS = 2_000L
     private const val MAX_BACKOFF_MS = 60_000L
     private const val JSON_PING_MS = 30_000L
-    private const val BACKGROUND_GRACE_MS = 2_500L
+    private const val BACKGROUND_GRACE_MS = 6_000L
     private const val FOREGROUND_GRACE_MS = 6_000L
     private const val MAX_IDS = 500
   }

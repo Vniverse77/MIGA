@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { platform } from '../platform';
-	import { inFront } from '../platform/front';
+	import { inFront, pageShown } from '../platform/front';
 	import { clipboardAvailable, copyText, imagesFrom, nativeImage } from '../clipboard';
 import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './ConfirmDialog.svelte';
 	import BackupDialog from './BackupDialog.svelte';
@@ -260,7 +260,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let notifyMode = $state<NotifyMode>('name');
 	let notifyPerm = $state<NotifyPermission>('unsupported');
 	let bannerDismissed = $state(true);
-	/** document.visibilityState === 'visible'; read receipts are only sent while the chat can be seen. */
+	/** The page can be seen (`pageShown`); read receipts are only sent while the chat can be seen. */
 	let visible = $state(true);
 	let active = $state<string | null>(null);
 	let view = $state<'chat' | 'settings' | 'new' | 'verify' | 'requests'>('chat');
@@ -986,7 +986,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		});
 		baseTitle = document.title || 'MIGA';
 		const onVisible = () => {
-			visible = document.visibilityState === 'visible';
+			visible = pageShown();
 			if (visible) void refreshPermission();
 		};
 		onVisible();
