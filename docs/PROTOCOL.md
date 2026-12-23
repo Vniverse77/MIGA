@@ -236,7 +236,8 @@ Rules enforced by the relay:
   is read from there later, so a message can be delivered twice, but never late behind a newer one.
 
 Clients stay under the `send` limit by themselves (`web/src/lib/outbox.ts`): at most 26 messages in 11 seconds, a few
-more frames for receipts, edits and deletes. Within a chat the oldest unsent message goes first, and chats take turns.
+more frames for receipts, edits and deletes. Within a chat the oldest unsent message goes first and the next one follows the
+relay's answer (`sent`), so nothing can overtake a message the relay refuses. Chats take turns.
 A message the relay still refuses stays pending; after `queue_full` that chat rests for 30 seconds.
 
 Clients must de-duplicate deliveries by `(from, id)`: a message is re-sent on every

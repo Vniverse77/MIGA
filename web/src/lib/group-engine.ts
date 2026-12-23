@@ -181,7 +181,8 @@ export class GroupEngine {
 			body = encryptGroup(this.d.me, item.to, item.wid, item.payload, item.pow);
 		} catch (e) {
 			if (!(e instanceof TooLargeError)) throw e;
-			void this.fail(item); // the relay would refuse it every time; the others go on
+			void this.fail(item); // the relay would refuse it every time; the next one goes on
+			this.pump(now, item);
 			return true;
 		}
 		const p = item.payload as { group?: { op?: string }; g?: { t?: string } };
@@ -230,6 +231,7 @@ export class GroupEngine {
 			if (!item) return null;
 			this.out.delete(wid);
 			this.track.delete(wid);
+			this.pump(this.now(), item); // the next one for this member
 			await this.d.store.deleteOut(wid);
 			if (!item.mid) return null;
 			const m = await this.d.store.getMessage(item.gid, item.mid);

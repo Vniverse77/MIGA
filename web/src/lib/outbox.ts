@@ -5,8 +5,8 @@
 // receiver drop duplicates. After 24 h without an answer it becomes `failed` and the person decides.
 //
 // Pace and order: the relay refuses more than 30 frames in 10 s on one connection. `Pacer` stays under that, and
-// `plan` decides what goes next: within a chat the oldest unsent message first, between chats one each in turn.
-// Below the limit nothing waits, so a single message leaves at once.
+// `plan` decides what goes next: within a chat the oldest message first and the next one only after the relay's answer, so
+// that nothing overtakes a refused message; between chats one each. A single message leaves at once.
 
 export const RETRY_STEPS_MS = [2_000, 5_000, 15_000, 30_000] as const;
 export const RETRY_REPEAT_MS = 60_000;
@@ -43,6 +43,8 @@ export const PACE_MESSAGES = 26;
 export const PACE_RECEIPTS = 29;
 /** ... but at most this many of them, so that answering a flood leaves room for my own messages. The rest is batched. */
 export const MAX_RECEIPTS = 12;
+/** Frames nobody waits for (my new photo for every contact) stop here, so that chatting goes on meanwhile. */
+export const PACE_BULK = 13;
 /** The relay counts 10 s. The extra second covers frames that travel slowly and arrive closer together than they left. */
 export const PACE_WINDOW_MS = 11_000;
 /** A chat whose message was refused (its queue at the relay is full, say) rests this long; other chats go on. */
@@ -90,12 +92,33 @@ export class Pacer {
 	}
 }
 
+/**
+ * Control frames: edits, deletes, photos, capability pings. They have no retry, so one the relay refuses would be lost. They
+ * leave at once while the relay takes them; what is over its limit waits here and leaves in order as soon as there is room.
+ */
+export class Controls {
+	private waiting: (() => void)[] = [];
+	/** `free`: how many frames the relay takes now, 0 while offline. */
+	constructor(private free: () => number) {}
+
+	run(send: () => void): void {
+		this.waiting.push(send);
+		this.flush();
+	}
+	flush(): void {
+		while (this.waiting.length && this.free() > 0) this.waiting.shift()!();
+	}
+}
+
 export type Planned<M> = { peer: string; m: M };
 
 /**
- * What to send now, at most `free` messages. `chats`: messages oldest first. A message without a track was not sent on
- * this connection yet; those go first, one chat after the other, and never before an older one of the same chat.
- * What is left goes to messages whose answer is overdue. Chats in `held` rest until the given time. `failed` is over 24 h old.
+ * What to send now: at most one message per chat, at most `free` in all. `chats`: messages oldest first. The caller asks
+ * again for a chat when the relay answered `sent`.
+ *
+ * A message on its way keeps the newer ones of its chat waiting: were it refused, they would overtake it. Without an answer
+ * it is sent once more after 2 s, and from then on it holds up nobody: further tries only use what the others leave.
+ * Chats in `held` rest until the given time. `failed` is over 24 h old.
  */
 export function plan<M extends OutMessage & { id: string }>(
 	chats: Iterable<readonly [string, readonly M[]]>,
@@ -104,24 +127,24 @@ export function plan<M extends OutMessage & { id: string }>(
 	now: number,
 	free: number
 ): { send: Planned<M>[]; failed: Planned<M>[] } {
-	const fresh: { peer: string; list: M[] }[] = [];
+	const next: Planned<M>[] = [];
 	const again: Planned<M>[] = [];
 	const failed: Planned<M>[] = [];
 	for (const [peer, all] of chats) {
 		const rest = (held.get(peer) ?? 0) > now;
-		const list: M[] = [];
+		let turn = !rest; // may this chat still name its next message?
 		for (const m of all) {
+			const tries = track.get(m.id)?.attempts ?? 0;
 			const step = nextStep(m, track.get(m.id), now);
 			if (step === 'fail') failed.push({ peer, m });
-			else if (step !== 'send' || rest) continue;
-			else if (track.has(m.id)) again.push({ peer, m });
-			else list.push(m);
+			else if (step === 'skip' || rest) continue;
+			else if (tries > 1) {
+				if (step === 'send') again.push({ peer, m });
+			} else if (turn) {
+				if (step === 'send') next.push({ peer, m });
+				turn = false;
+			}
 		}
-		if (list.length) fresh.push({ peer, list });
 	}
-	const send: Planned<M>[] = [];
-	for (let i = 0; send.length < free && fresh.some((f) => i < f.list.length); i++) {
-		for (const f of fresh) if (i < f.list.length && send.length < free) send.push({ peer: f.peer, m: f.list[i] });
-	}
-	return { send: send.concat(again.slice(0, Math.max(0, free - send.length))), failed };
+	return { send: next.concat(again).slice(0, Math.max(0, free)), failed };
 }

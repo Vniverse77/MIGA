@@ -67,7 +67,12 @@ class Sender {
 			onMessage: () => true,
 			onSent: (sent) => {
 				this.track.delete(sent);
-				for (const list of chats.values()) for (const m of list) if (m.id === sent) m.state = 'sent';
+				for (const [peer, list] of chats) {
+					const m = list.find((x) => x.id === sent);
+					if (!m) continue;
+					m.state = 'sent';
+					this.pump(peer);
+				}
 			},
 			onError: (_, bad) => {
 				this.refused++;

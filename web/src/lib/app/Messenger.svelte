@@ -129,7 +129,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import type { NotifyPermission } from '../platform/types';
 	import LangSelect from '../LangSelect.svelte';
 	import LanguageList from './LanguageList.svelte';
-	import { afterSend, HOLD_MS, plan, type Track } from '../outbox';
+	import { afterSend, Controls, HOLD_MS, PACE_BULK, plan, RELAY_LIMIT, type Track } from '../outbox';
 	import { MAX_PINNED_CHATS, MAX_PINS, cleanPinState, emptyPinState, isPinned, orderWithPins, pinKey, prunePins, toggleChatPin, togglePin, unpin, type PinState } from '../pins';
 	import { TYPING_EXPIRE_MS, TYPING_IDLE, typingStep, type TypingMode, type TypingState } from '../typing';
 	import { RelayClient, type Incoming, type RelayEvents, type Status } from '../relay';
@@ -1280,7 +1280,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				if (gc?.engine.owns(id)) return void gc.sent(id);
 				retryTrack.delete(id);
 				const found = setMessageState(id, 'sent');
-				if (found) syncAll({ k: 'msg', peer: found.peer, message: $state.snapshot(found.message) });
+				if (!found) return;
+				pumpMessages(found.peer); // the next one of this chat
+				syncAll({ k: 'msg', peer: found.peer, message: $state.snapshot(found.message) });
 			},
 			onError: (code, id) => {
 				// An older relay does not know the `unsend` frame and answers bad_frame without an id.
@@ -2536,6 +2538,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					att = await ownPhotoAtt();
 					if (!att) continue;
 				}
+				while (relay?.isReady && relay.pacer.free(Date.now(), PACE_BULK) < 1) await new Promise((r) => setTimeout(r, 1000));
+				if (photoPushAgain) break; // something changed while waiting (hidden from them, blocked): decide again
 				if (sendCtl(c.address, (mid) => encryptPhoto(me, c.address, mid, att))) {
 					photoSent[c.address] = want;
 					await savePhotoSent({ ...photoSent });
@@ -2670,12 +2674,21 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (ids.length && relay?.isReady) setTimeout(() => resendList(me, peer, ids), 1000);
 	}
 
-	/** Sends a control message under a fresh relay id; `make` seals it bound to that id (envelope v1). */
+	/** Control frames over the relay's limit wait here for a moment (memory only). */
+	const controls = new Controls(() => (relay?.isReady ? relay.pacer.free(Date.now(), RELAY_LIMIT) : 0));
+
+	/**
+	 * Sends a control message under a fresh relay id; `make` seals it bound to that id (envelope v1). It leaves at once, or
+	 * within seconds when the relay takes no more right now. False: offline, nothing was sent.
+	 */
 	function sendCtl(to: string, make: (mid: string) => string): boolean {
 		// Offline: seal nothing (sealing advances the send counter and writes state).
 		if (!relay?.isReady) return false;
-		const mid = randomId();
-		return relay.send(to, mid, make(mid), true);
+		controls.run(() => {
+			const mid = randomId();
+			relay?.send(to, mid, make(mid), true);
+		});
+		return true;
 	}
 
 	/** Like `sendCtl`, for receipts: false also when too many went out just now. The caller keeps them for the next pump. */
@@ -2748,6 +2761,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** Once a second and after every (re)connect: receipts that waited, then groups and 1:1 chats, which share the pace. */
 	function pumpRetries(): void {
 		if (relay?.isReady) {
+			controls.flush();
 			if (ackQueue.size) flushAcks();
 			if (seenWaiting) checkSeen();
 			const half = relay.pacer.free(Date.now()) / 2;
@@ -4173,7 +4187,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			return;
 		}
 		// Also pull the original back if it is still waiting on the relay (the peer is offline).
-		relay?.unsend(peer, message.id);
+		controls.run(() => relay?.unsend(peer, message.id));
 		// The attachment itself too: only the sender holds the delete token.
 		if (message.att) void deleteRemote($state.snapshot(message.att));
 		if (message.preview?.img) void deleteRemote($state.snapshot(message.preview.img));

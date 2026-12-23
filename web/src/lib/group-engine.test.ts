@@ -603,17 +603,19 @@ Deno.test('order: copies that wait for room go first, for every member; also aft
 	// IndexedDB returns the copies by id, not by age.
 	again.store.out = new Map([...a.store.out].sort(([x], [y]) => (x < y ? -1 : 1)));
 	const waiting = [...again.store.out.values()];
-	assertEquals(waiting.length, 6);
+	assertEquals(waiting.length, 7);
 	waiting.sort((x, y) => x.ts - y.ts).forEach((o, i) => (o.ts += i)); // written in different milliseconds
 	await again.engine.init();
 	net.clients.set(a.address, again);
 	const from = again.sentLog.length;
 	again.engine.resendPending(Date.now() + 1000);
+	assertEquals(again.sentLog.length - from, 2); // one each; the next one follows the relay's answer
+	await net.pump();
 	for (const to of [b.address, c.address]) {
 		const sent = again.sentLog.slice(from).filter((x) => x.to === to).map((x) => x.wid);
 		assertEquals(sent, waiting.filter((o) => o.to === to).map((o) => o.wid));
 	}
-	await net.pump();
+	assertEquals(again.engine.pendingCount(), 0);
 	for (const x of [b, c]) assertEquals((await texts(x)).split(' ').sort().join(' '), all.split(' ').sort().join(' '));
 });
 
@@ -625,14 +627,17 @@ Deno.test('a refused copy: that member rests, the others get theirs, and it goes
 	a.online = true;
 	const from = a.sentLog.length;
 	a.engine.resendPending();
-	net.queue.length = 0; // the relay answers `queue_full` for b and nothing yet for c
+	net.queue = net.queue.filter((w) => w.to === c.address); // the relay answers `queue_full` for b and takes the copy for c
+	await net.pump();
 	const wid = a.sentLog.slice(from).find((x) => x.to === b.address)!.wid;
 	a.engine.refused(wid, true);
 	await a.engine.sendMessage(gid, { text: 'y' });
 	assertEquals(a.sentLog.slice(from).filter((x) => x.to === b.address).length, 1);
 	assertEquals(a.sentLog.slice(from).filter((x) => x.to === c.address).length, 2);
-	a.engine.resendPending(Date.now() + 31_000);
-	await net.pump();
+	for (let tick = 0; tick < 2; tick++) {
+		a.engine.resendPending(Date.now() + 31_000 + tick * 1000);
+		await net.pump();
+	}
 	assertEquals((await b.messages(gid)).map((m) => m.text), ['x', 'y']);
 	assertEquals((await c.messages(gid)).map((m) => m.text).sort(), ['x', 'y']);
 	assertEquals(a.engine.pendingCount(), 0);
