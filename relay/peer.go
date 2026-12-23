@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -29,8 +30,10 @@ type peer struct {
 	closed chan struct{}
 
 	mu      sync.Mutex
+	backlog []frame // read from the database; goes out before queue
 	queue   []frame
-	missing int64 // smallest ts that was not queued, or nothingNew
+	missing int64           // smallest ts that was not queued, or nothingNew
+	gone    map[msgKey]bool // taken back while the backlog is being read; nil when it is not
 }
 
 // newPeer starts with everything missing: the first thing run does is to deliver what waited while the client was away.
@@ -38,6 +41,30 @@ func newPeer(c *websocket.Conn, load func(since int64) []frame) *peer {
 	p := &peer{c: c, load: load, reply: make(chan frame, peerReply), wake: make(chan struct{}, 1), closed: make(chan struct{})}
 	p.signal()
 	return p
+}
+
+type msgKey struct{ from, id string }
+
+// drop forgets the waiting copy of a message that its sender took back (its database row is already deleted).
+// Only a frame that is being written at this moment can still arrive.
+func (p *peer) drop(from, id string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	is := func(f frame) bool { return f.From == from && f.ID == id }
+	p.backlog = slices.DeleteFunc(p.backlog, is)
+	p.queue = slices.DeleteFunc(p.queue, is)
+	if p.gone != nil {
+		p.gone[msgKey{from, id}] = true
+	}
+}
+
+// refill reads the waiting messages with ts >= since into the backlog, without those taken back meanwhile.
+func (p *peer) refill(since int64) {
+	rows := p.load(since)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.backlog = slices.DeleteFunc(rows, func(f frame) bool { return p.gone[msgKey{f.From, f.ID}] })
+	p.gone = nil
 }
 
 func (p *peer) signal() {
@@ -91,18 +118,24 @@ func (p *peer) answer(f frame) bool {
 	}
 }
 
-// next takes the oldest queued frame. When the queue is empty and something is missing, `since` says from when on.
+// next takes the oldest waiting frame. When there is none and something is missing, `since` says from when on, and
+// refill must follow.
 func (p *peer) next() (f frame, ok bool, since int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.queue) > 0 {
-		f, p.queue = p.queue[0], p.queue[1:]
-		if len(p.queue) == 0 {
-			p.queue = nil // drop the array: an idle connection keeps no message bodies
+	for _, q := range []*[]frame{&p.backlog, &p.queue} {
+		if len(*q) == 0 {
+			continue
+		}
+		f, (*q)[0] = (*q)[0], frame{}
+		if *q = (*q)[1:]; len(*q) == 0 {
+			*q = nil // drop the array: an idle connection keeps no message bodies
 		}
 		return f, true, nothingNew
 	}
-	since, p.missing = p.missing, nothingNew
+	if since, p.missing = p.missing, nothingNew; since != nothingNew {
+		p.gone = map[msgKey]bool{}
+	}
 	return frame{}, false, since
 }
 
@@ -136,6 +169,11 @@ func (p *peer) run(stop <-chan struct{}) {
 			}
 		case <-p.wake:
 			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
 				f, ok, since := p.next()
 				if ok {
 					if !p.write(f) {
@@ -146,16 +184,7 @@ func (p *peer) run(stop <-chan struct{}) {
 				if since == nothingNew {
 					break
 				}
-				for _, m := range p.load(since) {
-					select {
-					case <-stop:
-						return
-					default:
-					}
-					if !p.write(m) {
-						return
-					}
-				}
+				p.refill(since)
 			}
 		}
 	}

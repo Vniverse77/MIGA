@@ -222,7 +222,9 @@ Rules enforced by the relay:
 - `body` is at most 24 000 characters.
 - `unsend` deletes only a message whose sender is the authenticated connection; nobody can
   unsend another address's messages. It counts against the `send` rate limit. A relay that
-  predates it answers `bad_frame` (without `id`); clients ignore that.
+  predates it answers `bad_frame` (without `id`); clients ignore that. Copies that wait in memory for a slow receiver
+  are dropped too. `found: true` means the message was not acknowledged yet: one already on the wire can still arrive,
+  which is why the delete request is always sent as well.
 - A message stays stored until the recipient acknowledges it or 30 days pass.
 - At most 1 000 undelivered messages are kept per recipient.
 - At most 30 `send` frames per 10 seconds per connection.

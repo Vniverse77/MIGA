@@ -73,6 +73,9 @@ type server struct {
 	clients  map[string]map[*peer]struct{}
 	watchers map[string]map[*peer]string // connection -> token_hash
 
+	// Held while a message is stored and pushed, or deleted and dropped: an unsend cannot slip in between.
+	storeMu sync.Mutex
+
 	stampMu sync.Mutex
 	lastTS  int64
 }
@@ -434,21 +437,32 @@ func (s *server) accept(p *peer, from, ip string, f frame) bool {
 			return p.answer(frame{T: "error", Err: "rate_limited", ID: f.ID})
 		}
 	}
-	ts := s.stamp(time.Now().UnixMilli())
-	res, err := s.db.Exec(`INSERT OR IGNORE INTO messages (rcpt, sender, id, body, ts, silent) VALUES (?,?,?,?,?,?)`,
-		f.To, from, f.ID, f.Body, ts, f.Silent)
+	stored, err := s.store(from, f)
 	if err != nil {
 		log.Printf("store message: %v", err)
 		return true
 	}
-	sent := frame{T: "sent", ID: f.ID}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return p.answer(sent) // duplicate id from a client retry; already stored and pushed
-	}
-	if s.g != nil {
+	if stored && s.g != nil {
 		s.g.queueTotal.Add(int64(len(f.Body)))
 	}
+	// Also for a duplicate id from a client retry, which is already stored and pushed. Last: a sender that is slow to
+	// read must not delay the delivery.
+	return p.answer(frame{T: "sent", ID: f.ID})
+}
 
+// store puts a message into the queue and pushes it to whoever is online. False: this id is already waiting.
+func (s *server) store(from string, f frame) (bool, error) {
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	ts := s.stamp(time.Now().UnixMilli())
+	res, err := s.db.Exec(`INSERT OR IGNORE INTO messages (rcpt, sender, id, body, ts, silent) VALUES (?,?,?,?,?,?)`,
+		f.To, from, f.ID, f.Body, ts, f.Silent)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false, nil
+	}
 	out := frame{T: "msg", From: from, ID: f.ID, Body: f.Body, TS: ts}
 	wake := frame{T: "wake", From: from, ID: f.ID, TS: ts}
 	s.mu.RLock()
@@ -461,7 +475,7 @@ func (s *server) accept(p *peer, from, ip string, f frame) bool {
 		}
 	}
 	s.mu.RUnlock()
-	return p.answer(sent) // last: a sender that is slow to read must not delay the delivery
+	return true, nil
 }
 
 // forwardEphemeral pushes a frame to the recipient's connected devices and forgets it.
@@ -475,9 +489,18 @@ func (s *server) forwardEphemeral(from string, f frame) {
 }
 
 // unsend deletes a message that is still queued. Only its original sender can do that:
-// the sender comes from the authenticated connection, never from the frame.
+// the sender comes from the authenticated connection, never from the frame. Copies waiting for a slow receiver go too.
 func (s *server) unsend(p *peer, from string, f frame) bool {
+	s.storeMu.Lock()
 	res, err := s.db.Exec(`DELETE FROM messages WHERE rcpt=? AND sender=? AND id=?`, f.To, from, f.ID)
+	if err == nil {
+		s.mu.RLock()
+		for rc := range s.clients[f.To] {
+			rc.drop(from, f.ID)
+		}
+		s.mu.RUnlock()
+	}
+	s.storeMu.Unlock()
 	if err != nil {
 		log.Printf("unsend: %v", err)
 		return true

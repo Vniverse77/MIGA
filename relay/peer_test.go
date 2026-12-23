@@ -173,6 +173,33 @@ func TestBacklogThenLive(t *testing.T) {
 	}
 }
 
+// unsend also takes back a copy that already waits in memory for a slow receiver: in the backlog read from the
+// database, and in the queue of new messages.
+func TestUnsendDropsWaitingCopies(t *testing.T) {
+	s, url := testServer(t)
+	slow, a := dial(t, url), dial(t, url)
+	fill(t, s, a.addr, slow.addr, 0, 1500, 12000)
+	time.Sleep(700 * time.Millisecond) // the socket is full now, the rest of the backlog is in memory
+	fill(t, s, a.addr, slow.addr, 1500, 20, 100)
+	gone := map[int]bool{1490: true, 1510: true}
+	for i := range gone {
+		a.write(t, frame{T: "unsend", To: slow.addr, ID: fmt.Sprintf("m%d", i)})
+		if f, ok := a.readFor(2 * time.Second); !ok || f.T != "unsent" || f.Found == nil || !*f.Found {
+			t.Fatalf("unsend m%d: %+v %v", i, f, ok)
+		}
+	}
+	for last := -1; last < 1519; {
+		f, ok := slow.readFor(3 * time.Second)
+		if !ok {
+			t.Fatalf("stopped after m%d", last)
+		}
+		last = num(f.ID)
+		if gone[last] {
+			t.Errorf("m%d was taken back (found) and still delivered", last)
+		}
+	}
+}
+
 func TestStampOnlyGoesForward(t *testing.T) {
 	s := &server{}
 	for i, c := range [][2]int64{{100_000, 100_000}, {100_000, 100_001}, {99_990, 100_002}, {100_050, 100_050}, {40_000, 40_000}, {40_000, 40_001}} {
