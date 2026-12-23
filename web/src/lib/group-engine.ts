@@ -6,7 +6,7 @@ import { cleanAtt } from './attach';
 import { cleanReply, editTime, encryptGroup, encryptGroupLive, isAddress, MAX_TEXT, randomId, textFits, TooLargeError, type Identity, type Plain, type Reply } from './crypto';
 import { cleanGroupMessage, cleanGroupName, MAX_GONE, cleanMentions, cleanMsgIds, cleanRecord, GroupError, isGid, isMsgId, judgeState, newState, photoSysId, renamed, signState, sysId, systemLines, transferred, unbanned, wireId, withMember, withoutMember, type GroupMessage, type GroupRecord, type GroupState, type GroupSync, type SysLine } from './groups';
 import type { GroupStore, OutItem } from './group-store';
-import { afterSend, HOLD_MS, plan, type Track } from './outbox';
+import { afterSend, holdBack, HOLD_MS, plan, type Hold, type Track } from './outbox';
 import type { Pow } from './pow';
 import { classify } from './requests';
 import type { Contact } from './storage';
@@ -54,7 +54,7 @@ export class GroupEngine {
 	private out = new Map<string, OutItem>();
 	private track = new Map<string, Track>();
 	/** Copies the relay takes nothing for right now, by `gid:member`, and until when (memory only). */
-	private held = new Map<string, number>();
+	private held = new Map<string, Hold>();
 	private chain: Promise<unknown> = Promise.resolve();
 	private ephTs = new Map<string, number>();
 	onEvent: (e: GroupEvent) => void = () => {};
@@ -181,8 +181,7 @@ export class GroupEngine {
 			body = encryptGroup(this.d.me, item.to, item.wid, item.payload, item.pow);
 		} catch (e) {
 			if (!(e instanceof TooLargeError)) throw e;
-			void this.fail(item); // the relay would refuse it every time; the next one goes on
-			this.pump(now, item);
+			void this.fail(item); // the relay would refuse it every time; the others go on
 			return true;
 		}
 		const p = item.payload as { group?: { op?: string }; g?: { t?: string } };
@@ -221,7 +220,8 @@ export class GroupEngine {
 		const item = this.out.get(wid);
 		if (!item) return;
 		this.track.delete(wid);
-		if (rest) this.held.set(item.gid + ':' + item.to, this.now() + HOLD_MS);
+		const lane = [...this.out.values()].filter((x) => x.gid === item.gid && x.to === item.to).map((x) => ({ id: x.wid }));
+		holdBack(this.held, item.gid + ':' + item.to, lane, wid, this.now() + (rest ? HOLD_MS : 0));
 	}
 
 	/** The relay confirmed copy `wid`. Returns the message it belonged to, if any. */
@@ -231,7 +231,11 @@ export class GroupEngine {
 			if (!item) return null;
 			this.out.delete(wid);
 			this.track.delete(wid);
-			this.pump(this.now(), item); // the next one for this member
+			const lane = item.gid + ':' + item.to;
+			if (this.held.get(lane)?.id === wid) {
+				this.held.delete(lane);
+				this.pump(this.now(), item); // the refused copy is through: what waited behind it follows
+			}
 			await this.d.store.deleteOut(wid);
 			if (!item.mid) return null;
 			const m = await this.d.store.getMessage(item.gid, item.mid);

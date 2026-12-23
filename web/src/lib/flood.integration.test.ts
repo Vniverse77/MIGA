@@ -10,7 +10,7 @@
 // The receiver drops both by id and keeps the first copy with its time (`mergeMessages`, what Messenger stores with).
 // `judge` accepts nothing else: a lost, unknown, reordered or unexplained message is an error.
 import { newIdentity, randomId } from './crypto.ts';
-import { afterSend, HOLD_MS, plan, type Track } from './outbox.ts';
+import { afterSend, holdBack, HOLD_MS, plan, type Hold, type Track } from './outbox.ts';
 import { RelayClient, type Incoming } from './relay.ts';
 import { Harness, connect, sleep } from './relay-harness.test.ts';
 import type { Message } from './storage.ts';
@@ -51,8 +51,9 @@ function judge(want: string[], got: Incoming[], sends: ReadonlyMap<string, numbe
 /** The sending half of Messenger.svelte without the UI. `chats` and `sends` survive a restart, everything else is memory. */
 class Sender {
 	track = new Map<string, Track>();
-	held = new Map<string, number>();
+	held = new Map<string, Hold>();
 	refused = 0;
+	sentAt = 0;
 	client: RelayClient;
 	private timer: ReturnType<typeof setInterval>;
 
@@ -67,18 +68,22 @@ class Sender {
 			onMessage: () => true,
 			onSent: (sent) => {
 				this.track.delete(sent);
+				this.sentAt = performance.now();
 				for (const [peer, list] of chats) {
 					const m = list.find((x) => x.id === sent);
 					if (!m) continue;
 					m.state = 'sent';
+					if (this.held.get(peer)?.id !== sent) continue;
+					this.held.delete(peer);
 					this.pump(peer);
 				}
 			},
 			onError: (_, bad) => {
 				this.refused++;
 				this.track.delete(bad ?? '');
-				const peer = !this.client.pacer.refused(Date.now()) && [...chats].find(([, list]) => list.some((m) => m.id === bad))?.[0];
-				if (peer) this.held.set(peer, Date.now() + HOLD_MS);
+				const rest = !this.client.pacer.refused(Date.now());
+				const chat = [...chats].find(([, list]) => list.some((m) => m.id === bad));
+				if (chat) holdBack(this.held, chat[0], chat[1].filter((m) => m.state === 'pending'), bad!, Date.now() + (rest ? HOLD_MS : 0));
 			}
 		});
 		this.client.connect();
@@ -220,5 +225,41 @@ Deno.test({
 			c.client.close();
 			await h.dispose();
 		}
+	}
+});
+
+Deno.test({
+	name: '10 quick messages on a slow link (round trip 0.5, 1.5 and 3 s): one round trip in all, each sent once, in order',
+	sanitizeOps: false,
+	sanitizeResources: false,
+	async fn() {
+		await Promise.all([500, 1500, 3000].map(async (rtt) => {
+			const h = new Harness();
+			await h.init();
+			const [me, bob] = [newIdentity(), newIdentity()];
+			const b = connect(h, bob);
+			const sends = new Map<string, number>();
+			const chats = new Map<string, M[]>([[bob.address, []]]);
+			b.client.connect();
+			await b.waitReady(1);
+			h.delayMs = rtt / 2;
+			const s = new Sender(h.url, me, chats, sends);
+			try {
+				await until(() => s.client.isReady, 'sender', 15_000);
+				const start = performance.now();
+				const want = Array.from({ length: 10 }, () => s.write(bob.address));
+				await until(() => chats.get(bob.address)!.every((m) => m.state === 'sent'), 'all answers', 40_000);
+				const took = s.sentAt - start;
+				await sleep(1500);
+				const j = judge(want, b.got, sends);
+				const frames = [...sends.values()].reduce((x, y) => x + y, 0);
+				console.log(`  round trip ${rtt} ms: ${(took / 1000).toFixed(1)} s, ${frames} frames, order breaks ${j.orderBreaks}, lost ${j.lost}`);
+				if (j.errors.length || frames !== 10 || took > rtt + 700) throw new Error(j.errors.join('; ') || 'too slow or sent twice');
+			} finally {
+				s.stop();
+				b.client.close();
+				await h.dispose();
+			}
+		}));
 	}
 });

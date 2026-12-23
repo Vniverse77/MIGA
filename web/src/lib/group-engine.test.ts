@@ -603,13 +603,12 @@ Deno.test('order: copies that wait for room go first, for every member; also aft
 	// IndexedDB returns the copies by id, not by age.
 	again.store.out = new Map([...a.store.out].sort(([x], [y]) => (x < y ? -1 : 1)));
 	const waiting = [...again.store.out.values()];
-	assertEquals(waiting.length, 7);
+	assertEquals(waiting.length, 6);
 	waiting.sort((x, y) => x.ts - y.ts).forEach((o, i) => (o.ts += i)); // written in different milliseconds
 	await again.engine.init();
 	net.clients.set(a.address, again);
 	const from = again.sentLog.length;
 	again.engine.resendPending(Date.now() + 1000);
-	assertEquals(again.sentLog.length - from, 2); // one each; the next one follows the relay's answer
 	await net.pump();
 	for (const to of [b.address, c.address]) {
 		const sent = again.sentLog.slice(from).filter((x) => x.to === to).map((x) => x.wid);

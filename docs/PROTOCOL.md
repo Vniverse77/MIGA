@@ -236,8 +236,9 @@ Rules enforced by the relay:
   is read from there later, so a message can be delivered twice, but never late behind a newer one.
 
 Clients stay under the `send` limit by themselves (`web/src/lib/outbox.ts`): at most 26 messages in 11 seconds, a few
-more frames for receipts, edits and deletes. Within a chat the oldest unsent message goes first and the next one follows the
-relay's answer (`sent`), so nothing can overtake a message the relay refuses. Chats take turns.
+more frames for receipts, edits and deletes. Within a chat the oldest unsent message goes first, without waiting for the
+answer to the one before, and chats take turns. After a refusal the chat sends nothing newer until the refused message is
+taken; only what was already on its way behind it can still get in front.
 A message the relay still refuses stays pending; after `queue_full` that chat rests for 30 seconds.
 
 Clients must de-duplicate deliveries by `(from, id)`: a message is re-sent on every
@@ -678,7 +679,7 @@ message id is remembered (300 per group) so a late copy cannot bring it back.
 
 **Fan-out.** Sender encrypts the payload for every member except itself, with one relay id per recipient
 (`hex(SHA-256(gid ":" id ":" recipient))` first 32 chars), so the relay's `sent` frame says which copy arrived. Each copy is retried like a
-normal message (see outbox: 2 s, 5 s, 15 s, 30 s, then every 60 s, 24 h limit). Own other devices get a sync copy
+normal message (see outbox: 15 s, 30 s, then every 60 s, 24 h limit). Own other devices get a sync copy
 (`grp` = the group record, `gmsg` = one group message, `gdel`, `gedit`; unknown kinds, which old devices ignore) and also receive group
 messages from the relay like any message sent to the account. Typing and live frames go as ephemeral frames to members
 only, never queued.

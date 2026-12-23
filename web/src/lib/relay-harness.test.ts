@@ -38,6 +38,9 @@ export class Harness {
 		void this.accept();
 	}
 
+	/** Slow link: every byte takes this long, in each direction. Set it before connecting. */
+	delayMs = 0;
+
 	get url(): string {
 		return `ws://127.0.0.1:${this.proxyPort}/ws`;
 	}
@@ -96,11 +99,15 @@ export class Harness {
 		this.pipes.add(client).add(upstream);
 		const copy = async (from: Deno.Conn, to: Deno.Conn) => {
 			const buf = new Uint8Array(16384);
+			let line: Promise<unknown> = Promise.resolve(); // what is on its way, in order
 			try {
 				for (;;) {
 					const n = await from.read(buf);
 					if (n === null) break;
-					if (!this.dead.has(from) && !this.dead.has(to)) await to.write(buf.subarray(0, n));
+					if (this.delayMs) {
+						const [bytes, at] = [buf.slice(0, n), performance.now() + this.delayMs];
+						line = line.then(() => sleep(Math.max(0, at - performance.now()))).then(() => to.write(bytes)).catch(() => {});
+					} else if (!this.dead.has(from) && !this.dead.has(to)) await to.write(buf.subarray(0, n));
 					// frozen: swallow the bytes, keep both sockets open (a black hole)
 				}
 			} catch {

@@ -1,14 +1,19 @@
 // Retry schedule and state decisions for outgoing chat messages. Pure, so it can be tested without a relay.
 //
-// A message is `pending` until the relay answers `sent`. While pending it is sent again after 2 s, 5 s,
-// 15 s, 30 s and then every 60 s, and at every reconnect. The id never changes, so the relay and the
+// A message is `pending` until the relay answers `sent`. While pending it is sent again after 15 s,
+// 30 s and then every 60 s, and at every reconnect. The id never changes, so the relay and the
 // receiver drop duplicates. After 24 h without an answer it becomes `failed` and the person decides.
 //
 // Pace and order: the relay refuses more than 30 frames in 10 s on one connection. `Pacer` stays under that, and
-// `plan` decides what goes next: within a chat the oldest message first and the next one only after the relay's answer, so
-// that nothing overtakes a refused message; between chats one each. A single message leaves at once.
+// `plan` decides what goes next: within a chat the oldest unsent message first, between chats one each in turn. Below the
+// limit nothing waits, not even for the answer to the message before. Only a refusal holds a chat back (`Hold`).
 
-export const RETRY_STEPS_MS = [2_000, 5_000, 15_000, 30_000] as const;
+/**
+ * An answer takes one round trip, which is seconds on a slow network, and a second copy costs data. Nothing is lost by
+ * waiting: on a connection that still works the frame arrives by itself, and a dead one is found by the ping (relay.ts)
+ * and replaced, which sends everything pending again at once. This is for an answer that never comes on a live connection.
+ */
+export const RETRY_STEPS_MS = [15_000, 30_000] as const;
 export const RETRY_REPEAT_MS = 60_000;
 export const FAIL_AFTER_MS = 24 * 60 * 60 * 1000;
 
@@ -112,39 +117,65 @@ export class Controls {
 
 export type Planned<M> = { peer: string; m: M };
 
+/** A chat whose message `id` the relay refused for now; it rests until `until`. */
+export type Hold = { id: string; until: number };
+
 /**
- * What to send now: at most one message per chat, at most `free` in all. `chats`: messages oldest first. The caller asks
- * again for a chat when the relay answered `sent`.
+ * The relay refused message `id` of chat `key`: from now on `plan` holds this chat back. `pending`: its unsent messages,
+ * oldest first. When several were on their way and refused, the oldest of them counts.
+ */
+export function holdBack(held: Map<string, Hold>, key: string, pending: readonly { id: string }[], id: string, until: number): void {
+	const old = held.get(key);
+	const first = pending.find((m) => m.id === old?.id || m.id === id);
+	if (!first) return;
+	const still = pending.some((m) => m.id === old?.id);
+	held.set(key, { id: first.id, until: still ? Math.max(old!.until, until) : until });
+}
+
+/**
+ * What to send now, at most `free` messages. `chats`: messages oldest first. A message without a track was not sent on
+ * this connection yet; those go first, back to back, chats in turn, never before an older one of the same chat. What is
+ * left goes to messages whose answer is overdue. `failed` is over 24 h old.
  *
- * A message on its way keeps the newer ones of its chat waiting: were it refused, they would overtake it. Without an answer
- * it is sent once more after 2 s, and from then on it holds up nobody: further tries only use what the others leave.
- * Chats in `held` rest until the given time. `failed` is over 24 h old.
+ * Chats in `held` had a message refused. They rest until the given time, and then send one message at a time until the
+ * relay has taken the refused one; the caller asks again on that answer, and the rest follows back to back, in order.
+ * What was already on its way behind the refused message cannot be called back: if the relay takes it, it is in front.
  */
 export function plan<M extends OutMessage & { id: string }>(
 	chats: Iterable<readonly [string, readonly M[]]>,
 	track: ReadonlyMap<string, Track>,
-	held: ReadonlyMap<string, number>,
+	held: ReadonlyMap<string, Hold>,
 	now: number,
 	free: number
 ): { send: Planned<M>[]; failed: Planned<M>[] } {
-	const next: Planned<M>[] = [];
+	const fresh: { peer: string; list: M[] }[] = [];
 	const again: Planned<M>[] = [];
 	const failed: Planned<M>[] = [];
 	for (const [peer, all] of chats) {
-		const rest = (held.get(peer) ?? 0) > now;
-		let turn = !rest; // may this chat still name its next message?
+		const h = held.get(peer);
+		const hold = h && all.some((m) => m.id === h.id && m.state === 'pending') ? h : undefined; // deleted or sent: over
+		const rest = !!hold && hold.until > now;
+		let turn = true; // may this chat still name a message?
+		const list: M[] = [];
 		for (const m of all) {
 			const tries = track.get(m.id)?.attempts ?? 0;
 			const step = nextStep(m, track.get(m.id), now);
 			if (step === 'fail') failed.push({ peer, m });
 			else if (step === 'skip' || rest) continue;
-			else if (tries > 1) {
-				if (step === 'send') again.push({ peer, m });
-			} else if (turn) {
-				if (step === 'send') next.push({ peer, m });
+			else if (hold && tries < 2) {
+				// One at a time. After a second try without an answer a message holds up nobody.
+				if (turn && step === 'send') list.push(m);
 				turn = false;
+			} else if (step === 'send') {
+				if (tries) again.push({ peer, m });
+				else list.push(m);
 			}
 		}
+		if (list.length) fresh.push({ peer, list });
 	}
-	return { send: next.concat(again).slice(0, Math.max(0, free)), failed };
+	const send: Planned<M>[] = [];
+	for (let i = 0; send.length < free && fresh.some((f) => i < f.list.length); i++) {
+		for (const f of fresh) if (i < f.list.length && send.length < free) send.push({ peer: f.peer, m: f.list[i] });
+	}
+	return { send: send.concat(again.slice(0, Math.max(0, free - send.length))), failed };
 }

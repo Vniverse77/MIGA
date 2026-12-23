@@ -129,7 +129,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import type { NotifyPermission } from '../platform/types';
 	import LangSelect from '../LangSelect.svelte';
 	import LanguageList from './LanguageList.svelte';
-	import { afterSend, Controls, HOLD_MS, PACE_BULK, plan, RELAY_LIMIT, type Track } from '../outbox';
+	import { afterSend, Controls, holdBack, HOLD_MS, PACE_BULK, plan, RELAY_LIMIT, type Hold, type Track } from '../outbox';
 	import { MAX_PINNED_CHATS, MAX_PINS, cleanPinState, emptyPinState, isPinned, orderWithPins, pinKey, prunePins, toggleChatPin, togglePin, unpin, type PinState } from '../pins';
 	import { TYPING_EXPIRE_MS, TYPING_IDLE, typingStep, type TypingMode, type TypingState } from '../typing';
 	import { RelayClient, type Incoming, type RelayEvents, type Status } from '../relay';
@@ -1281,7 +1281,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				retryTrack.delete(id);
 				const found = setMessageState(id, 'sent');
 				if (!found) return;
-				pumpMessages(found.peer); // the next one of this chat
+				if (held.get(found.peer)?.id === id) {
+					held.delete(found.peer);
+					pumpMessages(found.peer); // the refused message is through: what waited behind it follows
+				}
 				syncAll({ k: 'msg', peer: found.peer, message: $state.snapshot(found.message) });
 			},
 			onError: (code, id) => {
@@ -1294,8 +1297,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					if (!id) return;
 					if (gc?.engine.owns(id)) return gc.engine.refused(id, rest);
 					retryTrack.delete(id);
-					const peer = rest && Object.keys(chats).find((p) => chats[p].some((m) => m.mine && m.id === id));
-					if (peer) held.set(peer, Date.now() + HOLD_MS);
+					const peer = Object.keys(chats).find((p) => chats[p].some((m) => m.mine && m.id === id));
+					if (!peer) return;
+					const pending = chats[peer].filter((m) => m.mine && m.state === 'pending');
+					holdBack(held, peer, pending, id, Date.now() + (rest ? HOLD_MS : 0));
 					return;
 				}
 				if (id) setMessageState(id, 'failed');
@@ -2628,7 +2633,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** Per pending message: tries on this connection and when the next one is due (memory only). None: not sent yet. */
 	const retryTrack = new Map<string, Track>();
 	/** Chats the relay takes nothing for right now, and until when (memory only). */
-	const held = new Map<string, number>();
+	const held = new Map<string, Hold>();
 	/** While groups send first: how much of the pace they leave to the 1:1 chats. */
 	let keepForChats = 0;
 	let groupsRoundUp = false;

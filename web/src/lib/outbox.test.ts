@@ -1,23 +1,23 @@
-import { afterSend, Controls, FAIL_AFTER_MS, HOLD_MS, nextStep, PACE_BULK, PACE_MESSAGES, PACE_WINDOW_MS, Pacer, plan, RELAY_LIMIT, retryDelay, type Track } from './outbox.ts';
+import { afterSend, Controls, FAIL_AFTER_MS, type Hold, holdBack, HOLD_MS, nextStep, PACE_BULK, PACE_MESSAGES, PACE_WINDOW_MS, Pacer, plan, RELAY_LIMIT, retryDelay, type Track } from './outbox.ts';
 
 const eq = (a: unknown, b: unknown) => {
 	if (a !== b) throw new Error(`expected ${b}, got ${a}`);
 };
 
-Deno.test('backoff: 2 s, 5 s, 15 s, 30 s, then every 60 s', () => {
-	eq([1, 2, 3, 4, 5, 6, 50].map(retryDelay).join(','), '2000,5000,15000,30000,60000,60000,60000');
+Deno.test('backoff: 15 s, 30 s, then every 60 s', () => {
+	eq([1, 2, 3, 4, 5, 6, 50].map(retryDelay).join(','), '15000,30000,60000,60000,60000,60000,60000');
 });
 
 Deno.test('state machine: pending waits, sends when due, fails after 24 h', () => {
 	const m = { state: 'pending', ts: 1_000 };
 	eq(nextStep(m, undefined, 1_000), 'send');
 	const t1 = afterSend(undefined, 1_000);
-	eq(t1.nextAt, 3_000);
-	eq(nextStep(m, t1, 2_999), 'wait');
-	eq(nextStep(m, t1, 3_000), 'send');
-	const t2 = afterSend(t1, 3_000);
+	eq(t1.nextAt, 16_000);
+	eq(nextStep(m, t1, 15_999), 'wait');
+	eq(nextStep(m, t1, 16_000), 'send');
+	const t2 = afterSend(t1, 16_000);
 	eq(t2.attempts, 2);
-	eq(t2.nextAt, 8_000);
+	eq(t2.nextAt, 46_000);
 	eq(nextStep(m, { attempts: 9, nextAt: Infinity }, 1_000 + FAIL_AFTER_MS - 1), 'wait');
 	eq(nextStep(m, { attempts: 9, nextAt: Infinity }, 1_000 + FAIL_AFTER_MS), 'fail');
 });
@@ -36,47 +36,63 @@ type M = { id: string; state: string; ts: number };
 const msgs = (chat: string, n: number, ts = 0): M[] => Array.from({ length: n }, (_, i) => ({ id: `${chat}${i}`, state: 'pending', ts: ts + i }));
 const ids = (p: { m: M }[]) => p.map((x) => x.m.id).join(' ');
 
-/** The relay's counter (relay/main.go) and a client that pumps once a second, on a virtual clock. */
-function flood(chats: [string, M[]][], opts: { add?: [number, string, M]; refuse?: (peer: string, id: string) => boolean; seconds?: number }) {
+type Opts = {
+	/** [second, chat, message]: written later. */
+	add?: [number, string, M][];
+	/** The relay's answer to a frame that arrives at `at`. */
+	refuse?: (peer: string, id: string, at: number) => boolean;
+	seconds?: number;
+	rtt?: number;
+};
+/** The relay's counter (relay/main.go) behind a link with a round trip of `rtt`, and a client that pumps once a second. */
+function flood(chats: [string, M[]][], opts: Opts = {}) {
+	const { rtt = 0, seconds = 300 } = opts;
 	const pacer = new Pacer();
 	const track = new Map<string, Track>();
-	const held = new Map<string, number>();
+	const held = new Map<string, Hold>();
 	const accepted: { id: string; at: number }[] = [];
-	let refused = 0;
-	let start = -Infinity;
-	let count = 0;
+	const wire: { at: number; run: (now: number) => void }[] = [];
+	let [refused, frames, answeredAt, start, count] = [0, 0, 0, -Infinity, 0];
 	const pump = (now: number, only?: string) => {
-		const answered: string[] = [];
-		const { send } = plan(only ? chats.filter(([p]) => p === only) : chats, track, held, now, pacer.free(now));
-		for (const { peer, m } of send) {
+		for (const { peer, m } of plan(only ? chats.filter(([p]) => p === only) : chats, track, held, now, pacer.free(now)).send) {
+			frames++;
 			pacer.note(now);
 			track.set(m.id, afterSend(track.get(m.id), now));
-			if (now - start > 10_000) {
-				start = now;
-				count = 0;
-			}
-			if (++count > 30 || opts.refuse?.(peer, m.id)) {
-				refused++;
-				track.delete(m.id);
-				held.set(peer, now + HOLD_MS);
-			} else {
-				m.state = 'sent';
-				track.delete(m.id);
-				accepted.push({ id: m.id, at: now });
-				answered.push(peer);
-			}
+			wire.push({ at: now + rtt / 2, run: (at) => arrive(peer, m, at) });
 		}
-		for (const peer of answered) pump(now, peer); // Messenger and GroupEngine send the next one on `sent`
 	};
-	for (let s = 0; s < (opts.seconds ?? 300); s++) {
-		if (opts.add && opts.add[0] === s) {
-			chats.find(([p]) => p === opts.add![1])![1].push(opts.add[2]);
-			pump(s * 1000, opts.add[1]);
+	const arrive = (peer: string, m: M, now: number) => {
+		if (now - start > 10_000) [start, count] = [now, 0];
+		const no = ++count > 30 || !!opts.refuse?.(peer, m.id, now);
+		if (!no && !accepted.some((x) => x.id === m.id)) accepted.push({ id: m.id, at: now });
+		wire.push({ at: now + rtt / 2, run: (at) => answer(peer, m, no, at) });
+	};
+	const answer = (peer: string, m: M, no: boolean, now: number) => {
+		track.delete(m.id);
+		if (no) {
+			refused++;
+			const rest = !pacer.refused(now);
+			const pending = chats.find(([p]) => p === peer)![1].filter((x) => x.state === 'pending');
+			return holdBack(held, peer, pending, m.id, now + (rest ? HOLD_MS : 0));
 		}
-		pump(s * 1000);
+		m.state = 'sent';
+		answeredAt = now;
+		if (held.get(peer)?.id !== m.id) return;
+		held.delete(peer);
+		pump(now, peer);
+	};
+	for (let now = 0; now < seconds * 1000; now += 50) {
+		for (const [s, peer, m] of opts.add ?? []) {
+			if (s * 1000 !== now) continue;
+			chats.find(([p]) => p === peer)![1].push(m);
+			pump(now, peer);
+		}
+		if (now % 1000 === 0) pump(now);
+		for (let k; (k = wire.findIndex((w) => w.at <= now)) >= 0; ) wire.splice(k, 1)[0].run(now);
 	}
-	return { accepted, refused };
+	return { accepted, refused, frames, answeredAt };
 }
+const order = (r: { accepted: { id: string }[] }, chat = 'a') => r.accepted.filter((x) => x.id[0] === chat).map((x) => x.id).join(' ');
 
 Deno.test('one message leaves at once; the next ones too while the relay takes them', () => {
 	const p = new Pacer();
@@ -93,17 +109,17 @@ Deno.test('one message leaves at once; the next ones too while the relay takes t
 });
 
 Deno.test('130 messages at once: none refused, all in order, a later one stays last', () => {
-	const { accepted, refused } = flood([['a', msgs('a', 130)]], { add: [12, 'a', { id: 'late', state: 'pending', ts: 12_000 }] });
+	const { accepted, refused } = flood([['a', msgs('a', 130)]], { add: [[12, 'a', { id: 'late', state: 'pending', ts: 12_000 }]] });
 	eq(refused, 0);
 	eq(accepted.map((x) => x.id).join(' '), [...msgs('a', 130).map((m) => m.id), 'late'].join(' '));
 	if (accepted.at(-1)!.at > 60_000) throw new Error(`too slow: ${accepted.at(-1)!.at} ms`);
 });
 
 Deno.test('chats take turns, so a flood in one does not keep the others waiting', () => {
-	const { accepted } = flood([['a', msgs('a', 200)], ['b', []]], { add: [1, 'b', { id: 'b0', state: 'pending', ts: 1000 }] });
+	const { accepted } = flood([['a', msgs('a', 200)], ['b', []]], { add: [[1, 'b', { id: 'b0', state: 'pending', ts: 1000 }]] });
 	eq(accepted.find((x) => x.id === 'b0')!.at, 11_000); // the first window that opens
 	const all = plan([['a', msgs('a', 3)], ['b', msgs('b', 1)], ['c', msgs('c', 2)]], new Map(), new Map(), 0, 5);
-	eq(ids(all.send), 'a0 b0 c0');
+	eq(ids(all.send), 'a0 b0 c0 a1 c1');
 });
 
 Deno.test('a chat the relay refuses rests; others go on; after 24 h its messages fail', () => {
@@ -111,23 +127,24 @@ Deno.test('a chat the relay refuses rests; others go on; after 24 h its messages
 	eq(accepted.length, 40);
 	if (accepted.at(-1)!.at > 60_000) throw new Error('blocked by the other chat');
 	if (refused > 100) throw new Error(`asked ${refused} times`);
-	const old = plan([['full', msgs('f', 2)]], new Map(), new Map([['full', Infinity]]), FAIL_AFTER_MS + 5, 9);
+	const old = plan([['full', msgs('f', 2)]], new Map(), new Map([['full', { id: 'f0', until: Infinity }]]), FAIL_AFTER_MS + 5, 9);
 	eq(old.send.length + ' ' + ids(old.failed), '0 f0 f1');
 });
 
 Deno.test('a message that never gets an answer blocks nobody, and new ones go before its next try', () => {
 	const list = msgs('a', 3);
-	// On its way: the next one waits. After 2 s it goes once more, and then the next one is free.
-	const first = new Map([['a0', afterSend(undefined, 0)]]);
-	eq(ids(plan([['a', list]], first, new Map(), 1_999, 9).send), '');
-	eq(ids(plan([['a', list]], first, new Map(), 2_000, 9).send), 'a0');
-	first.set('a0', afterSend(first.get('a0'), 2_000));
-	eq(ids(plan([['a', list]], first, new Map(), 2_001, 9).send), 'a1');
 	const track = new Map([['a0', { attempts: 9, nextAt: 0 }]]);
-	eq(ids(plan([['a', list]], track, new Map(), 10, 9).send), 'a1 a0');
-	eq(ids(plan([['a', list]], track, new Map(), 10, 1).send), 'a1');
-	// Deleted by its writer while on its way: nothing waits for it.
-	eq(ids(plan([['a', list.slice(1)]], new Map([['a0', afterSend(undefined, 0)]]), new Map(), 1, 9).send), 'a1');
+	eq(ids(plan([['a', list]], track, new Map(), 10, 9).send), 'a1 a2 a0');
+	eq(ids(plan([['a', list]], track, new Map(), 10, 2).send), 'a1 a2');
+	// The same while the chat is held back: after its second try the refused message lets the others go on, one by one.
+	const held = new Map([['a', { id: 'a0', until: 0 }]]);
+	const probe = new Map([['a0', afterSend(undefined, 0)]]);
+	eq(ids(plan([['a', list]], probe, held, 10, 9).send), '');
+	eq(ids(plan([['a', list]], probe, held, 15_000, 9).send), 'a0');
+	probe.set('a0', afterSend(probe.get('a0'), 15_000));
+	eq(ids(plan([['a', list]], probe, held, 15_001, 9).send), 'a1');
+	// Deleted by its writer: nothing waits for it.
+	eq(ids(plan([['a', list.slice(1)]], new Map(), held, 10, 9).send), 'a1 a2');
 });
 
 Deno.test('receipts keep some room under a message flood, and leave room when they are the flood', () => {
@@ -155,13 +172,33 @@ Deno.test('refused: a busy connection pauses, a quiet one blames the chat; a clo
 	eq(p.free(500), PACE_MESSAGES);
 });
 
-Deno.test('nothing overtakes a refused message, also when the relay takes the very next one', () => {
-	let once = true; // a shared address over its limit for a moment, or a full queue that is emptied
-	const { accepted, refused } = flood([['a', msgs('a', 6)], ['b', msgs('b', 6)]], { refuse: (_, id) => id === 'a2' && once && !(once = false) });
-	eq(refused, 1);
-	eq(accepted.filter((x) => x.id[0] === 'a').map((x) => x.id).join(' '), 'a0 a1 a2 a3 a4 a5');
-	eq(accepted.filter((x) => x.id[0] === 'b').map((x) => x.id).join(' '), 'b0 b1 b2 b3 b4 b5');
-	eq(accepted.find((x) => x.id === 'b5')!.at, 0); // the other chat does not wait
+Deno.test('slow link: 10 quick messages take one round trip, each goes out once, in order', () => {
+	for (const rtt of [500, 1500, 3000, 10_000]) {
+		const r = flood([['a', msgs('a', 10)]], { rtt });
+		eq(r.answeredAt, rtt);
+		eq(r.frames, 10);
+		eq(order(r), 'a0 a1 a2 a3 a4 a5 a6 a7 a8 a9');
+	}
+	eq(flood([['a', msgs('a', 130)]], { rtt: 3000 }).frames, 130);
+});
+
+Deno.test('after a refusal the chat waits, and the refused message and all behind it follow in order', () => {
+	for (const rtt of [0, 1500]) {
+		const later: Opts['add'] = [6, 7, 40].map((n) => [n, 'a', { id: 'a' + n, state: 'pending', ts: n * 1000 }]);
+		// The queue is full from a2 on, for 20 s.
+		const r = flood([['a', msgs('a', 6)], ['b', msgs('b', 6)]], { rtt, add: later, refuse: (_, id, at) => id[0] === 'a' && id > 'a1' && at < 20_000 });
+		eq(order(r), 'a0 a1 a2 a3 a4 a5 a6 a7 a40');
+		eq(r.refused, 4); // a2 to a5 were on their way; nothing newer was tried
+		eq(r.accepted.find((x) => x.id === 'b5')!.at, rtt / 2); // the other chat does not wait
+	}
+});
+
+Deno.test('what remains: only messages already on their way behind a refused one can get in front of it', () => {
+	let once = true;
+	const add: Opts['add'] = [[2, 'a', { id: 'a6', state: 'pending', ts: 2000 }]];
+	const r = flood([['a', msgs('a', 6)]], { rtt: 1500, add, refuse: (_, id) => id === 'a2' && once && !(once = false) });
+	eq(order(r), 'a0 a1 a3 a4 a5 a2 a6');
+	eq(r.frames, 8);
 });
 
 Deno.test('control frames: at once while the relay takes them, then in order; none is refused, messages keep room', () => {
