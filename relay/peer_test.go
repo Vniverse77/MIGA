@@ -172,3 +172,12 @@ func TestBacklogThenLive(t *testing.T) {
 		}
 	}
 }
+
+func TestStampOnlyGoesForward(t *testing.T) {
+	s := &server{}
+	for i, c := range [][2]int64{{100_000, 100_000}, {100_000, 100_001}, {99_990, 100_002}, {100_050, 100_050}, {40_000, 40_000}, {40_000, 40_001}} {
+		if got := s.stamp(c[0]); got != c[1] {
+			t.Fatalf("step %d: clock %d gave %d, want %d", i, c[0], got, c[1])
+		}
+	}
+}

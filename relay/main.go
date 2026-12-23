@@ -72,6 +72,9 @@ type server struct {
 	mu       sync.RWMutex
 	clients  map[string]map[*peer]struct{}
 	watchers map[string]map[*peer]string // connection -> token_hash
+
+	stampMu sync.Mutex
+	lastTS  int64
 }
 
 func main() {
@@ -391,6 +394,19 @@ func (s *server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// stamp makes the time of a message from the clock: always later than the one before. Clients sort by it, so two
+// messages in one millisecond, or a clock that is corrected by a moment, must not change the order. A larger
+// correction (over 5 s) is followed at once.
+func (s *server) stamp(now int64) int64 {
+	s.stampMu.Lock()
+	defer s.stampMu.Unlock()
+	if now <= s.lastTS && s.lastTS-now < 5000 {
+		now = s.lastTS + 1
+	}
+	s.lastTS = now
+	return now
+}
+
 // accept stores a message and pushes it to the recipient if online. False: the sender's connection is over.
 func (s *server) accept(p *peer, from, ip string, f frame) bool {
 	lim := defaultLimits()
@@ -418,7 +434,7 @@ func (s *server) accept(p *peer, from, ip string, f frame) bool {
 			return p.answer(frame{T: "error", Err: "rate_limited", ID: f.ID})
 		}
 	}
-	ts := time.Now().UnixMilli()
+	ts := s.stamp(time.Now().UnixMilli())
 	res, err := s.db.Exec(`INSERT OR IGNORE INTO messages (rcpt, sender, id, body, ts, silent) VALUES (?,?,?,?,?,?)`,
 		f.To, from, f.ID, f.Body, ts, f.Silent)
 	if err != nil {
