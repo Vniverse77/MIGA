@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from 'jsr:@std/assert@1';
-import { download, HttpError, Lane, nextSize, NoStream, uploadPaced } from './transfer.ts';
+import { download, Gate, HttpError, Lane, newPart, nextSize, NoStream, uploadPaced } from './transfer.ts';
 import { cipherSize, encryptFile } from './attach.ts';
 
 const KB = 1024;
@@ -87,4 +87,63 @@ Deno.test('transfer: without HTTPS the file must go out whole', async () => {
 
 Deno.test('transfer: cipherSize is what encryptFile makes', () => {
 	for (const n of [1, 64 * KB - 1, 64 * KB, 64 * KB + 1, 200_000]) assertEquals(encryptFile(new Uint8Array(n)).cipher.length, cipherSize(n));
+});
+
+Deno.test('transfer: a download that was cut off goes on where it stopped', async () => {
+	const file = Uint8Array.from({ length: 200 * KB }, (_, i) => i * 31);
+	const asked: string[] = [];
+	let drop = true;
+	const server = Deno.serve({ port: 0, hostname: '127.0.0.1', onListen() {} }, (req) => {
+		const range = /bytes=(\d+)-(\d+)/.exec(req.headers.get('range') ?? '');
+		if (!range) return new Response(null, { status: 204 });
+		asked.push(range[1]);
+		const [from, to] = [+range[1], +range[2] + 1];
+		if (from > 0 && drop) {
+			drop = false; // half of this piece, then the connection breaks
+			return new Response(new ReadableStream({ start(c) { c.enqueue(file.slice(from, from + 1000)); setTimeout(() => c.error(new Error('gone')), 20); } }), { status: 206 });
+		}
+		return new Response(file.slice(from, to), { status: 206 });
+	});
+	const url = `http://127.0.0.1:${server.addr.port}/blob`;
+	const part = newPart(file.length);
+	try {
+		await assertRejects(() => download(lane(url), url, file.length, () => {}, part));
+		assertEquals(part.at, 33 * KB - 24); // the first piece and the 1000 bytes
+		assertEquals(await download(lane(url), url, file.length, () => {}, part), file);
+		assertEquals(asked.slice(0, 3), ['0', String(32 * KB), String(33 * KB - 24)]);
+		assertEquals(asked.filter((a) => a === '0').length, 1);
+	} finally {
+		await server.shutdown();
+	}
+});
+
+Deno.test('transfer: what is on the screen comes first, and small files show that a link is fast', async () => {
+	const lane = new Lane(() => Promise.resolve());
+	const log: string[] = [];
+	const far = 1e9;
+	let seen = 'c';
+	const get = (name: string) => lane.turn(20 * KB, async () => void log.push(name), () => (seen === name ? 0 : far));
+	await Promise.all([get('a'), get('b'), get('c')]);
+	assertEquals(log, ['c', 'a', 'b']);
+	assertEquals(lane.limit > 1, true); // 20 KB in no time
+	const slow = new Lane(() => Promise.resolve());
+	slow.note(100 * KB, 3200); // 256 kbit/s, sent whole
+	assertEquals(slow.limit, 1);
+	slow.note(200 * KB, 100);
+	slow.note(200 * KB, 100);
+	assertEquals(slow.limit, 4);
+});
+
+Deno.test('transfer: files wait in their order, more run once the link is known to be fast', async () => {
+	let width = 1;
+	const gate = new Gate(() => width);
+	const log: string[] = [];
+	const job = (n: string, ms: number) => gate.run(async () => { log.push('+' + n); await sleep(ms); log.push('-' + n); if (n === 'x') throw new Error('x'); });
+	const all = [job('1', 10), assertRejects(() => job('x', 5)), job('3', 30), job('4', 5)];
+	await sleep(25);
+	assertEquals(log.slice(0, 5), ['+1', '-1', '+x', '-x', '+3']);
+	width = 4;
+	gate.next();
+	await Promise.all(all);
+	assertEquals(log.slice(5), ['+4', '-4', '-3']);
 });
