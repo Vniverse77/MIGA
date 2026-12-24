@@ -1,5 +1,5 @@
 import { assertEquals } from 'jsr:@std/assert@1';
-import { canCreate, canInvite, canRename, filterCandidates, insertMention, memberActions, memberColor, mentionParts, mentionQuery, mentionToken, mustTransferBeforeLeaving, parseMentions, pickableContacts, rowPreview } from './group-ui.ts';
+import { canCreate, canInvite, canRename, filterCandidates, insertMention, memberActions, memberColor, mentionParts, mentionQuery, mentionToken, mustTransferBeforeLeaving, parseMentions, pickableContacts, profileTarget, rowPreview } from './group-ui.ts';
 import { groupAvatarSvg } from './avatar.ts';
 import { sysId, systemLines, type GroupRecord } from './groups.ts';
 
@@ -61,6 +61,18 @@ Deno.test('permissions', () => {
 	assertEquals(mustTransferBeforeLeaving(rec({ members: [A] }), A), false);
 	assertEquals(mustTransferBeforeLeaving(r, B), false);
 	assertEquals(memberActions(rec({}, { status: 'left' }), A, B), []);
+});
+
+Deno.test('profile: what a tap on a person opens', () => {
+	const contacts = [{ address: B }, { address: C, request: true }];
+	const before = structuredClone(contacts);
+	assertEquals(profileTarget(A, A, contacts), 'self');
+	assertEquals(profileTarget(B, A, contacts), 'contact');
+	assertEquals(profileTarget(C, A, contacts), 'request');
+	assertEquals(profileTarget(D, A, contacts), 'other');
+	// My own address is me, also when it is (wrongly) in the contacts.
+	assertEquals(profileTarget(A, A, [{ address: A }]), 'self');
+	assertEquals(contacts, before);
 });
 
 Deno.test('creating: contacts only, 1 to 4 picked', () => {

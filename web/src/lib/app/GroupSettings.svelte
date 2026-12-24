@@ -30,6 +30,7 @@
 		onleave,
 		ondelete,
 		onsearch,
+		onprofile,
 		onclose
 	}: {
 		rec: GroupRecord;
@@ -51,6 +52,8 @@
 		onleave: () => Promise<void>;
 		ondelete: () => Promise<void>;
 		onsearch?: () => void;
+		/** Opens the profile of a member (my own row: my profile in the settings). */
+		onprofile: (address: string) => void;
 		onclose: () => void;
 	} = $props();
 
@@ -137,8 +140,10 @@
 		<ul class="members">
 			{#each st.members as a (a)}
 				<li data-member={a}>
-					<img src={avSrc(a)} alt="" class="av" />
-					<span class="nm" style:color="var(--gm-{memberColor(st.members, a)})">{label(a)}</span>
+					<button type="button" class="who" data-profile={a} title={t('info')} aria-label="{label(a)}, {t('info')}" onclick={() => onprofile(a)}>
+						<img src={avSrc(a)} alt="" class="av" />
+						<span class="nm" style:color="var(--gm-{memberColor(st.members, a)})">{label(a)}</span>
+					</button>
 					{#if a === st.admin}<span class="badge" title={t('g_admin')} aria-label={t('g_admin')} role="img"><Icon name="crown" size={15} /></span>{/if}
 					{#if !rec.accepted.includes(a) && a !== me}<span class="wait" title={t('g_pending')} aria-label={t('g_pending')} role="img">&hellip;</span>{/if}
 					<span class="acts">
@@ -256,6 +261,26 @@
 		border-radius: 50%;
 		object-fit: cover;
 		image-rendering: pixelated;
+	}
+	.who {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		align-self: stretch;
+		gap: 12px;
+		min-width: 0;
+		/* The whole row up to its left edge reacts to the tap. */
+		margin-left: -18px;
+		padding: 0 0 0 18px;
+		border: 0;
+		background: transparent;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.who:hover {
+		background: var(--panel-2);
 	}
 	.nm {
 		flex: 1;
