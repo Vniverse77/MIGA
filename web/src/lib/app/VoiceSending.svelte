@@ -27,7 +27,7 @@
 		align-items: center;
 		gap: 0.4rem;
 		font-size: 0.78em;
-		color: var(--muted);
+		color: color-mix(in srgb, currentColor 75%, transparent); /* readable on both bubble colours */
 		font-variant-numeric: tabular-nums;
 	}
 	.row span {
@@ -36,7 +36,7 @@
 	.sending button {
 		min-height: 2rem !important;
 		padding: 0 0.7rem;
-		border: 1px solid var(--line);
+		border: 1px solid color-mix(in srgb, currentColor 40%, transparent);
 		border-radius: 999px;
 		background: transparent;
 		color: inherit;

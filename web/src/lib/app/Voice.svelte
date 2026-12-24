@@ -172,7 +172,7 @@
 		gap: 0.45rem;
 		min-height: 1.4rem;
 		font-size: 0.78em;
-		color: var(--muted);
+		color: color-mix(in srgb, currentColor 75%, transparent); /* readable on both bubble colours */
 		font-variant-numeric: tabular-nums;
 	}
 	.dot {
