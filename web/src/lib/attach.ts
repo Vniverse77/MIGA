@@ -9,8 +9,6 @@ export const CHUNK = 64 * 1024;
 const TAG = 16;
 /** The largest file we send or accept (plaintext). The relay allows this plus the tags. */
 export const MAX_ATTACHMENT = 25 * 1024 * 1024;
-/** Longest edge of a re-encoded photo. */
-export const MAX_EDGE = 2048;
 
 /** Attachment metadata. It travels inside the end-to-end encrypted message only. */
 export type Att = {

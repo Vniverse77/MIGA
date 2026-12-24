@@ -1,13 +1,13 @@
 <script lang="ts">
 	// A voice message in a bubble: play/pause, waveform to seek in, time, speed, and a dot until it was played here.
-	// It is loaded like a photo (stored, or downloaded, decrypted and verified). In low-data mode a big one waits for a tap.
+	// It is loaded like a photo (stored, or downloaded, decrypted and verified). A big one can wait for a tap (Settings > Data usage).
 	import { onDestroy, untrack } from 'svelte';
 	import type { Att } from '../attach';
 	import { AttachError, fetchMedia, loadMedia } from '../media';
-	import { lowData } from '../lowdata.svelte';
+	import { autoLoad, backOnline } from '../lowdata.svelte';
 	import { sizeOf } from '../format';
 	import { t } from '../i18n.svelte';
-	import { VOICE_AUTO, clock, unpackWave } from '../voice';
+	import { clock, unpackWave } from '../voice';
 	import { voicePlayer as player } from '../voice-player.svelte';
 	import Icon from './Icon.svelte';
 	import Wave from './Wave.svelte';
@@ -39,7 +39,7 @@
 	$effect(() => {
 		void attempt;
 		const a = att;
-		const hold = lowData.on && a.size > VOICE_AUTO && !wanted;
+		const hold = !wanted && !autoLoad.allows(a);
 		let live = true;
 		if (untrack(() => file)) return;
 		untrack(() => {
@@ -65,6 +65,10 @@
 		return () => {
 			live = false;
 		};
+	});
+
+	$effect(() => {
+		if (backOnline.count) untrack(() => error === 'network' && attempt++);
 	});
 
 	onDestroy(() => {

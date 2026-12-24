@@ -16,6 +16,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import QrCode from './QrCode.svelte';
 	import Attachment from './Attachment.svelte';
 	import Album from './Album.svelte';
+	import UploadPhoto from './UploadPhoto.svelte';
 	import PhotoPreview, { type PickedFile } from './PhotoPreview.svelte';
 	import { AlbumNotes, albumRows, albumSizes, albumStart, itemKey } from '../album';
 	import Viewer from './Viewer.svelte';
@@ -25,7 +26,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import Voice from './Voice.svelte';
 	import VoiceBar from './VoiceBar.svelte';
 	import VoiceSending from './VoiceSending.svelte';
-	import { AttachError, deleteMedia, deleteRemote, fetchMedia, mediaIds, prepare, saveMedia, upload, type Prepared } from '../media';
+	import { AttachError, deleteMedia, deleteRemote, fetchMedia, keepShown, mediaIds, prepare, saveMedia, upload, type Prepared } from '../media';
 	import PhotoCrop from './PhotoCrop.svelte';
 	import { avatarUrl, groupAvatarUrl } from '../avatar';
 	import { GroupsController } from './groups.svelte';
@@ -46,7 +47,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { linkify } from '../links';
 	import { cleanPreview, firstLink, type Preview } from '../preview';
 	import { fetchLinkPreview, previewsAvailable, type Fetched } from '../previewfetch';
-	import { lowData } from '../lowdata.svelte';
+	import { autoLoad, backOnline, lowData } from '../lowdata.svelte';
+	import { LEVELS } from '../autoload';
 	import LinkCard from './LinkCard.svelte';
 	import { eraseWireState, exportNegotiated, importNegotiated, localWireStore, setWireStore } from '../wire';
 	import { VERSION_LABEL, VERSION_TITLE } from '../version';
@@ -545,6 +547,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		progress: number;
 		error: string;
 		thumb: string;
+		/** The picked file itself, for the bubble. */
+		url?: string;
+		video?: boolean;
 		w: number;
 		h: number;
 		voice?: { ms: number; wave: string };
@@ -553,7 +558,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		batch?: string;
 	};
 	let uploads = $state<UploadItem[]>([]);
-	const uploadData = new Map<string, { prepared?: Prepared; sealed?: ReturnType<typeof upload>['sealed']; cancel?: () => void }>();
+	const uploadData = new Map<string, { prepared?: Prepared; before?: Promise<unknown>; cancel?: () => void }>();
 	let fileInput = $state<HTMLInputElement | null>(null);
 	let dragging = $state(false);
 	let attError = $state('');
@@ -827,7 +832,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (!platform.setBottom) return;
 		tick().then(() => {
 			const el = document.querySelector('.composer');
-			const bg = viewer ? '#08080a' : screen === 'chat' && el ? getComputedStyle(el).backgroundColor : getComputedStyle(document.body).backgroundColor;
+			const bg = viewer ? 'rgb(8, 8, 10)' : screen === 'chat' && el ? getComputedStyle(el).backgroundColor : getComputedStyle(document.body).backgroundColor;
 			const m = bg.match(/\d+/g);
 			if (m && m.length >= 3) platform.setBottom?.('#' + m.slice(0, 3).map((n) => Number(n).toString(16).padStart(2, '0')).join(''));
 		});
@@ -1173,7 +1178,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		relay = new RelayClient(relayUrl(), me, {
 			onStatus: (s) => {
 				status = s;
-				if (s === 'online') retryUploads();
+				if (s === 'online') {
+					backOnline.now();
+					retryUploads();
+				}
 			},
 			onReady: () => {
 				// Unanswered on the old connection counts as not sent: everything goes out again, in order.
@@ -3208,7 +3216,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			return Array.from({ length: size }, (_, i) => (id ? { album: { id, i } } : {}));
 		});
 		const batch = randomId();
-		const items = files.map(({ w, h }, n): UploadItem => ({
+		const items = files.map(({ file, w, h, url }, n): UploadItem => ({
 			key: randomId(),
 			batch,
 			peer,
@@ -3219,28 +3227,38 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			progress: 0,
 			error: '',
 			thumb: '',
+			url: url ?? URL.createObjectURL(file),
+			video: file.type.startsWith('video/'),
 			w,
 			h,
 			...places[n]
 		}));
 		uploads.push(...items);
+		// One is compressed while others are sent; the messages leave in the order they were picked.
+		let before: Promise<unknown> = Promise.resolve();
 		for (const [n, item] of items.entries()) {
 			const mine = () => uploads.find((u) => u.key === item.key);
 			if (!mine()) continue; // cancelled while waiting
 			try {
-				const prepared = await prepare(files[n].file, { small: lowData.on && !hd });
+				const prepared = await prepare(files[n].file, { quality: lowData.on ? (hd ? 'standard' : 'small') : hd ? 'hd' : 'standard' });
 				const live = mine();
 				if (!live) continue; // cancelled while preparing
 				live.thumb = prepared.thumb;
 				live.w = prepared.w;
 				live.h = prepared.h;
-				uploadData.set(item.key, { prepared });
-				await sendUpload(item.key);
+				uploadData.set(item.key, { prepared, before });
+				before = sendUpload(item.key);
 			} catch (e) {
 				dropUpload(item.key);
 				showAttError(e instanceof AttachError ? e.code : 'decode');
 			}
 		}
+	}
+
+	/** The bubble has loaded its picture and knows the real proportions. */
+	function sizeUpload(key: string, w: number, h: number): void {
+		const item = uploads.find((u) => u.key === key);
+		if (item && w && h && item.w / item.h !== w / h) [item.w, item.h] = [w, h];
 	}
 
 	async function sendUpload(key: string): Promise<void> {
@@ -3253,8 +3271,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const up = upload(data.prepared, (f) => {
 			const live = uploads.find((u) => u.key === key);
 			if (live) live.progress = f;
-		}, data.sealed);
-		data.sealed = up.sealed;
+		});
 		data.cancel = up.cancel;
 		let att: Att;
 		try {
@@ -3269,6 +3286,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			if (!live.voice) showAttError(code);
 			return;
 		}
+		await data.before;
+		if (!uploads.some((u) => u.key === key)) return void deleteRemote(att); // cancelled while it waited for the one before it
+		if (item.url) keepShown(att.blob, item.url);
 		if (item.album) att = { ...att, album: $state.snapshot(item.album) };
 		const peer = item.peer;
 		if (gc?.get(peer)) {
@@ -3320,6 +3340,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const item = uploads.find((u) => u.key === key);
 		uploads = uploads.filter((u) => u.key !== key);
 		uploadData.delete(key);
+		if (item?.url) URL.revokeObjectURL(item.url);
 		if (!item || (!item.caption && !item.reply)) return;
 		const next = item.batch && uploads.find((u) => u.batch === item.batch);
 		if (next) [next.caption, next.reply] = [item.caption, item.reply];
@@ -4727,20 +4748,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		<div class="bubble mine uploading" data-upload-album={items.length}>
 			<Album items={items.map((u) => ({ ...u, id: u.key, mine: true, state: '', up: u }))}>
 				{#snippet tile({ up: u })}
-					<div class="up-box" data-upload={u.state} role="group" aria-label="{t('att_photo')} {(u.album?.i ?? 0) + 1}">
-						{#if u.thumb}<img src={u.thumb} alt="" aria-hidden="true" />{/if}
-						<div class="up-over">
-							{#if u.state === 'failed'}
-								<div class="row" role="alert">
-									<button type="button" aria-label={t('att_retry')} title={t('att_retry')} onclick={() => sendUpload(u.key)}><Icon name="refresh" size={18} /></button>
-									<button type="button" aria-label={t('att_remove')} title={t('att_remove')} onclick={() => cancelUpload(u.key)}><Icon name="trash" size={18} /></button>
-								</div>
-							{:else}
-								<progress max="1" value={u.state === 'preparing' ? undefined : u.progress} aria-label={t('att_preparing')}></progress>
-								<button type="button" aria-label={t('att_cancel')} title={t('att_cancel')} onclick={() => cancelUpload(u.key)}><Icon name="close" size={16} /></button>
-							{/if}
-						</div>
-					</div>
+					<UploadPhoto {u} tile onretry={() => sendUpload(u.key)} oncancel={() => cancelUpload(u.key)} onsize={(w, h) => sizeUpload(u.key, w, h)} />
 				{/snippet}
 			</Album>
 			{#if items[0].caption}<p class="selectable">{items[0].caption}</p>{/if}
@@ -5151,6 +5159,20 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 							<span>{t('low_label')}</span>
 						</label>
 						<p class="hint">{t('low_note')}</p>
+						<div class="auto-load" class:off={lowData.on}>
+							<h3>{t('auto_title')}</h3>
+							{#each autoLoad.nets as net (net)}
+								<div class="auto-row">
+									{#if net !== 'any'}<span>{t(`auto_${net}`)}</span>{/if}
+									<div class="seg3" role="group" aria-label={t(net === 'any' ? 'auto_title' : `auto_${net}`)} data-auto={net}>
+										{#each LEVELS as level (level)}
+											<button type="button" class:on={autoLoad.level(net) === level} aria-pressed={autoLoad.level(net) === level} disabled={lowData.on} data-level={level} onclick={() => autoLoad.set(net, level)}>{t(`auto_${level}`)}</button>
+										{/each}
+									</div>
+								</div>
+							{/each}
+							<p class="hint">{t(lowData.on ? 'auto_off' : 'auto_note')}</p>
+						</div>
 					</section>
 
 							{:else if curPage === 'privacy'}
@@ -5590,22 +5612,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					{#each uploads.filter((u) => u.peer === active && !u.album) as u (u.key)}
 						<div class="bubble mine uploading" class:failed={u.state === 'failed'} data-upload={u.state}>
 							{#if u.voice}<VoiceSending voice={u.voice} state={u.state} progress={u.progress} error={u.error} onretry={() => sendUpload(u.key)} oncancel={() => cancelUpload(u.key)} />{:else}
-							<div class="up-box" style:aspect-ratio={u.w / u.h} style:--ratio={u.w / u.h}>
-								{#if u.thumb}<img src={u.thumb} alt="" aria-hidden="true" />{/if}
-								<div class="up-over">
-									{#if u.state === 'failed'}
-										<p role="alert">{t(u.error === 'quota' || u.error === 'rate' || u.error === 'network' ? (`att_${u.error}` as 'att_network') : 'att_failed')}</p>
-										<div class="row">
-											<button type="button" onclick={() => sendUpload(u.key)}>{t('att_retry')}</button>
-											<button type="button" onclick={() => cancelUpload(u.key)}>{t('att_remove')}</button>
-										</div>
-									{:else}
-										<p>{u.state === 'preparing' ? t('att_preparing') : t('att_sending', { pct: Math.round(u.progress * 100) })}</p>
-										<progress max="1" value={u.state === 'preparing' ? undefined : u.progress}></progress>
-										<button type="button" onclick={() => cancelUpload(u.key)}>{t('att_cancel')}</button>
-									{/if}
-								</div>
-							</div>
+							<UploadPhoto {u} onretry={() => sendUpload(u.key)} oncancel={() => cancelUpload(u.key)} onsize={(w, h) => sizeUpload(u.key, w, h)} />
 							{#if u.caption}<p class="selectable">{u.caption}</p>{/if}{/if}
 						</div>
 					{/each}
@@ -5823,22 +5830,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					{#each uploads.filter((u) => u.peer === active && !u.album) as u (u.key)}
 						<div class="bubble mine uploading" class:failed={u.state === 'failed'} data-upload={u.state}>
 							{#if u.voice}<VoiceSending voice={u.voice} state={u.state} progress={u.progress} error={u.error} onretry={() => sendUpload(u.key)} oncancel={() => cancelUpload(u.key)} />{:else}
-							<div class="up-box" style:aspect-ratio={u.w / u.h} style:--ratio={u.w / u.h}>
-								{#if u.thumb}<img src={u.thumb} alt="" aria-hidden="true" />{/if}
-								<div class="up-over">
-									{#if u.state === 'failed'}
-										<p role="alert">{t(u.error === 'quota' || u.error === 'rate' || u.error === 'network' ? (`att_${u.error}` as 'att_network') : 'att_failed')}</p>
-										<div class="row">
-											<button type="button" onclick={() => sendUpload(u.key)}>{t('att_retry')}</button>
-											<button type="button" onclick={() => cancelUpload(u.key)}>{t('att_remove')}</button>
-										</div>
-									{:else}
-										<p>{u.state === 'preparing' ? t('att_preparing') : t('att_sending', { pct: Math.round(u.progress * 100) })}</p>
-										<progress max="1" value={u.state === 'preparing' ? undefined : u.progress}></progress>
-										<button type="button" onclick={() => cancelUpload(u.key)}>{t('att_cancel')}</button>
-									{/if}
-								</div>
-							</div>
+							<UploadPhoto {u} onretry={() => sendUpload(u.key)} oncancel={() => cancelUpload(u.key)} onsize={(w, h) => sizeUpload(u.key, w, h)} />
 							{#if u.caption}<p class="selectable">{u.caption}</p>{/if}{/if}
 						</div>
 					{/each}
@@ -6950,6 +6942,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		display: inline-grid;
 		color: var(--muted);
 	}
+	.auto-row {
+		display: grid;
+		gap: 0.35rem;
+		margin: 0.6rem 0;
+	}
+	.auto-load.off .auto-row {
+		opacity: 0.5;
+	}
 	.seg3 {
 		display: grid;
 		grid-template-columns: repeat(3, 1fr);
@@ -7146,71 +7146,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 	.bubble :global(.att) {
 		margin-bottom: 0.3rem;
-	}
-	.up-box {
-		position: relative;
-		width: min(18rem, calc(20rem * var(--ratio)), 70vw);
-		max-height: 20rem;
-		overflow: hidden;
-		border-radius: calc(var(--radius-lg) - 4px);
-		background: var(--panel-2);
-	}
-	.up-box img {
-		position: absolute;
-		inset: 0;
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-		filter: blur(10px);
-		transform: scale(1.15);
-	}
-	.up-over {
-		position: absolute;
-		inset: 0;
-		display: grid;
-		place-content: center;
-		justify-items: center;
-		gap: 0.4rem;
-		padding: 0.6rem;
-		background: color-mix(in srgb, var(--panel) 55%, transparent);
-		color: var(--heading);
-		font-size: 0.85em;
-		text-align: center;
-	}
-	.up-over p {
-		margin: 0;
-	}
-	.up-over progress {
-		width: 8rem;
-	}
-	.up-over button {
-		min-height: 0;
-		padding: 0.25rem 0.8rem;
-		cursor: pointer;
-	}
-	.up-over .row {
-		display: flex;
-		gap: 0.4rem;
-	}
-	[data-upload-album] .up-box {
-		width: 100%;
-		height: 100%;
-		max-height: none;
-		border-radius: 0;
-	}
-	[data-upload-album] progress {
-		width: 3rem;
-		max-width: 80%;
-	}
-	[data-upload-album] .up-over {
-		padding: 0.2rem;
-	}
-	[data-upload-album] .up-over button {
-		display: grid;
-		place-items: center;
-		width: 2.1rem;
-		height: 2.1rem;
-		padding: 0;
 	}
 	.composer .emoji-btn:hover:not(:disabled),
 	.composer .attach-btn:hover:not(:disabled),
@@ -7520,9 +7455,6 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.row > :global(button:only-child),
 	.row > :global(button:first-child:nth-last-child(3)) {
 		grid-column: 1 / -1;
-	}
-	.up-over .row {
-		display: flex;
 	}
 	.about-links,
 	.shell.desktop .about-links {

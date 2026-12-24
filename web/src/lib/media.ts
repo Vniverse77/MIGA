@@ -1,8 +1,10 @@
 // Sending and fetching attachments: image processing, upload/download, local media store.
-import { MAX_ATTACHMENT, MAX_EDGE, cipherSize, cleanAtt, decryptFile, encryptFile, isAnimated, sniffMime, type Att } from './attach';
+import { MAX_ATTACHMENT, cipherSize, cleanAtt, decryptFile, isAnimated, sniffMime, type Att } from './attach';
+import { encodePhoto, makeThumb, PHOTO, seal, type Prepared, type Quality } from './encode';
+import type { Done, Job } from './encode.worker';
 import { platform } from './platform';
 import { openDb, req, tx } from './db';
-import { download, HttpError, Lane, NoStream, uploadPaced } from './transfer';
+import { download, Gate, HttpError, Lane, newPart, NoStream, uploadPaced, type Part } from './transfer';
 
 export class AttachError extends Error {
 	constructor(public code: 'too_big' | 'unsupported' | 'decode' | 'upload' | 'quota' | 'rate' | 'network' | 'gone' | 'corrupt' | 'cancelled') {
@@ -19,33 +21,51 @@ export function blobBase(): string {
 	return u.toString();
 }
 
-const ping = () => fetch(blobBase(), { method: 'OPTIONS' });
+const ping = () => fetch(blobBase(), { method: 'OPTIONS', signal: AbortSignal.timeout?.(20_000) });
 const upLane = new Lane(ping);
 const downLane = new Lane(ping);
+/** Files wait here in the order they were picked: one is sent at a time, several when the link is fast. */
+let uploaded = 0;
+const upGate = new Gate(() => upLane.limit);
 
-/**
- * Low-data mode: a photo goes out with the first of these settings that fits in SMALL_PHOTO bytes, else with the last one.
- * 100 KB take about 4 s to send and 4 s to load at 256 kbit/s.
- */
-export const SMALL_PHOTO = 100_000;
-const SMALL_STEPS = [[1600, 0.7], [1280, 0.7], [1280, 0.5], [1024, 0.5], [1024, 0.35], [800, 0.4]] as const;
+export type { Prepared } from './encode';
 
-export type Prepared = {
-	bytes: Uint8Array;
-	mime: string;
-	w: number;
-	h: number;
-	thumb: string;
-	/** Voice messages: length and waveform. */
-	dur?: number;
-	wave?: string;
-};
+let worker: Worker | null | undefined;
+let jobs = 0;
+const waiting = new Map<number, (out: Prepared | null) => void>();
+
+/** Compresses or encrypts off the main thread. null: not possible here, the caller does it itself. */
+function inWorker(job: { photo: Blob; quality: Quality } | { file: Prepared }): Promise<Prepared | null> {
+	if (worker === undefined) {
+		const failed = () => {
+			worker = null;
+			for (const done of waiting.values()) done(null);
+			waiting.clear();
+		};
+		try {
+			worker = new Worker(new URL('./encode.worker.ts', import.meta.url), { type: 'module' });
+			worker.onmessage = (e: MessageEvent<Done>) => {
+				waiting.get(e.data.id)?.(e.data.out ?? null);
+				waiting.delete(e.data.id);
+			};
+			worker.onerror = failed;
+		} catch {
+			worker = null;
+		}
+	}
+	if (!worker) return Promise.resolve(null);
+	const id = ++jobs;
+	return new Promise((res) => {
+		waiting.set(id, res);
+		worker!.postMessage({ id, ...job } satisfies Job);
+	});
+}
 
 /**
  * Decodes in the web view; when that fails (HEIC/HEIF, a photo too big for the view, an odd encoder) the system
  * decoder of the shell gets a try: it hands back a downscaled JPEG. Throws AttachError('decode') when nothing can read it.
  */
-async function bitmapOf(blob: Blob, maxEdge = MAX_EDGE): Promise<ImageBitmap> {
+async function bitmapOf(blob: Blob, maxEdge: number): Promise<ImageBitmap> {
 	try {
 		return await createImageBitmap(blob);
 	} catch {
@@ -58,35 +78,6 @@ async function bitmapOf(blob: Blob, maxEdge = MAX_EDGE): Promise<ImageBitmap> {
 		// reported below
 	}
 	throw new AttachError('decode');
-}
-
-function canvasBlob(canvas: HTMLCanvasElement, type: string, quality: number): Promise<Blob | null> {
-	return new Promise((res) => canvas.toBlob(res, type, quality));
-}
-
-/** A tiny blurred preview: 24 px wide, under 2 KB. Empty string when it cannot be made. */
-async function makeThumb(source: CanvasImageSource, w: number, h: number): Promise<string> {
-	try {
-		const tw = 24;
-		const th = Math.max(1, Math.round((h / w) * tw));
-		const c = document.createElement('canvas');
-		c.width = tw;
-		c.height = th;
-		c.getContext('2d')!.drawImage(source, 0, 0, tw, th);
-		for (const [type, q] of [['image/webp', 0.5], ['image/jpeg', 0.5], ['image/jpeg', 0.3]] as const) {
-			const blob = await canvasBlob(c, type, q);
-			if (!blob) continue;
-			const url = await new Promise<string>((res) => {
-				const r = new FileReader();
-				r.onload = () => res(String(r.result));
-				r.readAsDataURL(blob);
-			});
-			if (url.length < 2000) return url;
-		}
-	} catch {
-		// A missing preview is fine.
-	}
-	return '';
 }
 
 async function videoInfo(file: Blob): Promise<{ w: number; h: number; thumb: string }> {
@@ -111,13 +102,14 @@ async function videoInfo(file: Blob): Promise<{ w: number; h: number; thumb: str
 
 /**
  * Turns a picked file into what gets encrypted.
- * Photos are decoded and redrawn on a canvas (longest edge at most 2048 px), which drops all
+ * Photos are decoded and redrawn on a canvas (`quality`: see PHOTO), which drops all
  * metadata (EXIF, GPS, camera). Animated GIF/WebP/PNG and MP4/WebM go out unchanged, so the animation
  * survives; those files can carry metadata (MP4 and WebM especially), which is NOT removed.
- * `small` (low-data mode): see SMALL_STEPS.
+ * `maxEdge` and `still` are for link preview pictures.
  */
-export async function prepare(file: Blob, opts: { maxEdge?: number; still?: boolean; small?: boolean } = {}): Promise<Prepared> {
-	const maxEdge = opts.maxEdge ?? MAX_EDGE;
+export async function prepare(file: Blob, opts: { maxEdge?: number; still?: boolean; quality?: Quality } = {}): Promise<Prepared> {
+	const { steps, fits } = opts.maxEdge ? { steps: [[opts.maxEdge, 0.85]] as const, fits: Infinity } : PHOTO[opts.quality ?? 'standard'];
+	const maxEdge = steps[0][0];
 	if (file.size > MAX_ATTACHMENT) throw new AttachError('too_big');
 	if (file.size === 0) throw new AttachError('unsupported');
 	const head = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
@@ -128,86 +120,62 @@ export async function prepare(file: Blob, opts: { maxEdge?: number; still?: bool
 	if (opts.still && !/^image\/(jpeg|png|webp|gif)$/.test(mime)) throw new AttachError('unsupported');
 	if (mime === 'video/mp4' || mime === 'video/webm') {
 		const info = await videoInfo(file);
-		return { bytes: new Uint8Array(await file.arrayBuffer()), mime, ...info };
+		return sealed({ bytes: new Uint8Array(await file.arrayBuffer()), mime, ...info });
 	}
 	// Animated pictures are sent as they are.
 	if (!opts.still && isAnimated(head, mime)) {
 		const bytes = new Uint8Array(await file.arrayBuffer());
-		const bmp = await bitmapOf(new Blob([bytes], { type: mime }));
+		const bmp = await bitmapOf(new Blob([bytes], { type: mime }), maxEdge);
 		const out = { bytes, mime, w: bmp.width, h: bmp.height, thumb: await makeThumb(bmp, bmp.width, bmp.height) };
 		bmp.close();
-		return out;
+		return sealed(out);
+	}
+	if (!opts.maxEdge) {
+		const out = await inWorker({ photo: file, quality: opts.quality ?? 'standard' });
+		if (out) return out;
 	}
 	const bmp = await bitmapOf(file, maxEdge);
 	try {
-		if (!opts.small) return await encodePhoto(bmp, maxEdge, 0.85);
-		let out: Prepared | null = null;
-		for (const [edge, quality] of SMALL_STEPS) {
-			// A small picture gives the same size at every edge: only the quality changes then.
-			out = await encodePhoto(bmp, edge, quality);
-			if (out.bytes.length <= SMALL_PHOTO) break;
-		}
-		return out!;
+		const out = await encodePhoto(bmp, steps, fits);
+		if (!out) throw new AttachError('decode');
+		return out;
 	} finally {
 		bmp.close();
 	}
 }
 
-async function encodePhoto(bmp: ImageBitmap, maxEdge: number, quality: number): Promise<Prepared> {
-	const scale = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
-	const w = Math.max(1, Math.round(bmp.width * scale));
-	const h = Math.max(1, Math.round(bmp.height * scale));
-	const c = document.createElement('canvas');
-	c.width = w;
-	c.height = h;
-	const g = c.getContext('2d')!;
-	g.imageSmoothingQuality = 'high';
-	g.drawImage(bmp, 0, 0, w, h);
-	const thumb = await makeThumb(c, w, h);
-	// WebP when the browser can make it (keeps transparency), else JPEG on white.
-	let blob = await canvasBlob(c, 'image/webp', quality);
-	if (!blob || blob.type !== 'image/webp') {
-		const flat = document.createElement('canvas');
-		flat.width = w;
-		flat.height = h;
-		const f = flat.getContext('2d')!;
-		f.fillStyle = '#fff';
-		f.fillRect(0, 0, w, h);
-		f.drawImage(c, 0, 0);
-		blob = await canvasBlob(flat, 'image/jpeg', quality);
-	}
-	if (!blob) throw new AttachError('decode');
-	return { bytes: new Uint8Array(await blob.arrayBuffer()), mime: blob.type, w, h, thumb };
-}
+/** Large files are encrypted in the worker too. */
+const sealed = async (p: Prepared): Promise<Prepared> => (await inWorker({ file: p })) ?? p;
 
 export type Upload = { promise: Promise<Att>; cancel: () => void };
 
 /** Encrypts and uploads. `onProgress` gets 0..1. The promise resolves with the full message metadata. */
-export function upload(p: Prepared, onProgress: (f: number) => void, reuse?: { cipher: Uint8Array; att: Omit<Att, 'blob' | 'del'> }): Upload & { sealed: { cipher: Uint8Array; att: Omit<Att, 'blob' | 'del'> } } {
-	const sealed =
-		reuse ??
-		(() => {
-			const e = encryptFile(p.bytes);
-			return { cipher: e.cipher, att: { key: e.key, nonce: e.nonce, hash: e.hash, mime: p.mime, size: p.bytes.length, w: p.w, h: p.h, thumb: p.thumb, ...(p.dur ? { dur: p.dur, wave: p.wave } : {}) } };
-		})();
+export function upload(p: Prepared, onProgress: (f: number) => void): Upload {
+	const sealed = (p.sealed ??= seal(p)); // a second try sends the same bytes
 	const stop = new AbortController();
+	// A voice message goes ahead of photos and videos; those leave in the order they were picked.
+	const order = p.dur ? 0 : ++uploaded;
 	const answered = (status: number, body: { id?: string; del?: string } | null): Att => {
 		if (status === 201 && body?.id) return { ...sealed.att, blob: body.id, del: body.del };
 		throw new AttachError(status === 413 ? 'too_big' : status === 507 ? 'quota' : status === 429 ? 'rate' : 'upload');
 	};
-	const promise = (async () => {
+	const send = async () => {
+		if (stop.signal.aborted) throw new AttachError('cancelled');
 		try {
-			const res = await uploadPaced(upLane, blobBase(), sealed.cipher, onProgress, stop.signal);
+			const res = await uploadPaced(upLane, blobBase(), sealed.cipher, (f) => (onProgress(f), upGate.next()), stop.signal, () => order);
 			return answered(res.status, await res.json().catch(() => null));
 		} catch (e) {
 			if (stop.signal.aborted) throw new AttachError('cancelled');
 			if (e instanceof AttachError) throw e;
 			if (!(e instanceof NoStream)) throw new AttachError('network');
 		}
+		const t = Date.now();
 		const xhr = await uploadWhole(sealed.cipher, onProgress, stop.signal);
+		upLane.note(sealed.cipher.length, Date.now() - t);
 		return answered(xhr.status, xhr.response);
-	})();
-	return { promise, cancel: () => stop.abort(), sealed };
+	};
+	const promise = p.dur ? send() : upGate.run(send);
+	return { promise, cancel: () => stop.abort() };
 }
 
 /** The whole file in one request: for web views without streamed uploads, and without HTTP/2. */
@@ -295,6 +263,52 @@ export async function deleteMedia(ids: string[]): Promise<void> {
 	}
 }
 
+/** Pictures shown while they were sent: the message takes over the same one, so nothing flashes. The taker revokes the URL. */
+const shown = new Map<string, string>();
+export function keepShown(id: string, url: string): void {
+	shown.set(id, url);
+}
+export function takeShown(id: string): string {
+	const url = shown.get(id) ?? '';
+	shown.delete(id);
+	return url;
+}
+
+/** Attachments a person can see right now: their downloads go first. */
+const onScreen = new Set<string>();
+export function setOnScreen(id: string, on: boolean): void {
+	if (on) onScreen.add(id);
+	else onScreen.delete(id);
+}
+
+/** Downloads that were cut off; the next try goes on from there. */
+const parts = new Map<string, Part>();
+const RETRY_MS = [1000, 2000, 4000];
+
+async function fetchCipher(att: Att, onProgress: (f: number) => void): Promise<Uint8Array> {
+	const id = att.blob;
+	const total = cipherSize(att.size);
+	let part = parts.get(id);
+	if (part?.bytes.length !== total) parts.set(id, (part = newPart(total)));
+	for (let tries = 0; ; tries++) {
+		const from = part.at;
+		try {
+			const done = await download(downLane, `${blobBase()}/${id}`, total, onProgress, part, () => total - part.at + (onScreen.has(id) ? 0 : MAX_ATTACHMENT * 2));
+			parts.delete(id);
+			return done;
+		} catch (e) {
+			// 5xx: the relay is restarting behind its front server.
+			if (e instanceof HttpError && e.status < 500) {
+				parts.delete(id);
+				throw e;
+			}
+			if (part.at > from) tries = 0;
+			if (tries >= RETRY_MS.length) throw e;
+			await new Promise((r) => setTimeout(r, RETRY_MS[tries]));
+		}
+	}
+}
+
 type Load = { job: Promise<Blob>; progress: Set<(f: number) => void> };
 const inflight = new Map<string, Load>();
 
@@ -311,7 +325,7 @@ export function fetchMedia(att: Att, onProgress?: (f: number) => void): Promise<
 		if (local) return local;
 		let cipher: Uint8Array;
 		try {
-			cipher = await download(downLane, `${blobBase()}/${att.blob}`, cipherSize(att.size), (f) => progress.forEach((p) => p(f)));
+			cipher = await fetchCipher(att, (f) => progress.forEach((p) => p(f)));
 		} catch (e) {
 			const status = e instanceof HttpError ? e.status : 0;
 			throw new AttachError(status === 404 ? 'gone' : status === 416 ? 'corrupt' : 'network');

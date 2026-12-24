@@ -1,6 +1,6 @@
 <script module lang="ts">
 	/** One file to send. `w` and `h` are known once its picture has loaded here; until then 4 by 3. */
-	export type PickedFile = { file: File; w: number; h: number };
+	export type PickedFile = { file: File; w: number; h: number; /** Object URL of the picture shown here. Whoever gets it revokes it. */ url?: string };
 </script>
 
 <script lang="ts">
@@ -10,7 +10,6 @@
 	import { flushSync, onDestroy, onMount } from 'svelte';
 	import { ALBUM_MIN, albumSizes } from '../album';
 	import { t } from '../i18n.svelte';
-	import { lowData } from '../lowdata.svelte';
 	import { prepare } from '../media';
 	import { platform } from '../platform';
 	import Album from './Album.svelte';
@@ -25,7 +24,7 @@
 	let items = $state.raw<Item[]>(files.map((file, i) => ({ id: String(i), mine: true, file, w: 4, h: 3, url: URL.createObjectURL(file), video: file.type.startsWith('video/'), bad: false, tried: false, seconds: 0 })));
 	let at = $state(0);
 	let grouped = $state(true);
-	/** The one quality switch: photos go out in the better quality. Off for every new selection. */
+	/** The one quality switch: photos go out in the next better quality. Off for every new selection. */
 	let hd = $state(false);
 	/** The stage shows the messages as the chat will, instead of one picture. */
 	let look = $state(false);
@@ -34,10 +33,11 @@
 	let field = $state<HTMLTextAreaElement | null>(null);
 	let strip = $state<HTMLElement | null>(null);
 	let gone = false;
+	let sent = false;
 	const cur = $derived(items[Math.min(at, items.length - 1)]);
 	const albums = $derived(items.length >= ALBUM_MIN);
 	/** Videos and animations go out as they are, so there is nothing to choose for them. */
-	const choice = $derived(lowData.on && items.some((i) => !i.video && !i.bad && i.file.type !== 'image/gif'));
+	const choice = $derived(items.some((i) => !i.video && !i.bad && i.file.type !== 'image/gif'));
 	/** The messages this becomes: one list of items each. */
 	const parts = $derived.by(() => {
 		let from = 0;
@@ -66,7 +66,7 @@
 		gone = true;
 		cancelAnimationFrame(frame);
 		clearTimeout(hold);
-		for (const i of items) URL.revokeObjectURL(i.url);
+		if (!sent) for (const i of items) URL.revokeObjectURL(i.url);
 	});
 	$effect(() => {
 		if (!lifted) strip?.children[at]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -176,7 +176,7 @@
 		return { destroy: () => el.removeEventListener('touchmove', stop) };
 	}
 
-	const send = () => onsend(items.map(({ file, w, h }) => ({ file, w, h })), grouped, hd);
+	const send = () => ((sent = true), onsend(items.map(({ file, w, h, url, bad }) => ({ file, w, h, url: bad ? '' : url })), grouped, hd));
 
 	function onkeydown(e: KeyboardEvent): void {
 		// The page under the preview must not react as well (Esc there drops the quote).

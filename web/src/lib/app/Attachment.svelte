@@ -1,11 +1,11 @@
 <script lang="ts">
 	// One photo / GIF / video inside a bubble: blurred thumbnail first, then the decrypted file.
 	// The file comes from IndexedDB, or is downloaded, decrypted and verified; it is shown through an
-	// object URL that is revoked when the component goes away. In low-data mode the download waits for a tap.
+	// object URL that is revoked when the component goes away. The download can wait for a tap (Settings > Data usage).
 	import { onDestroy, untrack } from 'svelte';
 	import type { Att } from '../attach';
-	import { AttachError, fetchMedia, loadMedia } from '../media';
-	import { lowData } from '../lowdata.svelte';
+	import { AttachError, fetchMedia, loadMedia, setOnScreen, takeShown } from '../media';
+	import { autoLoad, backOnline } from '../lowdata.svelte';
 	import { sizeOf } from '../format';
 	import { t, type MessageKey } from '../i18n.svelte';
 	import Icon from './Icon.svelte';
@@ -18,12 +18,15 @@
 	let error = $state<string>('');
 	let busy = $state(false);
 	let attempt = $state(0);
-	/** Low-data mode: nothing was asked from the relay yet. */
+	/** Too big to load by itself: nothing was asked from the relay yet. */
 	let waiting = $state(false);
-	/** The person tapped: this one loads in low-data mode too. */
+	/** The person tapped: this one loads whatever the settings say. */
 	let wanted = $state(false);
 	let progress = $state(0);
 	let current = '';
+	/** The picture this one was sent with stays until the real one has loaded. */
+	// svelte-ignore state_referenced_locally
+	const sent = takeShown(att.blob);
 	let thumbOk = $state(false);
 	let fullOk = $state(false);
 	let seconds = $state(0);
@@ -41,7 +44,7 @@
 	$effect(() => {
 		void attempt;
 		const a = att;
-		const hold = lowData.on && !wanted;
+		const hold = !wanted && !autoLoad.allows(a);
 		let live = true;
 		if (untrack(() => url)) return; // shown already: the setting changes nothing here
 		untrack(() => {
@@ -75,14 +78,36 @@
 		};
 	});
 
-	onDestroy(revoke);
+	$effect(() => {
+		if (backOnline.count) untrack(() => error === 'network' && attempt++);
+	});
+
+	/** What is on the screen loads first. */
+	function watch(el: HTMLElement) {
+		const id = att.blob;
+		const eye = new IntersectionObserver(([e]) => setOnScreen(id, e.isIntersecting));
+		eye.observe(el);
+		return {
+			destroy() {
+				eye.disconnect();
+				setOnScreen(id, false);
+			}
+		};
+	}
+
+	onDestroy(() => {
+		revoke();
+		if (sent) URL.revokeObjectURL(sent);
+	});
 
 	const errorKey = (code: string): MessageKey =>
 		code === 'gone' ? 'att_gone' : code === 'corrupt' ? 'att_corrupt' : 'att_network';
 </script>
 
-<div class="att" style:aspect-ratio={ratio} style:--ratio={ratio} data-state={url ? 'ready' : error ? 'error' : waiting ? 'waiting' : 'loading'}>
-	{#if att.thumb}
+<div class="att" use:watch style:aspect-ratio={ratio} style:--ratio={ratio} data-state={url ? 'ready' : error ? 'error' : waiting ? 'waiting' : 'loading'}>
+	{#if sent && !isVideo}
+		<img class="thumb sent in" src={sent} alt="" aria-hidden="true" />
+	{:else if att.thumb}
 		<img class="thumb" class:in={thumbOk} src={att.thumb} alt="" aria-hidden="true" onload={() => (thumbOk = true)} />
 	{/if}
 	{#if url}
@@ -112,9 +137,8 @@
 			<span>{t('att_tap')}</span>
 		</button>
 	{:else if busy}
-		<div class="state" role="status">
-			<p>{t('att_loading')}{#if progress}&nbsp;{Math.round(progress * 100)}%{/if}</p>
-			{#if progress}<progress max="1" value={progress} aria-label={t('att_loading')}></progress>{/if}
+		<div class="coming" role="status" aria-label={t('att_loading')}>
+			{#if progress}<progress max="1" value={progress} aria-hidden="true"></progress>{/if}
 		</div>
 	{/if}
 	{#if isVideo && tile && !error}<PlayMark {seconds} size={34} />{/if}
@@ -183,10 +207,23 @@
 	.state p {
 		margin: 0;
 	}
-	.state progress {
-		width: 7rem;
-		max-width: 100%;
+	/* The blurred preview stays free to see, with a thin line for the progress. */
+	.coming {
+		position: absolute;
+		right: 0.6rem;
+		bottom: 0.6rem;
+		left: 0.6rem;
+	}
+	.coming progress {
+		display: block;
+		width: 100%;
+		height: 4px;
 		accent-color: var(--accent);
+	}
+	.thumb.sent {
+		filter: none;
+		transform: none;
+		transition: none;
 	}
 	.get {
 		width: 100%;

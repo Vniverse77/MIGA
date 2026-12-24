@@ -1,4 +1,5 @@
 // Local persistence. Everything stays in this browser; nothing here is sent anywhere.
+import { DEFAULT_LEVELS, LEVELS, type Level, type Net } from './autoload';
 import {
 	bytesToHex,
 	hexToBytes,
@@ -71,6 +72,7 @@ const KEY_BLOCKED = 'miga.blocked';
 const KEY_RECEIPTS = 'miga.receipts';
 const KEY_LINKPREV = 'miga.linkpreview';
 const KEY_LOWDATA = 'miga.lowdata';
+const KEY_AUTOLOAD = 'miga.autoload';
 const KEY_VOICE_SPEED = 'miga.voicespeed';
 const KEY_VOICE_HEARD = 'miga.voiceheard';
 const KEY_LIVE = 'miga.live';
@@ -243,6 +245,24 @@ export function loadLowData(): boolean {
 export function saveLowData(on: boolean): void {
 	try {
 		localStorage.setItem(KEY_LOWDATA, on ? '1' : '0');
+	} catch {
+		// Kept for this session only.
+	}
+}
+
+/** Automatic download per kind of connection. Unknown values are left out, the defaults apply then. */
+export function loadAutoLevels(): Partial<Record<Net, Level>> {
+	try {
+		const saved = Object.entries(JSON.parse(localStorage.getItem(KEY_AUTOLOAD) ?? '{}'));
+		return Object.fromEntries(saved.filter(([net, level]) => net in DEFAULT_LEVELS && LEVELS.includes(level as Level)));
+	} catch {
+		return {};
+	}
+}
+
+export function saveAutoLevels(levels: Record<Net, Level>): void {
+	try {
+		localStorage.setItem(KEY_AUTOLOAD, JSON.stringify(levels));
 	} catch {
 		// Kept for this session only.
 	}
@@ -506,6 +526,7 @@ export async function eraseAll(): Promise<void> {
 		KEY_RECEIPTS,
 		KEY_LINKPREV,
 		KEY_LOWDATA,
+		KEY_AUTOLOAD,
 		KEY_VOICE_SPEED,
 		KEY_VOICE_HEARD,
 		KEY_FILTERED,

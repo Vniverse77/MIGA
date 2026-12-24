@@ -18,9 +18,9 @@ export function nextSize(size: number, ms: number): number {
 	return Math.min(LARGEST, Math.max(SMALLEST, next));
 }
 
-type Waiter = { left: number; go: () => void };
+type Waiter = { rank: () => number; go: () => void };
 
-/** One direction of the link. All transfers of that direction take turns; the one with the least left goes first. */
+/** One direction of the link. All transfers of that direction take turns; the one with the lowest rank goes first. */
 export class Lane {
 	size = FIRST;
 	private rtt = 0;
@@ -33,7 +33,7 @@ export class Lane {
 	constructor(private ping: () => Promise<unknown>) {}
 
 	/** A slow link carries one piece at a time; on a fast one several files load side by side. */
-	private get limit(): number {
+	get limit(): number {
 		return this.size >= 8 * FIRST ? 4 : 1;
 	}
 
@@ -44,7 +44,7 @@ export class Lane {
 		setTimeout(() => {
 			this.picking = false;
 			while (this.waiting.length && this.running < this.limit) {
-				const next = this.waiting.reduce((a, b) => (b.left < a.left ? b : a));
+				const next = this.waiting.reduce((a, b) => (b.rank() < a.rank() ? b : a));
 				this.waiting.splice(this.waiting.indexOf(next), 1);
 				this.running++;
 				next.go();
@@ -52,10 +52,21 @@ export class Lane {
 		}, 0);
 	}
 
-	/** Runs `piece` when it is its turn. `left`: bytes this transfer still has to move. */
-	async turn<T>(left: number, piece: (size: number) => Promise<T>): Promise<T> {
+	/** `bytes` took `ms`. A piece smaller than the present size can only show that the link is faster, never that it is slower. */
+	private learn(bytes: number, ms: number): void {
+		if (bytes >= this.size) this.size = nextSize(this.size, ms);
+		else if (bytes >= SMALLEST) this.size = Math.max(this.size, nextSize(this.size, (ms * this.size) / bytes));
+	}
+	/** The same for a file that went out whole. */
+	note(bytes: number, ms: number): void {
+		this.learn(Math.min(bytes, this.size), (ms * Math.min(bytes, this.size)) / bytes);
+		this.pick();
+	}
+
+	/** Runs `piece` when it is its turn. `left`: bytes this transfer still has to move, the shortest goes first unless `rank` says otherwise. */
+	async turn<T>(left: number, piece: (size: number) => Promise<T>, rank = () => left): Promise<T> {
 		await new Promise<void>((go) => {
-			this.waiting.push({ left, go });
+			this.waiting.push({ rank, go });
 			this.pick();
 		});
 		try {
@@ -70,11 +81,38 @@ export class Lane {
 			const out = await piece(size);
 			const ms = Date.now() - t;
 			this.rtt = Math.min(this.rtt, ms);
-			if (left >= size && size === this.size) this.size = nextSize(size, ms - this.rtt);
+			if (size === this.size) this.learn(Math.min(left, size), ms - this.rtt);
 			return out;
 		} finally {
 			this.running--;
 			this.pick();
+		}
+	}
+}
+
+/** Lets as many jobs run side by side as `width` says, the others wait in their order. */
+export class Gate {
+	private running = 0;
+	private waiting: (() => void)[] = [];
+	constructor(private width: () => number) {}
+
+	/** Also to be called when the width may have grown. */
+	next(): void {
+		while (this.waiting.length && this.running < this.width()) {
+			this.running++;
+			this.waiting.shift()!();
+		}
+	}
+	async run<T>(job: () => Promise<T>): Promise<T> {
+		await new Promise<void>((go) => {
+			this.waiting.push(go);
+			this.next();
+		});
+		try {
+			return await job();
+		} finally {
+			this.running--;
+			this.next();
 		}
 	}
 }
@@ -89,40 +127,54 @@ export class HttpError extends Error {
 type Progress = (done: number) => void;
 
 let ranges = true;
+/** So long without a byte means the connection is dead, whatever the system still thinks of it. */
+const STALL_MS = 20_000;
+
+/** What has arrived of a file. After a drop the same one goes back in, and the rest follows. */
+export type Part = { bytes: Uint8Array; at: number };
+export const newPart = (total: number): Part => ({ bytes: new Uint8Array(total), at: 0 });
 
 /** Downloads `total` bytes in pieces. A relay or web view that will not do ranges gets one plain request. */
-export async function download(lane: Lane, url: string, total: number, onProgress: Progress): Promise<Uint8Array> {
-	const out = new Uint8Array(total);
-	let at = 0;
+export async function download(lane: Lane, url: string, total: number, onProgress: Progress, part = newPart(total), rank?: () => number): Promise<Uint8Array> {
+	const out = part.bytes;
+	let at = part.at;
 	while (at < total) {
 		const done = await lane.turn(total - at, async (size) => {
 			const end = Math.min(total, at + size);
 			const whole = !ranges || (at === 0 && end === total);
 			let res: Response;
+			const stop = new AbortController();
+			let stall = setTimeout(() => stop.abort(), STALL_MS);
 			try {
-				res = await fetch(url, whole ? {} : { headers: { Range: `bytes=${at}-${end - 1}` } });
-			} catch (e) {
-				if (whole || at > 0) throw e;
-				res = await fetch(url); // refused before it left (a web view that asks permission for `Range`), or no network: this throws too
-				ranges = false;
-			}
-			if (!res.ok) throw new HttpError(res.status);
-			if (res.status !== 206) at = 0; // the whole file came
-			const reader = res.body?.getReader();
-			if (!reader) throw new HttpError(res.status);
-			for (;;) {
-				const { done, value } = await reader.read();
-				if (done) break;
-				if (at + value.length > total) {
-					void reader.cancel();
-					throw new HttpError(416); // not the file the message describes
+				try {
+					res = await fetch(url, { signal: stop.signal, ...(whole ? {} : { headers: { Range: `bytes=${at}-${end - 1}` } }) });
+				} catch (e) {
+					if (whole || at > 0) throw e;
+					res = await fetch(url, { signal: stop.signal }); // refused before it left (a web view that asks permission for `Range`), or no network: this throws too
+					ranges = false;
 				}
-				out.set(value, at);
-				at += value.length;
-				onProgress(at / total);
+				if (!res.ok) throw new HttpError(res.status);
+				if (res.status !== 206) part.at = at = 0; // the whole file came
+				const reader = res.body?.getReader();
+				if (!reader) throw new HttpError(res.status);
+				for (;;) {
+					const { done, value } = await reader.read();
+					if (done) break;
+					clearTimeout(stall);
+					stall = setTimeout(() => stop.abort(), STALL_MS);
+					if (at + value.length > total) {
+						void reader.cancel();
+						throw new HttpError(416); // not the file the message describes
+					}
+					out.set(value, at);
+					part.at = at += value.length;
+					onProgress(at / total);
+				}
+				return res.status !== 206 || at < end;
+			} finally {
+				clearTimeout(stall);
 			}
-			return res.status !== 206 || at < end;
-		});
+		}, rank);
 		if (done) break;
 	}
 	if (at !== total) throw new HttpError(416);
@@ -152,7 +204,7 @@ function miss(): NoStream {
 export class NoStream extends Error {}
 
 /** Uploads in pieces. Resolves with the relay's answer. Throws NoStream when the caller must send the file whole. */
-export async function uploadPaced(lane: Lane, url: string, data: Uint8Array, onProgress: Progress, signal: AbortSignal): Promise<Response> {
+export async function uploadPaced(lane: Lane, url: string, data: Uint8Array, onProgress: Progress, signal: AbortSignal, rank?: () => number): Promise<Response> {
 	streams ??= url.startsWith('https:') && canStream();
 	if (!streams) throw new NoStream();
 	let at = 0;
@@ -174,7 +226,7 @@ export async function uploadPaced(lane: Lane, url: string, data: Uint8Array, onP
 						if (back.ok) moved = true;
 						onProgress(at / data.length);
 					}
-				});
+				}, rank);
 			}
 		},
 		{ highWaterMark: 0 }
