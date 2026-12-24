@@ -1,5 +1,7 @@
 // One interface, three implementations. Each build contains exactly one of them
 // (see index.ts), so code written for one environment is never shipped to another.
+import type { Pipe } from '../transfer';
+
 export type Target = 'web' | 'desktop' | 'mobile';
 
 export type NotifyPermission = 'granted' | 'denied' | 'default' | 'unsupported';
@@ -138,6 +140,8 @@ export interface Platform {
 	 * JPEG of at most `maxEdge` px (rotation applied, metadata dropped). Null when it cannot. Absent elsewhere.
 	 */
 	readonly convertImage?: (bytes: Uint8Array, maxEdge: number) => Promise<Uint8Array | null>;
+	/** Linux app: an upload of `size` bytes to the relay that the page feeds piece by piece. Absent elsewhere. */
+	readonly upload?: (size: number) => Promise<Pipe>;
 	/** Native clipboard of the desktop and Android shells; absent in the browser. */
 	readonly clipboard?: NativeClipboard;
 	/** Absent in the browser build: sending a link there never contacts the site. */

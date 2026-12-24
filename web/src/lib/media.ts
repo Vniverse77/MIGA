@@ -4,7 +4,7 @@ import { encodePhoto, makeThumb, PHOTO, seal, type Prepared, type Quality } from
 import type { Done, Job } from './encode.worker';
 import { platform } from './platform';
 import { openDb, req, tx } from './db';
-import { download, Gate, HttpError, Lane, newPart, NoStream, uploadPaced, type Part } from './transfer';
+import { download, Gate, HttpError, Lane, newPart, NoStream, uploadPaced, uploadPiped, type Part } from './transfer';
 
 export class AttachError extends Error {
 	constructor(public code: 'too_big' | 'unsupported' | 'decode' | 'upload' | 'quota' | 'rate' | 'network' | 'gone' | 'corrupt' | 'cancelled') {
@@ -24,7 +24,7 @@ export function blobBase(): string {
 const ping = () => fetch(blobBase(), { method: 'OPTIONS', signal: AbortSignal.timeout?.(20_000) });
 const upLane = new Lane(ping);
 const downLane = new Lane(ping);
-/** Files wait here in the order they were picked: one is sent at a time, several when the link is fast. */
+/** Files wait here in the order they were picked: one is sent at a time, two when the link is fast. */
 let uploaded = 0;
 const upGate = new Gate(() => upLane.limit);
 
@@ -162,7 +162,11 @@ export function upload(p: Prepared, onProgress: (f: number) => void): Upload {
 	const send = async () => {
 		if (stop.signal.aborted) throw new AttachError('cancelled');
 		try {
-			const res = await uploadPaced(upLane, blobBase(), sealed.cipher, (f) => (onProgress(f), upGate.next()), stop.signal, () => order);
+			const pipe = await platform.upload?.(sealed.cipher.length).catch(() => null);
+			const moved = (f: number) => (onProgress(f), upGate.next());
+			const res = pipe
+				? await uploadPiped(upLane, pipe, sealed.cipher, moved, stop.signal, () => order)
+				: await uploadPaced(upLane, blobBase(), sealed.cipher, moved, stop.signal, () => order);
 			return answered(res.status, await res.json().catch(() => null));
 		} catch (e) {
 			if (stop.signal.aborted) throw new AttachError('cancelled');
@@ -174,7 +178,7 @@ export function upload(p: Prepared, onProgress: (f: number) => void): Upload {
 		upLane.note(sealed.cipher.length, Date.now() - t);
 		return answered(xhr.status, xhr.response);
 	};
-	const promise = p.dur ? send() : upGate.run(send);
+	const promise = upGate.run(send, !!p.dur);
 	return { promise, cancel: () => stop.abort() };
 }
 

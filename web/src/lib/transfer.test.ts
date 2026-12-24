@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from 'jsr:@std/assert@1';
-import { download, Gate, HttpError, Lane, newPart, nextSize, NoStream, uploadPaced } from './transfer.ts';
+import { download, Gate, HttpError, Lane, newPart, nextSize, NoStream, uploadPaced, uploadPiped } from './transfer.ts';
 import { cipherSize, encryptFile } from './attach.ts';
 
 const KB = 1024;
@@ -146,4 +146,36 @@ Deno.test('transfer: files wait in their order, more run once the link is known 
 	gate.next();
 	await Promise.all(all);
 	assertEquals(log.slice(5), ['+4', '-4', '-3']);
+	// Never a third at once, whatever the width; an urgent one is next, and runs beside another when the width is 1.
+	let at = 0;
+	let most = 0;
+	log.length = 0;
+	const busy = (n: string, urgent = false) => gate.run(async () => { log.push(n); most = Math.max(most, ++at); await sleep(8); at--; }, urgent);
+	await Promise.all([busy('a'), busy('b'), busy('c'), busy('d'), busy('v', true)]);
+	assertEquals([most, log.join('')], [2, 'abvcd']);
+	width = 1;
+	log.length = 0;
+	const row = [busy('a'), busy('b')];
+	await sleep(2);
+	await Promise.all([...row, busy('v', true)]);
+	assertEquals(log.join(''), 'avb');
+});
+
+Deno.test('transfer: the pieces for the shell are complete and in order; a refusal or a cancel closes the upload', async () => {
+	const file = Uint8Array.from({ length: 300 * KB }, (_, i) => i * 7);
+	const run = async (failAt: number, stop = new AbortController()) => {
+		const got: Uint8Array[] = [];
+		let closed = 0;
+		const pipe = { piece: async (b: Uint8Array) => { if (got.length === failAt) { if (stop.signal.reason === undefined && failAt === 1) stop.abort(); throw new Error('closed'); } got.push(b); }, end: () => Promise.resolve({ status: 201, body: '{"id":"x"}' }), cancel: () => void closed++ };
+		const res = await uploadPiped(new Lane(() => Promise.resolve()), pipe, file, () => {}, stop.signal).catch((e) => e);
+		return { res, got, closed };
+	};
+	const ok = await run(99);
+	assertEquals([ok.res.status, (await ok.res.json()).id, ok.closed], [201, 'x', 0]);
+	assertEquals(new Uint8Array(await new Blob(ok.got as BlobPart[]).arrayBuffer()), file);
+	assertEquals(ok.got.length > 1, true);
+	const refused = await run(2);
+	assertEquals([refused.res instanceof NoStream, refused.closed], [true, 1]);
+	const cancelled = await run(1);
+	assertEquals([cancelled.res instanceof NoStream, cancelled.closed], [false, 1]);
 });

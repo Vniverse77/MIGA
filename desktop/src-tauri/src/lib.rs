@@ -17,6 +17,8 @@
 // The page may call four small commands (tray_state, set_keep_in_tray, set_notify, set_unread). They carry
 // booleans and one number; nothing else crosses from the page to the shell.
 mod preview;
+#[cfg(target_os = "linux")]
+mod upload;
 #[cfg(desktop)]
 mod backup;
 
@@ -306,6 +308,8 @@ pub fn run() {
     let builder = builder
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_clipboard_manager::init());
+    #[cfg(target_os = "linux")]
+    let builder = builder.manage(upload::Uploads::default());
     #[cfg(desktop)]
     let builder = builder
         .invoke_handler(tauri::generate_handler![
@@ -319,7 +323,15 @@ pub fn run() {
             backup::backup_check,
             backup::backup_forget,
             preview::fetch_preview,
-            preview::fetch_preview_image
+            preview::fetch_preview_image,
+            #[cfg(target_os = "linux")]
+            upload::upload_start,
+            #[cfg(target_os = "linux")]
+            upload::upload_piece,
+            #[cfg(target_os = "linux")]
+            upload::upload_end,
+            #[cfg(target_os = "linux")]
+            upload::upload_cancel
         ])
         .setup(shell::setup)
         .on_window_event(|window, event| shell::on_window_event(window, event));

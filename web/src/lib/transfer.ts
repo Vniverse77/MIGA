@@ -90,22 +90,27 @@ export class Lane {
 	}
 }
 
-/** Lets as many jobs run side by side as `width` says, the others wait in their order. */
+/** The relay refuses a third upload at a time from one address. */
+export const MAX_UPLOADS = 2;
+
+/** Lets as many jobs run side by side as `width` says (MAX_UPLOADS at most), the others wait in their order. */
 export class Gate {
 	private running = 0;
-	private waiting: (() => void)[] = [];
+	private waiting: { urgent: boolean; go: () => void }[] = [];
 	constructor(private width: () => number) {}
 
 	/** Also to be called when the width may have grown. */
 	next(): void {
-		while (this.waiting.length && this.running < this.width()) {
+		while (this.waiting.length && this.running < (this.waiting[0].urgent ? MAX_UPLOADS : Math.min(MAX_UPLOADS, this.width()))) {
 			this.running++;
-			this.waiting.shift()!();
+			this.waiting.shift()!.go();
 		}
 	}
-	async run<T>(job: () => Promise<T>): Promise<T> {
+	/** `urgent`: ahead of the others, and beside one of them on a slow link too. */
+	async run<T>(job: () => Promise<T>, urgent = false): Promise<T> {
 		await new Promise<void>((go) => {
-			this.waiting.push(go);
+			const at = urgent ? this.waiting.filter((w) => w.urgent).length : this.waiting.length;
+			this.waiting.splice(at, 0, { urgent, go });
 			this.next();
 		});
 		try {
@@ -198,6 +203,34 @@ let misses = 0;
 function miss(): NoStream {
 	if (++misses >= 2) streams = false;
 	return new NoStream();
+}
+
+/** One upload through the shell of the Linux app, whose web view cannot stream (src-tauri/src/upload.rs). */
+export type Pipe = {
+	/** Resolves when the other side has the bytes. */
+	piece(bytes: Uint8Array): Promise<void>;
+	end(): Promise<{ status: number; body: string }>;
+	cancel(): void;
+};
+
+/** `uploadPaced` with the pieces handed to the shell. Throws NoStream when the file must go out whole, for instance because the relay refused it: only that way tells why. */
+export async function uploadPiped(lane: Lane, pipe: Pipe, data: Uint8Array, onProgress: Progress, signal: AbortSignal, rank?: () => number): Promise<Response> {
+	try {
+		for (let at = 0; at < data.length; ) {
+			await lane.turn(data.length - at, async (size) => {
+				signal.throwIfAborted();
+				await pipe.piece(data.slice(at, at + size));
+				at = Math.min(data.length, at + size);
+			}, rank);
+			if (at < data.length) onProgress(at / data.length);
+		}
+		signal.throwIfAborted();
+		const { status, body } = await pipe.end();
+		return new Response(body, { status });
+	} catch (e) {
+		pipe.cancel();
+		throw signal.aborted ? e : new NoStream();
+	}
 }
 
 /** Streaming is not possible on this connection; nothing useful was sent. */

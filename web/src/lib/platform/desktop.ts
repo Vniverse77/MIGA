@@ -19,6 +19,7 @@ import {
 	BackupWriteError
 } from './types';
 import { AlbumWait } from '../album';
+import type { Pipe } from '../transfer';
 import { browserDownload } from './download';
 import { webNotifier } from './webnotify';
 import { browserBackupTarget } from './backup-web';
@@ -29,11 +30,11 @@ const inTauri = (): boolean => typeof window !== 'undefined' && '__TAURI_INTERNA
 // The four small commands of the shell (src-tauri/src/lib.rs). Called through the core bridge directly,
 // which keeps the page free of extra packages.
 type TrayState = { tray: boolean; keep: boolean; notify: boolean };
-function call<T>(cmd: string, args?: unknown): Promise<T> {
-	const internals = (window as unknown as { __TAURI_INTERNALS__?: { invoke(c: string, a?: unknown): Promise<T> } })
+function call<T>(cmd: string, args?: unknown, options?: { headers: Record<string, string> }): Promise<T> {
+	const internals = (window as unknown as { __TAURI_INTERNALS__?: { invoke(c: string, a?: unknown, o?: unknown): Promise<T> } })
 		.__TAURI_INTERNALS__;
 	if (!internals) return Promise.reject(new Error('not in the app'));
-	return internals.invoke(cmd, args);
+	return internals.invoke(cmd, args, options);
 }
 
 /** Link previews: two small commands of the shell (src-tauri/src/preview.rs). */
@@ -44,6 +45,16 @@ const linkPreview: LinkPreviewFetcher = {
 		return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 	}
 };
+
+/** Uploads in pieces (src-tauri/src/upload.rs). Rejects where the shell does not have it; the file then goes out whole. */
+async function upload(size: number): Promise<Pipe> {
+	const id = await call<number>('upload_start', { size });
+	return {
+		piece: (bytes) => call('upload_piece', bytes, { headers: { upload: String(id) } }),
+		end: () => call('upload_end', { id }),
+		cancel: () => void call('upload_cancel', { id }).catch(() => {})
+	};
+}
 
 const background: BackgroundControl = {
 	kind: 'tray',
@@ -176,6 +187,7 @@ export const platform: Platform = {
 	setupWindow,
 	saveFile,
 	backupTarget: inTauri() ? nativeBackupTarget : browserBackupTarget,
+	upload,
 	clipboard: {
 		writeText: (text) => writeText(text),
 		readText: async () => (await readText().catch(() => '')) || '',
