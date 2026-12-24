@@ -519,7 +519,7 @@ a text message waits for one piece at most and not for the whole file. Downloads
 body of a single `PUT`; an empty `OPTIONS /blob` sent behind each piece comes back when the piece is through, then the next
 one follows. That needs HTTP/2 and a Chromium web view; elsewhere the file goes out whole. Nothing on the relay changed for it.
 
-**Low-data mode** (a setting of one device, off by default). Photos, videos and link card pictures are loaded only after a tap
+**Low-data mode** (a setting of one device, off by default; voice messages: see below). Photos, videos and link card pictures are loaded only after a tap
 or when they are on the device already (link cards keep their icon), the device fetches no pages for link previews, and
 photos go out with at most about 100 KB. Profile and group photos (256 px) still load by themselves.
 
@@ -578,6 +578,35 @@ are sent byte for byte so the animation survives. GIFs carry no EXIF; **MP4 and 
 (creation time, GPS, device) and it is not stripped.** Received files are stored decrypted in the IndexedDB
 `media` store, keyed by blob id, and removed when their message is deleted. There is no GIF search: it would
 send IP addresses and search words to a third party.
+
+### Voice messages
+
+A voice message takes the way of a photo: one encrypted blob, uploaded in the same small steps, stored, synced and deleted
+the same. Only its place in the message differs, because 0.10.10 and older drop a message whose `att` they do not know:
+
+```json
+{ "v": 0, "ts": 1700000000000,
+  "text": "\ud83c\udfa4 Voice message (1:05). Update MIGA to listen. \u00b7 ... (the same in Turkish and Turkmen)",
+  "voice": { "blob": "<32 hex>", "key": "<64 hex>", "nonce": "<48 hex>", "hash": "<64 hex>", "mime": "audio/ogg",
+             "size": 121500, "w": 1, "h": 1, "thumb": "", "dur": 65000, "wave": "<48 characters>" } }
+```
+
+- Old clients show `text`. New ones ignore it when `voice` is valid, and show it when it is not. Group messages and own-device
+  sync use the same form; in memory and in storage it is an ordinary `att`.
+- `dur` is the length in milliseconds (1 to 3,600,000), `wave` the loudness of 48 even stretches, one of `0-9a-v` each (at
+  most 64 accepted, optional). Both are inside the encrypted message only. The relay sees a blob of a certain size, as with
+  photos; the size gives away roughly how long the recording is.
+- **File.** Opus, mono, 16 kbit/s asked for (about 115 KB a minute), at most 5 minutes. The browser's recording (WebM, or Ogg) is
+  taken apart into its Opus packets, and these are written into a new, minimal Ogg file: no program name, no date, always the
+  same stream number. Pauses join the stretches; cutting an end off leaves packets out and sets the pre-skip, with 80 ms kept
+  for the decoder. Nothing is encoded twice.
+- **Microphone.** Asked for on the first tap on the recording button, never before, and switched off by every pause. Leaving
+  the chat, the tab or the app pauses the recording, and so does a phone call; it waits in memory only and is gone when the app
+  is closed. A recording that was sent but not uploaded yet is in memory only too, like a photo.
+- **Playing.** What was played is remembered on this device only (the first 12 characters of the last 3000 blob ids). No receipt
+  is sent, and linked devices are not told.
+- **Low-data mode** loads voice messages up to 150,000 bytes by itself and larger ones after a tap.
+- The web view of the Linux app gives no access to the microphone: it plays voice messages and has no recording button.
 
 ## Link previews
 

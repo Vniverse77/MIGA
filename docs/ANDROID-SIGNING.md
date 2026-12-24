@@ -84,6 +84,7 @@ versionCode, targetSdk 36, and the merged permission list is printed. Review tha
 | `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_REMOTE_MESSAGING`, service type `remoteMessaging` | Foreground service permissions form, type "Remote messaging": persistent connection that receives E2E messages without Google push (no FCM). Provide a short demo video showing the notification. |
 | `POST_NOTIFICATIONS` | None (runtime permission, Android 13+). |
 | `CAMERA` (+ `uses-feature camera required=false`) | None; QR scanner only. Data safety: no photos or video collected or stored. |
+| `RECORD_AUDIO` (+ `uses-feature microphone required=false`), `MODIFY_AUDIO_SETTINGS` | No permission form (runtime permission, asked on the first tap on the recording button). Data safety: answer the "Audio" questions again before a release with voice messages; they are end-to-end encrypted and sent only by the user. |
 | `WAKE_LOCK`, `INTERNET` | None. |
 | `RECEIVE_BOOT_COMPLETED` | None (normal permission). `MigaBootReceiver` starts the closed-app watcher again after a phone restart; it also receives `MY_PACKAGE_REPLACED` (no permission) after an update. |
 | Absent (good): `READ_MEDIA_*`, `READ/WRITE_EXTERNAL_STORAGE`, `AD_ID`, `USE_FULL_SCREEN_INTENT` | Data safety: no advertising ID. No photo/video permission declaration needed. |
