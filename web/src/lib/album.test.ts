@@ -1,5 +1,5 @@
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { ALBUM_MAX, ALBUM_MIN, albumLayout, AlbumNotes, AlbumWait, albumRows, albumSizes, albumStart, clock, itemKey, type AlbumItem } from './album.ts';
+import { ALBUM_MAX, ALBUM_MIN, albumLayout, AlbumNotes, AlbumWait, QuietLast, albumRows, albumSizes, albumStart, clock, itemKey, type AlbumItem } from './album.ts';
 import { cleanAtt, type Att } from './attach.ts';
 import { decrypt, encrypt, newIdentity, randomId } from './crypto.ts';
 
@@ -153,6 +153,23 @@ Deno.test('AlbumWait: one alert per album with its last text, and nothing is los
 	w.close('d'); // the chat was opened
 	await pause();
 	assertEquals(said, []);
+});
+
+Deno.test('QuietLast: alerts at once, of a burst of quiet updates only the last', async () => {
+	const said: string[] = [];
+	const q = new QuietLast<{ tag: string; body: string; quiet?: boolean }>((n) => said.push(n.body), 20);
+	const pause = () => new Promise((r) => setTimeout(r, 50));
+	q.show({ tag: 'c', body: '1' });
+	for (const body of ['2', '3', '4']) q.show({ tag: 'c', body, quiet: true });
+	assertEquals(said, ['1']);
+	await pause();
+	assertEquals(said.splice(0), ['1', '4']);
+	q.show({ tag: 'c', body: '5', quiet: true });
+	q.show({ tag: 'c', body: 'text' }); // replaces it, and "5" must not come after
+	q.show({ tag: 'd', body: 'x', quiet: true });
+	q.close('d');
+	await pause();
+	assertEquals(said, ['text']);
 });
 
 Deno.test('clock', () => {

@@ -7,6 +7,7 @@ import {
 	PUBLIC_RELAY,
 	type BackgroundControl,
 	type LinkPreviewFetcher,
+	type Note,
 	type Notifier,
 	type NotifyPermission,
 	type BackupTarget,
@@ -14,6 +15,7 @@ import {
 	type WatchBridge,
 	BackupWriteError
 } from './types';
+import { QuietLast } from '../album';
 import { browserDownload } from './download';
 import { webNotifier } from './webnotify';
 import { browserBackupTarget } from './backup-web';
@@ -95,6 +97,12 @@ if (typeof window !== 'undefined') {
 	};
 }
 
+const albums = new QuietLast<Note>((n) => {
+	const shell = native();
+	if (n.quiet && shell?.notifyQuiet) shell.notifyQuiet(n.tag, n.title, n.body);
+	else shell?.notify?.(n.tag, n.title, n.body);
+});
+
 const nativeNotifier: Notifier = {
 	askEarly: true,
 	async permission() {
@@ -115,11 +123,11 @@ const nativeNotifier: Notifier = {
 		const shell = native();
 		if (!shell?.notify) return webNotifier.show(n);
 		taps.set(n.tag, n.onClick);
-		if (n.quiet && shell.notifyQuiet) shell.notifyQuiet(n.tag, n.title, n.body);
-		else shell.notify(n.tag, n.title, n.body);
+		albums.show(n);
 	},
 	close(tag) {
 		taps.delete(tag);
+		albums.close(tag);
 		const shell = native();
 		if (shell?.cancel) shell.cancel(tag);
 		else webNotifier.close(tag);

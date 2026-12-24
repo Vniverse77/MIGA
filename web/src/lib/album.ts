@@ -145,6 +145,40 @@ export class AlbumWait<N extends { tag: string; quiet?: boolean; more?: boolean 
 	}
 }
 
+/**
+ * For Android, which drops the updates of an app that makes more than about five a second: ten photos at once would leave
+ * "2 photos" on show and could cost the next message its alert. An alert goes out at once; of the quiet updates that
+ * follow within a moment only the last one does.
+ */
+export class QuietLast<N extends { tag: string; quiet?: boolean }> {
+	private waiting = new Map<string, { note: N; timer: ReturnType<typeof setTimeout> }>();
+	constructor(
+		private say: (n: N) => void,
+		private ms = 700
+	) {}
+
+	show(n: N): void {
+		const held = this.waiting.get(n.tag);
+		if (!n.quiet) {
+			this.close(n.tag); // the new one takes the place of what was still to be said
+			this.say(n);
+		} else if (held) held.note = n;
+		else {
+			const timer = setTimeout(() => {
+				const last = this.waiting.get(n.tag);
+				this.waiting.delete(n.tag);
+				if (last) this.say(last.note);
+			}, this.ms);
+			this.waiting.set(n.tag, { note: n, timer });
+		}
+	}
+
+	close(tag: string): void {
+		clearTimeout(this.waiting.get(tag)?.timer);
+		this.waiting.delete(tag);
+	}
+}
+
 export type AlbumNote = { photos: number; videos: number; caption: string; quiet: boolean };
 /** Counts what arrived of each album, so that an album alerts once and its later items only update that notification. */
 export class AlbumNotes {
