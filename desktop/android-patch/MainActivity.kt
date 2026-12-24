@@ -184,10 +184,31 @@ class MainActivity : TauriActivity() {
     w.evaluateJavascript("window.__migaTap && window.__migaTap($quoted)", null)
   }
 
+  // App Links (the intent filter in apply.sh): a contact QR code read by the phone's camera, or a link tapped in another app.
+  // Any app or web page can send such an intent, so only https + our exact host + /app/ passes and extras are not looked at.
+  // The page takes the link when it is ready (consumePendingLink) and checks it again (web/src/lib/applink.ts).
+  @Volatile private var pendingLink: String? = null
+
+  private fun ownLink(uri: Uri?): String? {
+    if (uri == null || !uri.isHierarchical) return null
+    // The whole authority is compared: no user name, no port, no other host.
+    if (!"https".equals(uri.scheme, true) || !LINK_HOST.equals(uri.encodedAuthority, true)) return null
+    if (uri.encodedPath?.startsWith("/app/") != true || ".." in uri.pathSegments) return null
+    return uri.toString().takeIf { it.length <= MAX_LINK }
+  }
+
+  private fun routeIntent(intent: Intent?) {
+    if (intent?.action != Intent.ACTION_VIEW) return routeTap(intent)
+    // Reopened from the list of recent apps: Android repeats the old intent, and that link was already handled.
+    if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+    pendingLink = ownLink(intent.data) ?: return
+    web?.evaluateJavascript("window.__migaLink && window.__migaLink()", null)
+  }
+
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    routeTap(intent)
+    routeIntent(intent)
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -197,7 +218,7 @@ class MainActivity : TauriActivity() {
     ContextCompat.registerReceiver(
       this, wakePage, android.content.IntentFilter(MigaWatchService.ACTION_WAKE_PAGE), ContextCompat.RECEIVER_NOT_EXPORTED
     )
-    routeTap(intent)
+    if (savedInstanceState == null || intent?.action != Intent.ACTION_VIEW) routeIntent(intent)
     applyBackground()
     window.setBackgroundDrawable(backdrop)
     val content = findViewById<android.view.View>(android.R.id.content)
@@ -659,9 +680,18 @@ class MainActivity : TauriActivity() {
       pendingTapTag = null
       return tag
     }
+
+    @JavascriptInterface
+    fun consumePendingLink(): String {
+      val link = pendingLink ?: return ""
+      pendingLink = null
+      return link
+    }
   }
 
   private companion object {
+    const val LINK_HOST = "miga.vniverse77.com"
+    const val MAX_LINK = 2048
     const val PAGE_AWAKE_MS = 55_000L // Chromium freezes a hidden page after 60 s
     const val PAGE_WAKE_MS = 8_000L // long enough to connect and store; the watcher waits 6 s
   }

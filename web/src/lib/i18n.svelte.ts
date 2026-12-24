@@ -616,7 +616,8 @@ const en = {
 	g_sys_photo: '{by} changed the group photo',
 	g_sys_photo_removed: '{by} removed the group photo',
 	date_today: 'Today',
-	date_yesterday: 'Yesterday'
+	date_yesterday: 'Yesterday',
+	al_after_account: 'The contact is kept. Create your address first; it opens right after.'
 };
 
 export type MessageKey = keyof typeof en;
@@ -1234,7 +1235,8 @@ const tr: Dictionary = {
 	g_sys_photo: '{by} grup fotoğrafını değiştirdi',
 	g_sys_photo_removed: '{by} grup fotoğrafını kaldırdı',
 	date_today: 'Bugün',
-	date_yesterday: 'Dün'
+	date_yesterday: 'Dün',
+	al_after_account: 'Kişi saklandı. Önce adresini oluştur; hemen ardından açılır.'
 };
 
 // Turkmen: first draft, to be reviewed by a native speaker.
@@ -1851,7 +1853,8 @@ const tk: Dictionary = {
 	g_sys_photo: '{by} toparyň suratyny üýtgetdi',
 	g_sys_photo_removed: '{by} toparyň suratyny aýyrdy',
 	date_today: 'Şu gün',
-	date_yesterday: 'Düýn'
+	date_yesterday: 'Düýn',
+	al_after_account: 'Kontakt saklandy. Ilki salgyňyzy dörediň, soň ol derrew açylar.'
 };
 
 const dictionaries = { en, tk, tr } satisfies Record<string, Dictionary>;

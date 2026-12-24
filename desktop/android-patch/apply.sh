@@ -30,6 +30,12 @@ done
 sed -i '/android:name="\.Miga\(Watch\)\?Service"/d' "$manifest"
 sed -i '/<receiver android:name="\.MigaBootReceiver"/,/<\/receiver>/d' "$manifest"
 sed -i 's#</application>#    <service android:name=".MigaService" android:exported="false" android:foregroundServiceType="remoteMessaging" />\n        <service android:name=".MigaWatchService" android:process=":watch" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="remoteMessaging" />\n        <receiver android:name=".MigaBootReceiver" android:process=":watch" android:exported="false">\n            <intent-filter>\n                <action android:name="android.intent.action.BOOT_COMPLETED" />\n                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n            </intent-filter>\n        </receiver>\n    </application>#' "$manifest"
+# App Links: https://miga.vniverse77.com/app/… opens the app (contact QR codes read by the phone's camera). Android checks
+# web/static/.well-known/assetlinks.json at install time (docs/ANDROID-SIGNING.md, "App Links"). A filter cannot see the
+# part after #, so MainActivity and the page decide what the link means. Rewritten on every run.
+sed -i '/<!-- MIGA App Links -->/,/<!-- \/MIGA App Links -->/d' "$manifest"
+sed -i '0,\#</activity>#s##    <!-- MIGA App Links -->\n            <intent-filter android:autoVerify="true">\n                <action android:name="android.intent.action.VIEW" />\n                <category android:name="android.intent.category.DEFAULT" />\n                <category android:name="android.intent.category.BROWSABLE" />\n                <data android:scheme="https" android:host="miga.vniverse77.com" android:pathPrefix="/app/" />\n            </intent-filter>\n            <!-- /MIGA App Links -->\n        </activity>#' "$manifest"
+grep -q 'android:pathPrefix="/app/"' "$manifest" || { echo "App Links filter missing in $manifest" >&2; exit 1; }
 # No Android backup of app data (adb backup, Auto Backup to Google, device transfer): the account key and the chats
 # live in the app's storage and the owner's own encrypted backup file is the only supported copy (docs/BACKUP.md).
 # The two rule files come from res/xml (copied below); they exclude everything for API levels that ignore allowBackup.

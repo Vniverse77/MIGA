@@ -110,7 +110,16 @@ export interface WatchBridge {
 	onFallbackTap?(cb: (tag: string) => void): void;
 }
 
+/** Links to `PUBLIC_ORIGIN/app/` that the system opened the app with (Android). The text is untrusted: see applink.ts. */
+export interface AppLinks {
+	/** The link that waits, or null; it is handed out once. */
+	take(): string | null;
+	/** Called when a link arrives while the page is running. */
+	onArrive(cb: (() => void) | null): void;
+}
+
 export interface Platform {
+	readonly appLinks?: AppLinks;
 	/** Where automatic backup writes. Absent only if a build has no way at all (it always has the download fallback). */
 	readonly backupTarget: BackupTarget;
 	/**

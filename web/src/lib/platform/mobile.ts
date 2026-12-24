@@ -10,6 +10,7 @@ import {
 	type Notifier,
 	type NotifyPermission,
 	type BackupTarget,
+	type AppLinks,
 	type Platform,
 	type WatchBridge,
 	BackupWriteError
@@ -47,6 +48,8 @@ type Native = {
 	markHandled?(id: string): void;
 	setWatchQuiet?(addresses: string): void;
 	consumePendingTap?(): string;
+	/** The https link the app was opened with, or "" (MainActivity.kt keeps one, the newest). */
+	consumePendingLink?(): string;
 };
 // MainActivity.kt registers this object; it is absent in a plain browser.
 const native = () => (window as unknown as { MigaNative?: Native }).MigaNative;
@@ -78,8 +81,11 @@ function saveFile(name: string, data: Uint8Array, mime: string): Promise<'saved'
 const taps = new Map<string, () => void>();
 let fallbackTap: ((tag: string) => void) | null = null;
 let asking: ((p: NotifyPermission) => void) | null = null;
+let linkArrived: (() => void) | null = null;
 if (typeof window !== 'undefined') {
-	const w = window as unknown as { __migaTap?: (tag: string) => void; __migaPerm?: (p: string) => void };
+	const w = window as unknown as { __migaTap?: (tag: string) => void; __migaPerm?: (p: string) => void; __migaLink?: () => void };
+	// Only a nudge: the link itself stays in MainActivity until the page is ready and takes it.
+	w.__migaLink = () => linkArrived?.();
 	w.__migaTap = (tag) => {
 		const run = taps.get(tag);
 		taps.delete(tag);
@@ -234,7 +240,15 @@ const watchBridge: WatchBridge = {
 	}
 };
 
+const appLinks: AppLinks = {
+	take: () => native()?.consumePendingLink?.() || null,
+	onArrive: (cb) => {
+		linkArrived = cb;
+	}
+};
+
 export const platform: Platform = {
+	appLinks,
 	background,
 	watch: watchBridge,
 	linkPreview,

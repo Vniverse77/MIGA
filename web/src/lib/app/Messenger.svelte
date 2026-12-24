@@ -113,6 +113,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		type Tomb
 	} from '../sync';
 	import Logo from '../Logo.svelte';
+	import { parseAppLink, routeInvitation, type Invitation } from '../applink';
 	import Icon, { type IconName } from './Icon.svelte';
 	import Shortcuts from './Shortcuts.svelte';
 	import MessageSheet from './MessageSheet.svelte';
@@ -955,6 +956,68 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		invite = null;
 		addContact();
 	}
+
+	/**
+	 * Android app: a link the system opened the app with (applink.ts; the text is untrusted). It only ever fills in the add
+	 * page or the "Link this device" screen, and the person taps. Screens that lie on top (protect account) stay on top.
+	 */
+	const KEY_HELD = 'miga.heldInvite';
+	/** First-run screen: says that the contact from the link is kept. Also after a reload in between. */
+	let inviteHeld = $state(!!platform.appLinks && !!sessionStorage.getItem('miga.heldInvite'));
+	function takeAppLink(): void {
+		const link = parseAppLink(platform.appLinks?.take());
+		if (!link || link.kind === 'open') return;
+		if (link.kind === 'to') return openInvitation(link);
+		if (link.kind === 'link' && !identity) {
+			if (linking) return;
+			onboard = 'link';
+			codeInput = formatLinkCode(link.code);
+			notice = '';
+			return;
+		}
+		const text = link.kind === 'bad-address' ? t('n_bad_address') : identity ? t('link_have_account') : t('link_fail');
+		if (identity) showAddPage('', '', text);
+		else notice = text;
+	}
+	function openInvitation(to: Invitation): void {
+		const route = routeInvitation(to.address, identity?.address ?? null, contacts);
+		if (route === 'wait-account') {
+			// Kept for this run of the app only; restoring a backup reloads the page in between.
+			sessionStorage.setItem(KEY_HELD, JSON.stringify([to.address, to.name]));
+			inviteHeld = true;
+			notice = '';
+			if (!linking) onboard = 'create'; // where the notice about it is
+		} else if (route === 'open-chat') {
+			clearTheWay();
+			openChat(to.address);
+		} else if (route === 'own') showAddPage('', '', t('n_own_address'));
+		else showAddPage(to.address, to.name, '');
+	}
+	/** The contact from a link that came before there was an account. */
+	function applyHeldInvitation(): void {
+		const held = sessionStorage.getItem(KEY_HELD);
+		if (!held) return;
+		sessionStorage.removeItem(KEY_HELD);
+		inviteHeld = false;
+		try {
+			const [address, name] = JSON.parse(held) as unknown[];
+			if (typeof address === 'string' && isAddress(address)) openInvitation({ address, name: cleanName(name) });
+		} catch {
+			// not ours: nothing to open
+		}
+	}
+	function clearTheWay(): void {
+		viewer = null;
+		scanning = null;
+		menuOpen = false;
+	}
+	function showAddPage(address: string, name: string, text: string): void {
+		clearTheWay();
+		openNew();
+		newAddress = address;
+		newName = name;
+		notice = text;
+	}
 	const quiet: RelayEvents = {
 		onStatus() {},
 		onReady() {},
@@ -999,6 +1062,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		window.addEventListener('pagehide', onHide);
 		return () => {
 			document.title = baseTitle;
+			platform.appLinks?.onArrive(null);
 			document.removeEventListener('visibilitychange', onVisible);
 			window.removeEventListener('pagehide', onHide);
 			clearTimeout(ackTimer);
@@ -1022,6 +1086,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (me) start(me);
 		notice = startNotice;
 		ready = true;
+		platform.appLinks?.onArrive(takeAppLink);
+		takeAppLink();
 	}
 
 	/** Opens two connections: one as the account, one as this device (for sync between devices). */
@@ -1340,6 +1406,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		retryTimer = setInterval(pumpRetries, 1000);
 		hxTimer = setInterval(hxTick, 5000);
 		applyInvite();
+		if (platform.appLinks) applyHeldInvitation();
 
 		// A code left open by an earlier visit can no longer be shown; delete its bundle now.
 		const leftover = loadOpenLink();
@@ -4687,6 +4754,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				<form class="card" onsubmit={createAddress}>
 					<Logo size={56} />
 					<h1>{t('ob_title')}</h1>
+					{#if inviteHeld}<p class="notice" role="status">{t('al_after_account')}</p>{/if}
 					<p class="lead">{t('ob_text')}</p>
 					{@render profileFields()}
 					{@render agreeBox()}
