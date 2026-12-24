@@ -7,6 +7,7 @@ import {
 	PUBLIC_RELAY,
 	type BackgroundControl,
 	type LinkPreviewFetcher,
+	type Note,
 	type Notifier,
 	type NotifyPermission,
 	type BackupTarget,
@@ -15,6 +16,7 @@ import {
 	type WatchBridge,
 	BackupWriteError
 } from './types';
+import { QuietLast } from '../album';
 import { browserDownload } from './download';
 import { webNotifier } from './webnotify';
 import { browserBackupTarget } from './backup-web';
@@ -27,6 +29,8 @@ type Native = {
 	notifyPermission?(): string;
 	requestNotifyPermission?(): void;
 	notify?(tag: string, title: string, body: string): void;
+	/** The same, without a sound: only the text changed. */
+	notifyQuiet?(tag: string, title: string, body: string): void;
 	cancel?(tag: string): void;
 	getBackground?(): boolean;
 	setBackground?(on: boolean): void;
@@ -99,6 +103,12 @@ if (typeof window !== 'undefined') {
 	};
 }
 
+const albums = new QuietLast<Note>((n) => {
+	const shell = native();
+	if (n.quiet && shell?.notifyQuiet) shell.notifyQuiet(n.tag, n.title, n.body);
+	else shell?.notify?.(n.tag, n.title, n.body);
+});
+
 const nativeNotifier: Notifier = {
 	askEarly: true,
 	async permission() {
@@ -119,10 +129,11 @@ const nativeNotifier: Notifier = {
 		const shell = native();
 		if (!shell?.notify) return webNotifier.show(n);
 		taps.set(n.tag, n.onClick);
-		shell.notify(n.tag, n.title, n.body);
+		albums.show(n);
 	},
 	close(tag) {
 		taps.delete(tag);
+		albums.close(tag);
 		const shell = native();
 		if (shell?.cancel) shell.cancel(tag);
 		else webNotifier.close(tag);

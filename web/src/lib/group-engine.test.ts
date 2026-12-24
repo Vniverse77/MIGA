@@ -506,13 +506,14 @@ Deno.test('wire ids: stable per (group, message, recipient), differ per recipien
 Deno.test('attachment: the same blob metadata goes to every member, the delete token to nobody', async () => {
 	const { net, cs, gid } = await makeGroup(4);
 	const [a, b, c, d] = cs;
-	const att = { blob: 'b'.repeat(32), key: 'c'.repeat(64), nonce: 'd'.repeat(48), hash: 'e'.repeat(64), mime: 'image/webp', size: 1234, w: 10, h: 10, thumb: '', del: 'f'.repeat(32) };
+	const att = { blob: 'b'.repeat(32), key: 'c'.repeat(64), nonce: 'd'.repeat(48), hash: 'e'.repeat(64), mime: 'image/webp', size: 1234, w: 10, h: 10, thumb: '', album: { id: 'a'.repeat(32), i: 1 }, del: 'f'.repeat(32) };
 	await a.engine.sendMessage(gid, { text: 'look', att });
 	await net.pump();
 	for (const x of [b, c, d]) {
 		const m = (await x.messages(gid))[0];
 		assertEquals(m.att?.blob, att.blob);
 		assertEquals(m.att?.key, att.key);
+		assertEquals(m.att?.album, att.album);
 		assertEquals(m.att?.del, undefined);
 	}
 	assertEquals((await a.messages(gid))[0].att?.del, att.del, 'the sender keeps it');

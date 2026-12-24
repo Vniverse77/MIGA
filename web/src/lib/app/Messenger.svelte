@@ -15,6 +15,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { IdbGroupStore } from '../group-store';
 	import QrCode from './QrCode.svelte';
 	import Attachment from './Attachment.svelte';
+	import Album from './Album.svelte';
+	import PhotoPreview, { type PickedFile } from './PhotoPreview.svelte';
+	import { AlbumNotes, albumRows, albumSizes, albumStart, itemKey } from '../album';
 	import Viewer from './Viewer.svelte';
 	import { MAX_ATTACHMENT, cleanAtt, type Att } from '../attach';
 	import { AttachError, deleteMedia, deleteRemote, fetchMedia, mediaIds, prepare, saveMedia, upload, type Prepared } from '../media';
@@ -444,6 +447,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (sheetOpen()) return dismissSheet(), true;
 		if (protectOpen) return true;
 		if (viewer) return (viewer = null), true;
+		if (picked) return (picked = null), true;
 		if (chatSheet) return (chatSheet = null), true;
 		if (msgMenu || gMenu || newMenu || ctx || menuOpen) {
 			msgMenu = null;
@@ -533,6 +537,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		thumb: string;
 		w: number;
 		h: number;
+		album?: Att['album'];
+		/** The same on all items of one selection. */
+		batch?: string;
 	};
 	let uploads = $state<UploadItem[]>([]);
 	const uploadData = new Map<string, { prepared?: Prepared; sealed?: ReturnType<typeof upload>['sealed']; cancel?: () => void }>();
@@ -540,11 +547,21 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let dragging = $state(false);
 	let attError = $state('');
 	let attErrorTimer: ReturnType<typeof setTimeout> | undefined;
-	let viewer = $state<{ url: string; mime: string } | null>(null);
+	let viewer = $state<{ url: string; items: Att[]; start: number } | null>(null);
+	/** Opens a photo; `album` are the messages it can be left for with a swipe. */
+	function showPhoto(url: string, att: Att, album?: { att?: Att }[]): void {
+		const items = album?.map((m) => m.att!) ?? [att];
+		viewer = { url, items: $state.snapshot(items) as Att[], start: Math.max(0, items.findIndex((a) => a.blob === att.blob)) };
+	}
+	/** Picked, pasted or dropped files on the preview screen: nothing is sent or uploaded before its Send. */
+	let picked = $state.raw<{ peer: string; files: File[] } | null>(null);
+	$effect(() => {
+		if (picked && picked.peer !== active) picked = null;
+	});
 
 	// Navigation layers: sheet/picker/menu (1) > settings or other sub screen (1) > open chat (1) > list. One count drives the
 	// browser history (web at phone width), the native back state (Android) and the screen transitions.
-	const overlayCount = $derived((layers.lang || confirmOpen() || sheetOpen() || msgMenu || gMenu || newMenu || gCreateOpen || gSettingsOpen || ctx || menuOpen || viewer || chatSheet ? 1 : 0) + (gSettingsOpen && infoFor ? 1 : 0) + (emojiOpen || gifOpen ? 1 : 0));
+	const overlayCount = $derived((layers.lang || confirmOpen() || sheetOpen() || msgMenu || gMenu || newMenu || gCreateOpen || gSettingsOpen || ctx || menuOpen || viewer || picked || chatSheet ? 1 : 0) + (gSettingsOpen && infoFor ? 1 : 0) + (emojiOpen || gifOpen ? 1 : 0));
 	const depth = $derived((active ? 1 : 0) + (view !== 'chat' ? 1 : 0) + (view === 'settings' && phoneLayout && setPage ? 1 : 0) + overlayCount);
 	const screen = $derived(view !== 'chat' ? 'sub' : active ? 'chat' : 'list');
 
@@ -1314,7 +1331,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					const waiting = contacts.find((c) => c.address === m.from)?.request === true;
 					syncAll({ k: 'msg', peer: m.from, message, name: plain.name, ...(waiting ? { req: true } : {}) });
 					if (waiting) noteRequest();
-					else noteIncoming(m.from, previewOf(message), true);
+					else noteIncoming(m.from, message, true);
 				}
 				persist();
 				// Stored: tell the sender (also for a re-delivery, in case the first ack was lost).
@@ -1606,7 +1623,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				ensureContact(message.peer, clean.mine ? undefined : message.name, message.req === true && !clean.mine ? {} : undefined);
 				// A copy from another device (it was offline when this arrived): counted, never notified.
 				if (addMessages(message.peer, [clean]) && !clean.mine && !contacts.find((c) => c.address === message.peer)?.request) {
-					noteIncoming(message.peer, previewOf(clean), false);
+					noteIncoming(message.peer, clean, false);
 				}
 				persist();
 				break;
@@ -2090,8 +2107,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			shownLen = len;
 		});
 	});
-	const shownMessages = $derived(activeMessages.slice(-shownCount));
-	const shownTimeline = $derived(gTimeline.slice(-shownCount));
+	const shownMessages = $derived(activeMessages.slice(albumStart(activeMessages, Math.max(0, activeMessages.length - shownCount))));
+	const shownTimeline = $derived(gTimeline.slice(albumStart(gTimeline, Math.max(0, gTimeline.length - shownCount))));
+	// Albums take one row; `*Albums` holds their photos by the key of that row.
+	const chatView = $derived(albumRows(shownMessages));
+	const groupView = $derived(albumRows(shownTimeline));
+	const albumOf = <T extends Message | GroupMessage>(albums: Map<string, T[]>, m: T): T[] => [...albums.values()].find((a) => a.some((x) => itemKey(x) === itemKey(m))) ?? [m];
+	/** An album shows one caption: an edit of any of its photos means that one. */
+	const captionOf = <T extends Message | GroupMessage>(albums: Map<string, T[]>, m: T): T => albumOf(albums, m).find((x) => x.text) ?? m;
 	let growing = false;
 	async function showOlder(): Promise<void> {
 		const el = scroller;
@@ -2116,7 +2139,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			shownCount = list.length - at + 20;
 			await tick();
 		}
-		return Array.from(scroller?.children ?? []).find((el) => (el as HTMLElement).dataset.key === key) as HTMLElement | undefined;
+		return Array.from(scroller?.children ?? []).find((el) => (el as HTMLElement).dataset.key === key || el.querySelector(`[data-photo="${key}"]`)) as HTMLElement | undefined;
 	}
 
 	function onMessagesScroll(): void {
@@ -2290,7 +2313,18 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	});
 
 	/** A new incoming text message: count it unless the chat is being read, and notify unless muted. */
-	function noteIncoming(peer: string, text: string, notify: boolean): void {
+	const albumNotes = new AlbumNotes();
+	/** What a notification says and how. An album alerts once, then "5 photos" grows without a sound. Null: nothing to show. */
+	function noteText(tag: string, from: string, m: { text: string; att?: Att }): { text: string; quiet?: boolean; more?: boolean } | null {
+		if (!m.att?.album) return albumNotes.next(tag, from, m) && { text: previewOf(m) };
+		const note = albumNotes.next(tag, from, m);
+		if (!note) return null;
+		const n = note.photos + note.videos;
+		const count = t(!note.videos ? 'n_photos' : !note.photos ? 'n_videos' : 'n_media', { n });
+		return { text: n < 2 ? previewOf(m) : note.caption ? `${count}: ${note.caption}` : count, quiet: note.quiet, more: true };
+	}
+
+	function noteIncoming(peer: string, message: Message, notify: boolean): void {
 		const reading = chatInView(peer);
 		if (!reading) {
 			unread[peer] = (unread[peer] ?? 0) + 1;
@@ -2303,11 +2337,15 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		// Reading with the window in front of the user: no alert.
 		if (reading && inFront()) return;
 		const name = contacts.find((c) => c.address === peer)?.name ?? shortAddress(peer);
+		const note = noteText('chat-' + peer, peer, message);
+		if (!note) return;
+		const { text, ...how } = note;
 		const generic = t('notif_new_message');
 		platform.notifier.show({
 			tag: 'chat-' + peer,
 			title: notifyMode === 'generic' ? 'MIGA' : name,
 			body: notifyMode === 'full' ? text.slice(0, 140) : generic,
+			...how,
 			onClick: () => {
 				window.focus();
 				openChat(peer);
@@ -2874,6 +2912,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 
 	function startEdit(message: Message): void {
+		message = captionOf(chatView.albums, message);
 		msgMenu = null;
 		if (!active || !message.mine || message.state !== 'sent') return;
 		replyTo = null;
@@ -2969,7 +3008,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** One tap in the GIF panel: the file goes through the normal encrypted attachment path. */
 	function sendGif(file: File): void {
 		gifOpen = false;
-		void attachFiles([file]);
+		void attachFiles([{ file, w: 4, h: 3 }], false);
 	}
 
 	function showGifNotice(text: string): void {
@@ -3123,28 +3162,54 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		fileInput?.click();
 	}
 
-	/** Called for the file picker, a paste and a drop. The composer text becomes the caption. */
-	async function attachFiles(files: Iterable<File>): Promise<void> {
+	/** Called for the file picker, a paste and a drop: shows the files first, `attachFiles` runs on Send. */
+	function previewFiles(files: Iterable<File>): void {
+		if (!active || !identity || blocked.includes(active)) return;
+		const all = [...files];
+		const fit = all.filter((f) => f.size <= MAX_ATTACHMENT);
+		if (fit.length < all.length) showAttError('too_big');
+		if (fit.length) picked = { peer: active, files: fit };
+	}
+
+	/** The composer text is the caption, it goes with the first file. `grouped`: enough of them go out as albums. */
+	async function attachFiles(files: PickedFile[], grouped: boolean): Promise<void> {
+		picked = null;
 		const peer = active;
 		if (!peer || !identity || blocked.includes(peer)) return;
-		for (const file of files) {
-			if (file.size > MAX_ATTACHMENT) {
-				showAttError('too_big');
-				continue;
-			}
-			const caption = draft.trim().slice(0, MAX_TEXT);
-			if (!textFits(caption)) {
-				notice = t('n_too_large');
-				return;
-			}
-			const reply = replyTo ?? undefined;
-			draft = '';
-			replyTo = null;
-			const item: UploadItem = { key: randomId(), peer, caption, ...(reply ? { reply } : {}), ts: Date.now(), state: 'preparing', progress: 0, error: '', thumb: '', w: 4, h: 3 };
-			uploads.push(item);
+		const caption = draft.trim().slice(0, MAX_TEXT);
+		if (!textFits(caption)) {
+			notice = t('n_too_large');
+			return;
+		}
+		const reply = replyTo ?? undefined;
+		draft = '';
+		replyTo = null;
+		const places = (grouped ? albumSizes(files.length) : files.map(() => 1)).flatMap((size) => {
+			const id = size > 1 ? randomId() : '';
+			return Array.from({ length: size }, (_, i) => (id ? { album: { id, i } } : {}));
+		});
+		const batch = randomId();
+		const items = files.map(({ w, h }, n): UploadItem => ({
+			key: randomId(),
+			batch,
+			peer,
+			caption: n ? '' : caption,
+			...(reply && !n ? { reply } : {}),
+			ts: Date.now(),
+			state: 'preparing',
+			progress: 0,
+			error: '',
+			thumb: '',
+			w,
+			h,
+			...places[n]
+		}));
+		uploads.push(...items);
+		for (const [n, item] of items.entries()) {
 			const mine = () => uploads.find((u) => u.key === item.key);
+			if (!mine()) continue; // cancelled while waiting
 			try {
-				const prepared = await prepare(file);
+				const prepared = await prepare(files[n].file);
 				const live = mine();
 				if (!live) continue; // cancelled while preparing
 				live.thumb = prepared.thumb;
@@ -3153,10 +3218,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				uploadData.set(item.key, { prepared });
 				await sendUpload(item.key);
 			} catch (e) {
-				const code = e instanceof AttachError ? e.code : 'decode';
-				uploads = uploads.filter((u) => u.key !== item.key);
-				uploadData.delete(item.key);
-				showAttError(code);
+				dropUpload(item.key);
+				showAttError(e instanceof AttachError ? e.code : 'decode');
 			}
 		}
 	}
@@ -3186,6 +3249,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			showAttError(code);
 			return;
 		}
+		if (item.album) att = { ...att, album: $state.snapshot(item.album) };
 		const peer = item.peer;
 		if (gc?.get(peer)) {
 			// A group: the file is uploaded once; every member gets the same metadata (the delete token stays with me).
@@ -3208,8 +3272,18 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	function cancelUpload(key: string): void {
 		uploadData.get(key)?.cancel?.();
+		dropUpload(key);
+	}
+
+	/** Takes out an upload that will not be sent. Its caption and quote go to the next one of the selection, else back to the composer. */
+	function dropUpload(key: string): void {
+		const item = uploads.find((u) => u.key === key);
 		uploads = uploads.filter((u) => u.key !== key);
 		uploadData.delete(key);
+		if (!item || (!item.caption && !item.reply)) return;
+		const next = uploads.find((u) => u.batch === item.batch);
+		if (next) [next.caption, next.reply] = [item.caption, item.reply];
+		else if (item.peer === active && !draft.trim() && !replyTo) [draft, replyTo] = [item.caption, item.reply ?? null];
 	}
 
 	function copyFailedNotice(): string {
@@ -3223,14 +3297,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const files = [...images, ...others];
 		if (files.length) {
 			e.preventDefault();
-			void attachFiles(files);
+			previewFiles(files);
 			return;
 		}
 		// WebKitGTK hands a copied screenshot to the shell only: ask the native clipboard when no text came along.
 		if (platform.clipboard?.readImage && !e.clipboardData?.getData('text/plain')) {
 			e.preventDefault();
 			void nativeImage().then((f) => {
-				if (f) void attachFiles([f]);
+				if (f) previewFiles([f]);
 			});
 		}
 	}
@@ -3246,7 +3320,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		e.preventDefault();
 		dragging = false;
 		const dropped = [...(e.dataTransfer?.files ?? [])];
-		void attachFiles(dropped.length ? dropped : imagesFrom(e.dataTransfer));
+		previewFiles(dropped.length ? dropped : imagesFrom(e.dataTransfer));
 	}
 
 	function insertContact(address: string, name: string, custom: boolean): void {
@@ -3849,6 +3923,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 
 	function startGroupEdit(message: GroupMessage): void {
+		message = captionOf(groupView.albums, message);
 		gMenu = null;
 		if (!active || !message.mine || message.sys) return;
 		replyTo = null;
@@ -3867,24 +3942,36 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		composerInput?.focus();
 	}
 
+	/** Asks before a delete. In an album also which ones: only this photo or all of it. Empty: nothing. */
+	async function askDelete<T extends Message | GroupMessage>(message: T, album: T[], body: 'q_delete_me' | 'q_delete_all' | 'g_q_delete_all'): Promise<T[]> {
+		const confirm = t(body === 'q_delete_me' ? 'delete_msg_me' : 'delete_msg_all');
+		if (album.length < 2) return (await ask({ body: t(body), confirm, danger: true })) ? [message] : [];
+		const n = album.length;
+		const alt = t(message.att?.mime.startsWith('video/') ? 'del_video' : 'del_photo');
+		const choice = await askChoice({ title: confirm, body: t(body === 'q_delete_me' ? 'q_album_me' : 'q_album_all', { n }), confirm: t('del_album', { n }), alt, danger: true });
+		return choice === 'confirm' ? album : choice === 'alt' ? [message] : [];
+	}
+
 	async function groupDeleteMe(message: GroupMessage): Promise<void> {
 		gMenu = null;
 		if (!active || !gc) return;
-		const ok = await ask({ body: t('q_delete_me'), confirm: t('delete_msg_me'), danger: true });
-		if (!ok) return;
-		await gc.engine.deleteForMe(active, [message.id]);
-		dropPins(active, [{ id: message.id, mine: message.mine }]);
+		const gid = active;
+		const list = await askDelete(message, albumOf(groupView.albums, message), 'q_delete_me');
+		if (!list.length) return;
+		await gc.engine.deleteForMe(gid, list.map((m) => m.id));
+		dropPins(gid, list.map((m) => ({ id: m.id, mine: m.mine })));
 		await gc.reloadTimeline();
 	}
 
 	async function groupDeleteAll(message: GroupMessage): Promise<void> {
 		gMenu = null;
 		if (!active || !gc || !message.mine) return;
-		const ok = await ask({ body: t('g_q_delete_all'), confirm: t('delete_msg_all'), danger: true });
-		if (!ok) return;
-		const gone = await gc.engine.sendDelete(active, [message.id]);
+		const gid = active;
+		const list = await askDelete(message, albumOf(groupView.albums, message), 'g_q_delete_all');
+		if (!list.length) return;
+		const gone = await gc.engine.sendDelete(gid, list.map((m) => m.id));
 		for (const m of gone) if (m.att) void deleteRemote($state.snapshot(m.att));
-		dropPins(active, [{ id: message.id, mine: true }]);
+		dropPins(gid, list.map((m) => ({ id: m.id, mine: true })));
 		await gc.reloadTimeline();
 	}
 
@@ -3910,6 +3997,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (event.pointerType !== 'touch') return;
 		clearTimeout(pressTimer);
 		pressAt = { x: event.clientX, y: event.clientY };
+		pressEl = event.target;
 		pressTimer = setTimeout(() => {
 			platform.haptic?.();
 			openGroupMenu(pressAt.x, pressAt.y, message, 'sheet');
@@ -3945,10 +4033,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (blocked.includes(m.from)) return;
 		const sender = gName(m.from);
 		const mention = notify === 'mention';
+		const note = noteText('chat-' + rec.state.id, m.from, m);
+		if (!note) return;
+		const { text, ...how } = note;
 		platform.notifier.show({
+			...how,
 			tag: 'chat-' + rec.state.id,
 			title: notifyMode === 'generic' ? 'MIGA' : rec.state.name,
-			body: notifyMode === 'generic' ? t('notif_new_message') : mention ? t('g_notif_mention', { name: sender }) : notifyMode === 'full' ? `${sender}: ${previewOf(m)}`.slice(0, 140) : t('notif_new_message'),
+			body: notifyMode === 'generic' ? t('notif_new_message') : mention ? t('g_notif_mention', { name: sender }) : notifyMode === 'full' ? `${sender}: ${text}`.slice(0, 140) : t('notif_new_message'),
 			onClick: () => {
 				window.focus();
 				openChat(rec.state.id);
@@ -4276,9 +4368,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		msgMenu = null;
 		if (!active) return;
 		const peer = active;
-		const ok = await ask({ body: t('q_delete_me'), confirm: t('delete_msg_me'), danger: true });
-		if (!ok) return;
-		const items = [{ id: message.id, mine: message.mine }];
+		const items = (await askDelete(message, albumOf(chatView.albums, message), 'q_delete_me')).map((m) => ({ id: m.id, mine: m.mine }));
+		if (!items.length) return;
 		if (chats[peer] && removeMessages(chats[peer], items)) persist();
 		dropPins(peer, items);
 		rememberDeletes(items.map((i) => ({ c: peer, s: 'm' as const, id: i.id, mine: i.mine, ts: Date.now() })));
@@ -4288,19 +4379,21 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		msgMenu = null;
 		if (!active || !identity || !message.mine) return;
 		const peer = active;
-		const ok = await ask({ body: t('q_delete_all'), confirm: t('delete_msg_all'), danger: true });
-		if (!ok) return;
+		const list = $state.snapshot(await askDelete(message, albumOf(chatView.albums, message), 'q_delete_all')) as Message[];
+		if (!list.length) return;
 		// The request goes first; without a relay connection nothing is deleted anywhere.
-		if (!sendCtl(peer, (mid) => encryptDelete(identity!, peer, mid, [message.id]))) {
+		if (!sendCtl(peer, (mid) => encryptDelete(identity!, peer, mid, list.map((m) => m.id)))) {
 			notice = t('n_delete_offline');
 			return;
 		}
 		// Also pull the original back if it is still waiting on the relay (the peer is offline).
-		controls.run(() => relay?.unsend(peer, message.id));
+		for (const m of list) controls.run(() => relay?.unsend(peer, m.id));
 		// The attachment itself too: only the sender holds the delete token.
-		if (message.att) void deleteRemote($state.snapshot(message.att));
-		if (message.preview?.img) void deleteRemote($state.snapshot(message.preview.img));
-		const items = [{ id: message.id, mine: true }];
+		for (const m of list) {
+			if (m.att) void deleteRemote(m.att);
+			if (m.preview?.img) void deleteRemote(m.preview.img);
+		}
+		const items = list.map((m) => ({ id: m.id, mine: true }));
 		if (chats[peer] && removeMessages(chats[peer], items)) persist();
 		dropPins(peer, items);
 		rememberDeletes(items.map((i) => ({ c: peer, s: 'm' as const, id: i.id, mine: i.mine, ts: Date.now() })));
@@ -4348,10 +4441,26 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	// Touch: holding a bubble gives a light tick and opens the action sheet. Scrolling or a drag of more than a few pixels cancels it.
 	let pressTimer: ReturnType<typeof setTimeout> | undefined;
 	let pressAt = { x: 0, y: 0 };
+	/** Where the last touch began: inside an album the held, clicked or swiped photo is meant, not the whole block. */
+	let pressEl: EventTarget | null = null;
+	function photoAt<T extends Message | GroupMessage>(el: EventTarget | null, message: T, album?: T[]): T {
+		const key = album && (el as Element | null)?.closest?.<HTMLElement>('[data-photo]')?.dataset.photo;
+		return album?.find((m) => itemKey(m) === key) ?? message;
+	}
+	/** What an album's foot tells: its worst photo (failed, waiting, sent, delivered, read). */
+	function worstOf(message: Message, album?: Message[]): Message {
+		const rank = (m: Message) => (m.state === 'failed' ? 0 : m.state === 'pending' ? 1 : m.delivery === 'read' ? 4 : m.delivery === 'delivered' ? 3 : 2);
+		return [...(album ?? [message])].sort((a, b) => rank(a) - rank(b))[0];
+	}
+	function worstOfGroup(message: GroupMessage, album: GroupMessage[] = [message]): 'sent' | 'pending' | 'failed' {
+		const states = album.map(groupState);
+		return states.includes('failed') ? 'failed' : states.includes('pending') ? 'pending' : 'sent';
+	}
 	function pressStart(event: PointerEvent, message: Message): void {
 		if (event.pointerType !== 'touch') return;
 		clearTimeout(pressTimer);
 		pressAt = { x: event.clientX, y: event.clientY };
+		pressEl = event.target;
 		pressTimer = setTimeout(() => {
 			platform.haptic?.();
 			openMsgMenu(pressAt.x, pressAt.y, message, 'sheet');
@@ -4561,8 +4670,36 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 						<Icon name={editing ? 'check' : 'send'} size={22} />
 					</button>
 				</form>
-				<input bind:this={fileInput} class="file-input" type="file" multiple accept="image/*,video/mp4,video/webm" tabindex="-1" aria-hidden="true" onchange={(e) => { void attachFiles([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ''; }} />
+				<input bind:this={fileInput} class="file-input" type="file" multiple accept="image/*,video/mp4,video/webm" tabindex="-1" aria-hidden="true" onchange={(e) => { previewFiles([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ''; }} />
 				{/if}
+{/snippet}
+
+{#snippet albumUploads()}
+	{@const waiting = uploads.filter((u) => u.peer === active && u.album)}
+	{#each new Set(waiting.map((u) => u.album?.id)) as id (id)}
+		{@const items = waiting.filter((u) => u.album?.id === id)}
+		<div class="bubble mine uploading" data-upload-album={items.length}>
+			<Album items={items.map((u) => ({ ...u, id: u.key, mine: true, state: '', up: u }))}>
+				{#snippet tile({ up: u })}
+					<div class="up-box" data-upload={u.state} role="group" aria-label="{t('att_photo')} {(u.album?.i ?? 0) + 1}">
+						{#if u.thumb}<img src={u.thumb} alt="" aria-hidden="true" />{/if}
+						<div class="up-over">
+							{#if u.state === 'failed'}
+								<div class="row" role="alert">
+									<button type="button" aria-label={t('att_retry')} title={t('att_retry')} onclick={() => sendUpload(u.key)}><Icon name="refresh" size={18} /></button>
+									<button type="button" aria-label={t('att_remove')} title={t('att_remove')} onclick={() => cancelUpload(u.key)}><Icon name="trash" size={18} /></button>
+								</div>
+							{:else}
+								<progress max="1" value={u.state === 'preparing' ? undefined : u.progress} aria-label={t('att_preparing')}></progress>
+								<button type="button" aria-label={t('att_cancel')} title={t('att_cancel')} onclick={() => cancelUpload(u.key)}><Icon name="close" size={16} /></button>
+							{/if}
+						</div>
+					</div>
+				{/snippet}
+			</Album>
+			{#if items[0].caption}<p class="selectable">{items[0].caption}</p>{/if}
+		</div>
+	{/each}
 {/snippet}
 
 {#snippet verifiedMark(size: number)}
@@ -5310,9 +5447,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				{/if}
 
 				<div class="messages in-group" bind:this={scroller} onscroll={onMessagesScroll} data-group-messages>
-					{#each shownTimeline as message, i (message.id)}
-						{@const prev = shownTimeline[i - 1]}
-						{@const next = shownTimeline[i + 1]}
+					{#each groupView.rows as message, i (message.id)}
+						{@const prev = groupView.rows[i - 1]}
+						{@const next = groupView.rows[i + 1]}
+						{@const album = groupView.albums.get(itemKey(message))}
 						{#if !prev || !sameDay(prev.ts, message.ts)}
 							<div class="date-sep" data-date-sep><span>{dateLabel(message.ts)}</span></div>
 						{/if}
@@ -5331,15 +5469,15 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 								class:media-only={mediaOnly}
 								class:mentioned={message.mentionsMe}
 								class:emoji-only={isEmojiOnly(message.text)}
-								class:flash={highlighted === (message.mine ? 'm' : 't') + message.id}
-								class:sel={gMenu?.message.id === message.id}
+								class:flash={!album && highlighted === (message.mine ? 'm' : 't') + message.id}
+								class:sel={!album && gMenu?.message.id === message.id}
 								data-key={(message.mine ? 'm' : 't') + message.id}
 								data-from={message.from}
 								role="group"
-								oncontextmenu={(e) => groupContext(e, message)}
+								oncontextmenu={(e) => groupContext(e, photoAt(e.target, message, album))}
 								use:appear
-								use:swipeReply={{ onreply: () => startGroupReply(message), haptic: () => platform.haptic?.() }}
-								onpointerdown={(e) => groupPressStart(e, message)}
+								use:swipeReply={{ onreply: () => startGroupReply(photoAt(pressEl, message, album)), haptic: () => platform.haptic?.() }}
+								onpointerdown={(e) => groupPressStart(e, photoAt(e.target, message, album))}
 								onpointerup={pressEnd}
 								onpointercancel={pressEnd}
 								onpointermove={pressMove}
@@ -5356,15 +5494,17 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 										<span>{message.reply.text}</span>
 									</button>
 								{/if}
-								{#if message.att}
-									<Attachment att={message.att} onview={(url, a) => (viewer = { url, mime: a.mime })} />
+								{#if album}
+									<Album items={album} marked={highlighted || (gMenu ? itemKey(gMenu.message) : '')} onview={(url, a) => showPhoto(url, a, album)} />
+								{:else if message.att}
+									<Attachment att={message.att} onview={showPhoto} />
 								{/if}
 								{#if message.text || !message.att}
 									<p class="selectable">{#each mentionParts(message.text, message.mentions, (a) => (a === identity?.address ? myName || t('you') : gName(a))) as part, pi (pi)}{#if part.mention}<span class="mention" class:me={part.mention === identity?.address} data-mention-chip={part.mention}>{part.t}</span>{:else}{#each linkify(part.t) as lp, li (li)}{#if lp.url}<a href={lp.url} target="_blank" rel="noopener noreferrer" onclick={(e) => (e.preventDefault(), platform.openExternal(lp.url as string))}>{lp.t}</a>{:else}{lp.t}{/if}{/each}{/if}{/each}</p>
 								{/if}
 								<div class="foot">
 									<small>
-										{#if message.edited}<span class="edited">{t('edited')}</span>{' · '}{/if}{timeOf(message.ts)}{#if message.mine}{@const st = groupState(message)}{#if st === 'sent'}<span class="ticks sent" data-level="sent" role="img" aria-label={t('state_sent')} title={t('state_sent')}><svg viewBox="0 0 24 18" width="16" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l4 4 10-10" /></svg></span>{:else if st === 'pending'}<span class="pending" role="img" data-state="pending" aria-label={t('state_pending')} title={t('state_pending')}><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>{:else}<span class="gfail" role="img" aria-label={t('state_failed')} title={t('state_failed')}><Icon name="alert" size={13} /></span>{/if}{/if}
+										{#if message.edited}<span class="edited">{t('edited')}</span>{' · '}{/if}{timeOf(message.ts)}{#if message.mine}{@const st = worstOfGroup(message, album)}{#if st === 'sent'}<span class="ticks sent" data-level="sent" role="img" aria-label={t('state_sent')} title={t('state_sent')}><svg viewBox="0 0 24 18" width="16" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l4 4 10-10" /></svg></span>{:else if st === 'pending'}<span class="pending" role="img" data-state="pending" aria-label={t('state_pending')} title={t('state_pending')}><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>{:else}<span class="gfail" role="img" aria-label={t('state_failed')} title={t('state_failed')}><Icon name="alert" size={13} /></span>{/if}{/if}
 									</small>
 								</div>
 								<div class="cluster" role="toolbar" aria-label={t('msg_actions')}>
@@ -5389,7 +5529,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					{:else}
 						{#if !uploads.some((u) => u.peer === active)}<p class="empty-box">{t('no_messages')}</p>{/if}
 					{/each}
-					{#each uploads.filter((u) => u.peer === active) as u (u.key)}
+					{#each uploads.filter((u) => u.peer === active && !u.album) as u (u.key)}
 						<div class="bubble mine uploading" class:failed={u.state === 'failed'} data-upload={u.state}>
 							<div class="up-box" style:aspect-ratio={u.w / u.h} style:--ratio={u.w / u.h}>
 								{#if u.thumb}<img src={u.thumb} alt="" aria-hidden="true" />{/if}
@@ -5410,6 +5550,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 							{#if u.caption}<p class="selectable">{u.caption}</p>{/if}
 						</div>
 					{/each}
+					{@render albumUploads()}
 					{#if gTypingNames.length}
 						<div class="typing-row" data-typing-row role="status"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="sr">{t(gTypingNames.length > 1 ? 'g_typing_many' : 'g_typing_one', { name: gTypingNames.join(', ') })}</span></div>
 					{/if}
@@ -5534,9 +5675,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				{/if}
 
 				<div class="messages" bind:this={scroller} onscroll={onMessagesScroll}>
-					{#each shownMessages as message, i (message.mine + message.id)}
-						{@const prev = shownMessages[i - 1]}
-						{@const next = shownMessages[i + 1]}
+					{#each chatView.rows as message, i (message.mine + message.id)}
+						{@const prev = chatView.rows[i - 1]}
+						{@const next = chatView.rows[i + 1]}
+						{@const album = chatView.albums.get(itemKey(message))}
+						{@const worst = worstOf(message, album)}
 						{@const samePrev = !!prev && prev.mine === message.mine && sameDay(prev.ts, message.ts) && message.ts - prev.ts < 180_000}
 						{@const sameNext = !!next && next.mine === message.mine && sameDay(next.ts, message.ts) && next.ts - message.ts < 180_000}
 						{@const mediaOnly = !!message.att && !message.text && !message.reply && !message.preview}
@@ -5549,16 +5692,16 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 							class:cont-prev={samePrev}
 							class:cont-next={sameNext}
 							class:media-only={mediaOnly}
-							class:failed={message.state === 'failed'}
+							class:failed={worst.state === 'failed'}
 							class:emoji-only={isEmojiOnly(message.text)}
-							class:flash={highlighted === (message.mine ? 'm' : 't') + message.id}
-							class:sel={msgMenu?.message.id === message.id && msgMenu.message.mine === message.mine}
+							class:flash={!album && highlighted === (message.mine ? 'm' : 't') + message.id}
+							class:sel={!album && msgMenu?.message.id === message.id && msgMenu.message.mine === message.mine}
 							data-key={(message.mine ? 'm' : 't') + message.id}
 							role="group"
-							oncontextmenu={(e) => msgContext(e, message)}
+							oncontextmenu={(e) => msgContext(e, photoAt(e.target, message, album))}
 							use:appear
-							use:swipeReply={{ onreply: () => startReply(message), haptic: () => platform.haptic?.() }}
-							onpointerdown={(e) => pressStart(e, message)}
+							use:swipeReply={{ onreply: () => startReply(photoAt(pressEl, message, album)), haptic: () => platform.haptic?.() }}
+							onpointerdown={(e) => pressStart(e, photoAt(e.target, message, album))}
 							onpointerup={pressEnd}
 							onpointercancel={pressEnd}
 							onpointermove={pressMove}
@@ -5569,8 +5712,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 									<span>{message.reply.text}</span>
 								</button>
 							{/if}
-							{#if message.att}
-								<Attachment att={message.att} onview={(url, a) => (viewer = { url, mime: a.mime })} />
+							{#if album}
+								<Album items={album} marked={highlighted || (msgMenu ? itemKey(msgMenu.message) : '')} onview={(url, a) => showPhoto(url, a, album)} onretry={retryFailed} ondiscard={discardFailed} />
+							{:else if message.att}
+								<Attachment att={message.att} onview={showPhoto} />
 							{/if}
 							{#if message.text || !message.att}
 								<p class="selectable">{#if searchKeys.has(messageKey(message))}{#each segments(message.text, searchQuery) as seg, si (si)}{#if seg.hit}<mark class:cur={messageKey(message) === searchCurKey}>{seg.t}</mark>{:else}{seg.t}{/if}{/each}{:else}{#each linkify(message.text) as part, pi (pi)}{#if part.url}<a href={part.url} target="_blank" rel="noopener noreferrer" onclick={(e) => (e.preventDefault(), platform.openExternal(part.url as string))}>{part.t}</a>{:else}{part.t}{/if}{/each}{/if}</p>
@@ -5580,9 +5725,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 							{/if}
 							<div class="foot">
 							<small>
-								{#if message.edited}<span class="edited">{t('edited')}</span>{' · '}{/if}{timeOf(message.ts)}{#if message.mine}{#if message.state === 'sent'}{@render ticks(tickLevel(message))}{:else if message.state === 'pending'}<span class="pending" role="img" data-state="pending" aria-label={t('state_pending')} title={t('state_pending')}><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>{:else}{' · '}{stateLabel(message.state)}{/if}{/if}
+								{#if message.edited}<span class="edited">{t('edited')}</span>{' · '}{/if}{timeOf(message.ts)}{#if message.mine}{#if worst.state === 'sent'}{@render ticks(tickLevel(worst))}{:else if worst.state === 'pending'}<span class="pending" role="img" data-state="pending" aria-label={t('state_pending')} title={t('state_pending')}><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>{:else}{' · '}{stateLabel(worst.state)}{/if}{/if}
 							</small>
-							{#if message.mine && message.state === 'failed'}
+							{#if message.mine && message.state === 'failed' && !album}
 								<span class="failed-actions">
 									<button type="button" data-retry aria-label={t('att_retry')} title={t('att_retry')} onclick={() => retryFailed(message)}><Icon name="refresh" size={18} /></button>
 									<button type="button" data-discard aria-label={t('discard_failed')} title={t('discard_failed')} onclick={() => discardFailed(message)}><Icon name="trash" size={18} /></button>
@@ -5614,7 +5759,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					{:else}
 						{#if !uploads.some((u) => u.peer === active)}<p class="empty-box">{t('no_messages')}</p>{/if}
 					{/each}
-					{#each uploads.filter((u) => u.peer === active) as u (u.key)}
+					{#each uploads.filter((u) => u.peer === active && !u.album) as u (u.key)}
 						<div class="bubble mine uploading" class:failed={u.state === 'failed'} data-upload={u.state}>
 							<div class="up-box" style:aspect-ratio={u.w / u.h} style:--ratio={u.w / u.h}>
 								{#if u.thumb}<img src={u.thumb} alt="" aria-hidden="true" />{/if}
@@ -5635,6 +5780,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 							{#if u.caption}<p class="selectable">{u.caption}</p>{/if}
 						</div>
 					{/each}
+					{@render albumUploads()}
 					{#if liveIn && liveIn.peer === active}
 						<div class="live-line" data-live aria-live="off">
 							<span class="live-tag"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>{t('live_tag')}</span>
@@ -5717,7 +5863,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		onclose={() => (chatSheet = null)}
 		actions={[
 			{ icon: pins.c.includes(addr) ? 'pin-off' : 'pin', label: t(pins.c.includes(addr) ? 'unpin_chat' : 'pin_chat'), run: () => togglePinnedChat(addr) },
-			{ icon: muted.includes(addr) ? 'bell' : 'bell-off', label: t(muted.includes(addr) ? 'unmute_chat' : 'mute_chat'), run: () => (chatSheet = null, toggleMute(addr)) }
+			{ icon: muted.includes(addr) ? 'bell' : 'bell-off', label: t(muted.includes(addr) ? 'unmute_chat' : 'mute_chat'), run: () => toggleMute(addr) }
 		]}
 	/>
 {/if}
@@ -5895,8 +6041,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	<PhotoCrop bitmap={cropBitmap} onsave={useCroppedPhoto} oncancel={() => { cropBitmap?.close(); cropBitmap = null; cropTarget = null; }} />
 {/if}
 
+{#if picked}
+	<PhotoPreview files={picked.files} bind:caption={draft} max={MAX_TEXT} error={attError} onsend={(files, grouped) => void attachFiles(files, grouped)} oncancel={() => (picked = null)} />
+{/if}
+
 {#if viewer}
-	<Viewer url={viewer.url} mime={viewer.mime} onclose={() => (viewer = null)} />
+	<Viewer {...viewer} onclose={() => (viewer = null)} />
 {/if}
 
 <ConfirmDialog />
@@ -6979,6 +7129,26 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.up-over .row {
 		display: flex;
 		gap: 0.4rem;
+	}
+	[data-upload-album] .up-box {
+		width: 100%;
+		height: 100%;
+		max-height: none;
+		border-radius: 0;
+	}
+	[data-upload-album] progress {
+		width: 3rem;
+		max-width: 80%;
+	}
+	[data-upload-album] .up-over {
+		padding: 0.2rem;
+	}
+	[data-upload-album] .up-over button {
+		display: grid;
+		place-items: center;
+		width: 2.1rem;
+		height: 2.1rem;
+		padding: 0;
 	}
 	.composer .emoji-btn:hover:not(:disabled),
 	.composer .attach-btn:hover:not(:disabled),
