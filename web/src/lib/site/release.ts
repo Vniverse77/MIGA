@@ -18,3 +18,13 @@ export const URLS = {
 };
 export const YAY = 'yay -S miga-messenger-bin';
 export const FLATPAK_CMD = `flatpak install --user ./${FLATPAK_FILE}`;
+
+/**
+ * Where "Get the app" on the contact link screen goes. Play is in closed testing, so it is our download page for now:
+ * set this to 'play' when the app is public there. The target never carries the contact (no parameter, no referrer).
+ */
+const GET_APP: 'site' | 'play' = 'site';
+export const GET_APP_URL = {
+	site: 'https://miga.vniverse77.com/download/',
+	play: 'https://play.google.com/store/apps/details?id=com.vniverse77.miga'
+}[GET_APP];

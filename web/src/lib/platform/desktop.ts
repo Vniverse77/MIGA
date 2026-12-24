@@ -11,12 +11,14 @@ import {
 	PUBLIC_RELAY,
 	type BackgroundControl,
 	type LinkPreviewFetcher,
+	type Note,
 	type Notifier,
 	type NotifyPermission,
 	type BackupTarget,
 	type Platform,
 	BackupWriteError
 } from './types';
+import { AlbumWait } from '../album';
 import { browserDownload } from './download';
 import { webNotifier } from './webnotify';
 import { browserBackupTarget } from './backup-web';
@@ -78,19 +80,21 @@ const nativeNotifier: Notifier = {
 			return 'unsupported';
 		}
 	},
-	show({ title, body }) {
-		// "Disable notifications" in the tray menu is kept by the shell; ask it each time (it is a cheap local call).
-		call<TrayState>('tray_state')
-			.catch(() => ({ notify: true }))
-			.then((s) => {
-				if (s.notify) sendNotification({ title, body });
-			})
-			.catch(() => {
-				// A failed notification must never break message handling.
-			});
-	},
-	close() {}
+	show: (n) => albums.show(n),
+	close: (tag) => albums.close(tag)
 };
+
+const albums = new AlbumWait<Note>(({ title, body }) => {
+	// "Disable notifications" in the tray menu is kept by the shell; ask it each time (it is a cheap local call).
+	call<TrayState>('tray_state')
+		.catch(() => ({ notify: true }))
+		.then((s) => {
+			if (s.notify) sendNotification({ title, body });
+		})
+		.catch(() => {
+			// A failed notification must never break message handling.
+		});
+});
 
 /**
  * Native save dialog (official dialog plugin), then one write to the path the person chose (fs plugin).

@@ -22,11 +22,11 @@ export const webNotifier: Notifier = {
 			return current();
 		}
 	},
-	show({ tag, title, body, onClick }) {
+	show({ tag, title, body, onClick, quiet = false }) {
 		if (current() !== 'granted') return;
 		try {
 			// `renotify` makes a replaced notification alert again; it is not in every TS lib version.
-			const options: NotificationOptions & { renotify?: boolean } = { tag, body, renotify: true };
+			const options: NotificationOptions & { renotify?: boolean } = { tag, body, renotify: !quiet, silent: quiet };
 			const n = new Notification(title, options);
 			n.onclick = () => {
 				n.close();

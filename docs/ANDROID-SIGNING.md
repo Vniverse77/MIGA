@@ -124,3 +124,16 @@ Do not skip the notice: silent failure ("app not installed, conflicting package"
 After key creation put the fingerprint in: README (section below), the landing page next to the APK link, and every
 release's notes. Users verify with `apksigner verify --print-certs MIGA_X.Y.Z-beta_android.apk`.
 The Play build is signed by Google: its fingerprint comes from Play Console > App integrity.
+
+## App Links (contact QR codes open the app)
+`https://miga.vniverse77.com/app/…` opens the Android app when Android has verified that the site and the app belong
+together. `desktop/android-patch/apply.sh` declares the filter (`autoVerify`), and the site answers with
+`web/static/.well-known/assetlinks.json`: package name plus the SHA-256 of every certificate users' apps are signed with.
+- The file holds the certificate of the APK on GitHub and the site. **The Play build has another certificate (Google's) and
+  is not in the file yet.** Add it before the app is offered on Play: Play Console > Test and release > App integrity >
+  App signing > "App signing key certificate" > SHA-256 (not the upload key), as a second entry in
+  `sha256_cert_fingerprints`. Without it links open the browser for people who installed from Play.
+- Android checks when the app is installed or updated, so the site must serve the file **before** the app version with the
+  filter is released: status 200, `application/json`, no redirect.
+- If the check fails nothing breaks: the link opens the web page, and "Open in MIGA" there starts the app by package name.
+- When Play is public, set `GET_APP` in `web/src/lib/site/release.ts` to `'play'`.

@@ -9,8 +9,10 @@
 	import { sizeOf } from '../format';
 	import { t, type MessageKey } from '../i18n.svelte';
 	import Icon from './Icon.svelte';
+	import PlayMark from './PlayMark.svelte';
 
-	let { att, onview }: { att: Att; onview: (url: string, att: Att) => void } = $props();
+	/** `tile`: inside an album, where a video is a still with a play mark and opens in the viewer like a photo. */
+	let { att, onview, tile = false }: { att: Att; onview: (url: string, att: Att) => void; tile?: boolean } = $props();
 
 	let url = $state('');
 	let error = $state<string>('');
@@ -24,6 +26,7 @@
 	let current = '';
 	let thumbOk = $state(false);
 	let fullOk = $state(false);
+	let seconds = $state(0);
 
 	const isVideo = $derived(att.mime.startsWith('video/'));
 	const kind = $derived(isVideo ? t('att_open_video') : att.mime === 'image/gif' ? 'GIF' : t('att_photo'));
@@ -83,7 +86,11 @@
 		<img class="thumb" class:in={thumbOk} src={att.thumb} alt="" aria-hidden="true" onload={() => (thumbOk = true)} />
 	{/if}
 	{#if url}
-		{#if isVideo}
+		{#if isVideo && tile}
+			<button type="button" class="open" aria-label={t('att_open_video')} title={t('att_open_video')} onclick={() => onview(url, att)}>
+				<video class="full in" src={url} muted playsinline preload="metadata" onloadedmetadata={(e) => (seconds = e.currentTarget.duration)}></video>
+			</button>
+		{:else if isVideo}
 			<!-- svelte-ignore a11y_media_has_caption -->
 			<video class="full in" src={url} controls playsinline preload="metadata"></video>
 		{:else}
@@ -110,6 +117,7 @@
 			{#if progress}<progress max="1" value={progress} aria-label={t('att_loading')}></progress>{/if}
 		</div>
 	{/if}
+	{#if isVideo && tile && !error}<PlayMark {seconds} size={34} />{/if}
 </div>
 
 <style>

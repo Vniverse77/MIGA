@@ -132,6 +132,19 @@ export function canCreate(name: string, picked: number): boolean {
 	return name.trim().length > 0 && picked >= 1 && picked <= MAX_MEMBERS - 1;
 }
 
+// ── Profile of a person in a group ──────────────────────────────────────────────────────────
+
+/** self: my settings. contact: the full page. request, other: the short page, since no chat exists yet. */
+export type ProfileTarget = 'self' | 'contact' | 'request' | 'other';
+
+/** What a tap on this person opens. Reads only; it never adds a contact. */
+export function profileTarget(address: string, me: string, contacts: { address: string; request?: boolean }[]): ProfileTarget {
+	if (address === me) return 'self';
+	const contact = contacts.find((c) => c.address === address);
+	if (!contact) return 'other';
+	return contact.request ? 'request' : 'contact';
+}
+
 // ── Text of rows and system lines ───────────────────────────────────────────────────────────
 
 /** "Name: text" for the chat list; a system line is shown as it reads in the chat. */

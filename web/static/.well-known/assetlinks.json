@@ -1,0 +1,12 @@
+[
+	{
+		"relation": ["delegate_permission/common.handle_all_urls"],
+		"target": {
+			"namespace": "android_app",
+			"package_name": "com.vniverse77.miga",
+			"sha256_cert_fingerprints": [
+				"04:8F:1B:A6:D8:CD:9A:34:F3:49:3F:A3:17:6F:1B:8E:00:AE:A6:A9:C0:24:BC:00:77:16:7E:8A:AF:4B:8E:4D"
+			]
+		}
+	}
+]

@@ -4,6 +4,17 @@ export type Target = 'web' | 'desktop' | 'mobile';
 
 export type NotifyPermission = 'granted' | 'denied' | 'default' | 'unsupported';
 
+export type Note = {
+	tag: string;
+	title: string;
+	body: string;
+	onClick: () => void;
+	/** Only the text changed: no sound, vibration or new pop-up. */
+	quiet?: boolean;
+	/** Part of an album: quiet updates may follow within moments. */
+	more?: boolean;
+};
+
 /** Local notifications while the app is running. Nothing here talks to any server. */
 export interface Notifier {
 	/** Current permission, without asking. */
@@ -16,7 +27,7 @@ export interface Notifier {
 	 */
 	askEarly?: boolean;
 	/** Shows a notification; the same `tag` replaces the earlier one. `onClick` runs if the platform supports clicks. */
-	show(n: { tag: string; title: string; body: string; onClick: () => void }): void;
+	show(n: Note): void;
 	/** Removes the notification with this tag, if the platform allows it. */
 	close(tag: string): void;
 }
@@ -110,7 +121,16 @@ export interface WatchBridge {
 	onFallbackTap?(cb: (tag: string) => void): void;
 }
 
+/** Links to `PUBLIC_ORIGIN/app/` that the system opened the app with (Android). The text is untrusted: see applink.ts. */
+export interface AppLinks {
+	/** The link that waits, or null; it is handed out once. */
+	take(): string | null;
+	/** Called when a link arrives while the page is running. */
+	onArrive(cb: (() => void) | null): void;
+}
+
 export interface Platform {
+	readonly appLinks?: AppLinks;
 	/** Where automatic backup writes. Absent only if a build has no way at all (it always has the download fallback). */
 	readonly backupTarget: BackupTarget;
 	/**

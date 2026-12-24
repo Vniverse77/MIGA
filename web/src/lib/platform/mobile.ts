@@ -7,13 +7,16 @@ import {
 	PUBLIC_RELAY,
 	type BackgroundControl,
 	type LinkPreviewFetcher,
+	type Note,
 	type Notifier,
 	type NotifyPermission,
 	type BackupTarget,
+	type AppLinks,
 	type Platform,
 	type WatchBridge,
 	BackupWriteError
 } from './types';
+import { QuietLast } from '../album';
 import { browserDownload } from './download';
 import { webNotifier } from './webnotify';
 import { browserBackupTarget } from './backup-web';
@@ -26,6 +29,8 @@ type Native = {
 	notifyPermission?(): string;
 	requestNotifyPermission?(): void;
 	notify?(tag: string, title: string, body: string): void;
+	/** The same, without a sound: only the text changed. */
+	notifyQuiet?(tag: string, title: string, body: string): void;
 	cancel?(tag: string): void;
 	getBackground?(): boolean;
 	setBackground?(on: boolean): void;
@@ -48,6 +53,8 @@ type Native = {
 	markHandled?(id: string): void;
 	setWatchQuiet?(addresses: string): void;
 	consumePendingTap?(): string;
+	/** The https link the app was opened with, or "" (MainActivity.kt keeps one, the newest). */
+	consumePendingLink?(): string;
 };
 // MainActivity.kt registers this object; it is absent in a plain browser.
 const native = () => (window as unknown as { MigaNative?: Native }).MigaNative;
@@ -79,8 +86,11 @@ function saveFile(name: string, data: Uint8Array, mime: string): Promise<'saved'
 const taps = new Map<string, () => void>();
 let fallbackTap: ((tag: string) => void) | null = null;
 let asking: ((p: NotifyPermission) => void) | null = null;
+let linkArrived: (() => void) | null = null;
 if (typeof window !== 'undefined') {
-	const w = window as unknown as { __migaTap?: (tag: string) => void; __migaPerm?: (p: string) => void };
+	const w = window as unknown as { __migaTap?: (tag: string) => void; __migaPerm?: (p: string) => void; __migaLink?: () => void };
+	// Only a nudge: the link itself stays in MainActivity until the page is ready and takes it.
+	w.__migaLink = () => linkArrived?.();
 	w.__migaTap = (tag) => {
 		const run = taps.get(tag);
 		taps.delete(tag);
@@ -93,6 +103,12 @@ if (typeof window !== 'undefined') {
 		done?.(p === 'granted' ? 'granted' : 'denied');
 	};
 }
+
+const albums = new QuietLast<Note>((n) => {
+	const shell = native();
+	if (n.quiet && shell?.notifyQuiet) shell.notifyQuiet(n.tag, n.title, n.body);
+	else shell?.notify?.(n.tag, n.title, n.body);
+});
 
 const nativeNotifier: Notifier = {
 	askEarly: true,
@@ -114,10 +130,11 @@ const nativeNotifier: Notifier = {
 		const shell = native();
 		if (!shell?.notify) return webNotifier.show(n);
 		taps.set(n.tag, n.onClick);
-		shell.notify(n.tag, n.title, n.body);
+		albums.show(n);
 	},
 	close(tag) {
 		taps.delete(tag);
+		albums.close(tag);
 		const shell = native();
 		if (shell?.cancel) shell.cancel(tag);
 		else webNotifier.close(tag);
@@ -235,7 +252,15 @@ const watchBridge: WatchBridge = {
 	}
 };
 
+const appLinks: AppLinks = {
+	take: () => native()?.consumePendingLink?.() || null,
+	onArrive: (cb) => {
+		linkArrived = cb;
+	}
+};
+
 export const platform: Platform = {
+	appLinks,
 	background,
 	watch: watchBridge,
 	linkPreview,
