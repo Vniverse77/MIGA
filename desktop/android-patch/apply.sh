@@ -15,6 +15,11 @@ fi
 if ! grep -q android.permission.CAMERA "$manifest"; then
   sed -i '0,/<uses-permission/s//<uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-feature android:name="android.hardware.camera" android:required="false" \/>\n    <uses-permission/' "$manifest"
 fi
+# Microphone for voice messages: the same way, and asked for only on the first tap on the recording button. wry's client
+# asks for MODIFY_AUDIO_SETTINGS (granted without a question) together with it, so both have to be declared.
+if ! grep -q android.permission.RECORD_AUDIO "$manifest"; then
+  sed -i '0,/<uses-permission/s//<uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>\n    <uses-feature android:name="android.hardware.microphone" android:required="false" \/>\n    <uses-permission/' "$manifest"
+fi
 # RECEIVE_BOOT_COMPLETED is needed by MigaBootReceiver (watcher after a phone restart). Older trees removed it from the
 # merge with tools:node="remove"; drop that line so the loop below adds the permission. Play needs no declaration for it.
 sed -i '/android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove"/d' "$manifest"

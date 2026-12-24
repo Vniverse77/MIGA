@@ -199,6 +199,7 @@ class MainActivity : TauriActivity() {
     )
     routeTap(intent)
     applyBackground()
+    watchMicrophone(true)
     window.setBackgroundDrawable(backdrop)
     val content = findViewById<android.view.View>(android.R.id.content)
     ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
@@ -248,12 +249,39 @@ class MainActivity : TauriActivity() {
   override fun onPause() {
     front = false
     pausedAt = android.os.SystemClock.elapsedRealtime()
-    web?.evaluateJavascript("window.__migaBackground=true", null)
+    web?.evaluateJavascript("window.__migaBackground=true;dispatchEvent(new Event('miga-pause'))", null)
     tellWatcher(MigaWatchService.ACTION_UI_BACKGROUND)
     super.onPause()
   }
 
+  // A phone call (ringing or running), or another app that gets the microphone: the page pauses its recording and what
+  // plays (voice-recorder.svelte.ts). The page's own recording may switch the phone to "communication" mode, so that mode
+  // says nothing here. Neither listener needs a permission, and nothing about the call is read.
+  private val audio by lazy { getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager }
+  private fun onAudioChange(silenced: Boolean) {
+    val call = audio.mode == android.media.AudioManager.MODE_RINGTONE || audio.mode == android.media.AudioManager.MODE_IN_CALL
+    if (call || silenced) web?.evaluateJavascript("dispatchEvent(new Event('miga-call'))", null)
+  }
+  private val recordings = object : android.media.AudioManager.AudioRecordingCallback() {
+    override fun onRecordingConfigChanged(configs: MutableList<android.media.AudioRecordingConfiguration>) {
+      onAudioChange(Build.VERSION.SDK_INT >= 29 && configs.any { it.isClientSilenced })
+    }
+  }
+  private var modeListener: Any? = null
+  private fun watchMicrophone(on: Boolean) {
+    if (on) audio.registerAudioRecordingCallback(recordings, main) else audio.unregisterAudioRecordingCallback(recordings)
+    if (Build.VERSION.SDK_INT < 31) return
+    if (on) {
+      val listener = android.media.AudioManager.OnModeChangedListener { onAudioChange(false) }
+      modeListener = listener
+      audio.addOnModeChangedListener(mainExecutor, listener)
+    } else {
+      (modeListener as? android.media.AudioManager.OnModeChangedListener)?.let { audio.removeOnModeChangedListener(it) }
+    }
+  }
+
   override fun onDestroy() {
+    watchMicrophone(false)
     main.removeCallbacks(sleepAgain)
     unregisterReceiver(wakePage)
     tellWatcher(MigaWatchService.ACTION_UI_DESTROYED)
@@ -400,6 +428,18 @@ class MainActivity : TauriActivity() {
         }
       }
       return true
+    }
+
+    // platform.appSettings: this app's page in the system settings, where a refused permission can be given.
+    @JavascriptInterface
+    fun appSettings() {
+      runOnUiThread {
+        try {
+          startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        } catch (e: Exception) {
+          // no such page on this device: the text in the app says where to look
+        }
+      }
     }
 
     // A light tick for a long-press (platform.haptic). View haptics need no permission, unlike the Vibration API.
