@@ -30,6 +30,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { GroupError, MAX_MEMBERS, type GroupMessage, type GroupRecord, type SysLine } from '../groups';
 	import type { Notify } from '../group-engine';
 	import { canWrite, filterCandidates, insertMention, memberColor, mentionParts, mentionQuery, parseMentions, pickableContacts, rowPreview, type MemberAction } from '../group-ui';
+	import { openResult, scanResult, verificationHolds, type VerifyResult } from '../verification';
 	import { PHOTO_SIZE, hashBytes, clearGroupPhoto, clearOwnPhoto, clearPeerPhoto, loadGroupPhoto, loadOwnPhoto, loadPeerPhoto, loadPhotoSent, openImage, saveGroupPhoto, saveOwnPhoto, savePeerPhoto, savePhotoSent, type OwnPhoto } from '../photo';
 	import Scanner from './Scanner.svelte';
 	import { GLOBAL_LIMIT, messageKey, searchAll, searchMessages, segments, snippet } from '../search';
@@ -268,8 +269,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let visible = $state(true);
 	let active = $state<string | null>(null);
 	let view = $state<'chat' | 'settings' | 'new' | 'verify' | 'requests'>('chat');
-	/** Result of the last scan on the safety number screen. */
-	let verifyResult = $state<'match' | 'mismatch' | null>(null);
+	/** What the safety number screen says: verified before, or the result of the last scan. */
+	let verifyResult = $state<VerifyResult>(null);
 	let menuOpen = $state(false);
 	/** Actions of one message: a bottom sheet after a long-press on touch, a small menu at the cursor or the button for a mouse. */
 	let msgMenu = $state<{ kind: 'sheet' | 'menu'; x: number; y: number; message: Message; at: number } | null>(null);
@@ -3288,12 +3289,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			newAddress = result.address;
 			newName = result.name;
 		} else if (result.kind === 'verify' && kind === 'verify' && active) {
-			if (result.number === activeSafety) {
-				verifyResult = 'match';
-				setVerified(active, true);
-			} else {
-				verifyResult = 'mismatch';
-			}
+			// Decided before setVerified: a second matching scan is not a first verification.
+			verifyResult = scanResult(activeContact, identity?.address ?? '', result.number);
+			if (verifyResult === 'match' || verifyResult === 'already') setVerified(active, true);
 		}
 	}
 
@@ -3434,7 +3432,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		ctx = null;
 		openChat(address);
 		view = 'verify';
-		verifyResult = null;
+		verifyResult = openResult(contacts.find((c) => c.address === address), identity?.address ?? '');
 		notice = '';
 	}
 
@@ -5212,13 +5210,15 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 							{#if activeContact.verified}{@render verifiedMark(16)}{/if}
 							{t(activeContact.verified ? 'safety_verified' : 'safety_not_verified')}
 						</p>
-						{#if verifyResult === 'match'}
+						{#if verifyResult === 'already' && verificationHolds(activeContact, identity?.address ?? '')}
+							<p class="notice" role="status" data-result="already">{t('safety_already', { name: activeContact.name })}</p>
+						{:else if verifyResult === 'match'}
 							<p class="notice" role="status" data-result="match">{t('safety_match', { name: activeContact.name })}</p>
 						{:else if verifyResult === 'mismatch'}
 							<p class="notice warn-box" role="alert" data-result="mismatch">{t('safety_mismatch')}</p>
 						{/if}
 						<div class="row">
-							<button type="button" class="primary" onclick={() => ((verifyResult = null), (scanning = 'verify'))}>{t('safety_scan')}</button>
+							<button type="button" class:primary={!activeContact.verified} data-verify-scan onclick={() => ((verifyResult = verifyResult === 'already' ? 'already' : null), (scanning = 'verify'))}>{t(activeContact.verified ? 'safety_scan_again' : 'safety_scan')}</button>
 							<button type="button" onclick={copySafety}>{t('safety_copy')}</button>
 							{#if activeContact.verified}
 								<button type="button" onclick={() => ((verifyResult = null), setVerified(activeContact.address, false))}>{t('safety_clear')}</button>
