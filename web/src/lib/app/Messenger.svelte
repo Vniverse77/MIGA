@@ -1027,6 +1027,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 	function clearTheWay(): void {
 		viewer = null;
+		picked = null; // the caption stays in the text box
 		scanning = null;
 		menuOpen = false;
 	}
