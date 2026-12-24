@@ -5740,7 +5740,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		onclose={() => (chatSheet = null)}
 		actions={[
 			{ icon: pins.c.includes(addr) ? 'pin-off' : 'pin', label: t(pins.c.includes(addr) ? 'unpin_chat' : 'pin_chat'), run: () => togglePinnedChat(addr) },
-			{ icon: muted.includes(addr) ? 'bell' : 'bell-off', label: t(muted.includes(addr) ? 'unmute_chat' : 'mute_chat'), run: () => (chatSheet = null, toggleMute(addr)) }
+			{ icon: muted.includes(addr) ? 'bell' : 'bell-off', label: t(muted.includes(addr) ? 'unmute_chat' : 'mute_chat'), run: () => toggleMute(addr) }
 		]}
 	/>
 {/if}
