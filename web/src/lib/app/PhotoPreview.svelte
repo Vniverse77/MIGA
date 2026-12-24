@@ -17,7 +17,7 @@
 	import Icon from './Icon.svelte';
 	import PlayMark from './PlayMark.svelte';
 
-	let { files, caption = $bindable(), max, onsend, oncancel }: { files: File[]; caption: string; max: number; onsend: (files: PickedFile[], grouped: boolean) => void; oncancel: () => void } = $props();
+	let { files, caption = $bindable(), max, error = '', onsend, oncancel }: { files: File[]; caption: string; max: number; error?: string; onsend: (files: PickedFile[], grouped: boolean) => void; oncancel: () => void } = $props();
 
 	type Item = PickedFile & { id: string; mine: true; url: string; video: boolean; bad: boolean; tried: boolean; seconds: number };
 	// svelte-ignore state_referenced_locally
@@ -100,6 +100,8 @@
 		if (!items.length) return oncancel();
 		if (!albums) look = false;
 		go(i < at ? at - 1 : at);
+		// The button that had the focus is gone; without a new place the keys would go nowhere.
+		sendBtn?.focus();
 	}
 
 	/** The current item goes to place `to`. */
@@ -188,8 +190,11 @@
 		else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
 			e.preventDefault();
 			const to = at + (e.key === 'ArrowLeft' ? -1 : 1);
-			if (e.shiftKey) move(to);
-			else go(to);
+			if (!e.shiftKey) return go(to);
+			// Moving a thumbnail in the page takes the focus from it, and the next key would go nowhere.
+			const had = document.activeElement as HTMLElement | null;
+			flushSync(() => move(to));
+			had?.focus();
 		}
 	}
 </script>
@@ -224,9 +229,13 @@
 			<div class="look" data-look>
 				{#each parts as part, i (part[0].id)}
 					<div class="msg">
-						<Album items={part}>
-							{#snippet tile(item)}{@render still(item, 34)}{/snippet}
-						</Album>
+						{#if part.length > 1}
+							<Album items={part}>
+								{#snippet tile(item)}{@render still(item, 34)}{/snippet}
+							</Album>
+						{:else}
+							<div class="one" style:aspect-ratio={part[0].w / part[0].h} style:--ratio={part[0].w / part[0].h}>{@render still(part[0], 34)}</div>
+						{/if}
 						{#if !i && caption.trim()}<p>{caption.trim()}</p>{/if}
 					</div>
 				{/each}
@@ -262,6 +271,7 @@
 			{/each}
 		</div>
 	{/if}
+	{#if error}<p class="err" role="alert">{error}</p>{/if}
 	<textarea class="cap" rows="1" bind:this={field} bind:value={caption} maxlength={max} placeholder={t('pp_caption')} aria-label={t('pp_caption')} enterkeyhint="send" autocomplete="off" autocapitalize="sentences"></textarea>
 	<div class="bar">
 		<button type="button" onclick={oncancel}>{t('cancel')}</button>
@@ -468,6 +478,21 @@
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
+	/* A photo on its own: the size it has in the chat (Attachment.svelte). */
+	.one {
+		position: relative;
+		width: min(18rem, calc(20rem * var(--ratio)), 70vw);
+		max-height: 20rem;
+		overflow: hidden;
+		border-radius: calc(var(--radius-lg) - 4px);
+	}
+	.err {
+		flex: none;
+		margin: 0.35rem 1rem 0;
+		color: var(--danger);
+		font-size: 0.9rem;
+		text-align: center;
+	}
 	.look img,
 	.look video {
 		object-fit: cover;
@@ -484,6 +509,13 @@
 	.tight .strip,
 	.tight .tools {
 		display: none;
+	}
+	/* The same when the page itself has shrunk, as on Android. */
+	@media (max-height: 329px) {
+		.strip,
+		.tools {
+			display: none;
+		}
 	}
 	.bar {
 		display: flex;

@@ -535,6 +535,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		w: number;
 		h: number;
 		album?: Att['album'];
+		/** The same on all items of one selection. */
+		batch?: string;
 	};
 	let uploads = $state<UploadItem[]>([]);
 	const uploadData = new Map<string, { prepared?: Prepared; sealed?: ReturnType<typeof upload>['sealed']; cancel?: () => void }>();
@@ -3113,8 +3115,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			const id = size > 1 ? randomId() : '';
 			return Array.from({ length: size }, (_, i) => (id ? { album: { id, i } } : {}));
 		});
+		const batch = randomId();
 		const items = files.map(({ w, h }, n): UploadItem => ({
 			key: randomId(),
+			batch,
 			peer,
 			caption: n ? '' : caption,
 			...(reply && !n ? { reply } : {}),
@@ -3141,10 +3145,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				uploadData.set(item.key, { prepared });
 				await sendUpload(item.key);
 			} catch (e) {
-				const code = e instanceof AttachError ? e.code : 'decode';
-				uploads = uploads.filter((u) => u.key !== item.key);
-				uploadData.delete(item.key);
-				showAttError(code);
+				dropUpload(item.key);
+				showAttError(e instanceof AttachError ? e.code : 'decode');
 			}
 		}
 	}
@@ -3197,8 +3199,18 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	function cancelUpload(key: string): void {
 		uploadData.get(key)?.cancel?.();
+		dropUpload(key);
+	}
+
+	/** Takes out an upload that will not be sent. Its caption and quote go to the next one of the selection, else back to the composer. */
+	function dropUpload(key: string): void {
+		const item = uploads.find((u) => u.key === key);
 		uploads = uploads.filter((u) => u.key !== key);
 		uploadData.delete(key);
+		if (!item || (!item.caption && !item.reply)) return;
+		const next = uploads.find((u) => u.batch === item.batch);
+		if (next) [next.caption, next.reply] = [item.caption, item.reply];
+		else if (item.peer === active && !draft.trim() && !replyTo) [draft, replyTo] = [item.caption, item.reply ?? null];
 	}
 
 	function copyFailedNotice(): string {
@@ -5914,7 +5926,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 {/if}
 
 {#if picked}
-	<PhotoPreview files={picked.files} bind:caption={draft} max={MAX_TEXT} onsend={(files, grouped) => void attachFiles(files, grouped)} oncancel={() => (picked = null)} />
+	<PhotoPreview files={picked.files} bind:caption={draft} max={MAX_TEXT} error={attError} onsend={(files, grouped) => void attachFiles(files, grouped)} oncancel={() => (picked = null)} />
 {/if}
 
 {#if viewer}
