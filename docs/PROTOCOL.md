@@ -517,9 +517,16 @@ encrypted message. The relay stores opaque bytes and a size; it cannot tell a ph
 **One piece at a time.** Clients move a file in pieces of about one second (16 KiB to 1 MiB, by the measured speed), so
 a text message waits for one piece at most and not for the whole file. Downloads use range requests. Uploads stream the
 body of a single `PUT`; an empty `OPTIONS /blob` sent behind each piece comes back when the piece is through, then the next
-one follows. That needs HTTP/2 and a Chromium web view; elsewhere the file goes out whole. Nothing on the relay changed for it.
+one follows. That needs HTTP/2 and a Chromium web view. The Linux app does the same through its shell, which knows from the
+kernel when a piece has arrived; elsewhere the file goes out whole. Nothing on the relay changed for it. At most two files are
+sent at a time (one on a slow link), in the order they were picked; a voice message goes ahead of them. A download that was
+cut off goes on where it stopped as long as the app runs, and what is on the screen loads first.
 
-**Low-data mode** (a setting of one device, off by default; voice messages: see below). Photos, videos and link card pictures are loaded only after a tap
+**Automatic download** (a setting of one device, one level for mobile data and one for Wi-Fi; a single level where the kind
+of connection is unknown). Low: photos up to 400 KB and voice messages up to 1 MB. Medium, the default on mobile data: all
+photos and voice messages, videos up to 5 MB. High, the default elsewhere: everything. The rest waits for a tap.
+
+**Low-data mode** (a setting of one device, off by default, which overrides the levels above; voice messages: see below). Photos, videos and link card pictures are loaded only after a tap
 or when they are on the device already (link cards keep their icon), the device fetches no pages for link previews, and
 photos go out with at most about 100 KB. Profile and group photos (256 px) still load by themselves.
 
@@ -589,8 +596,9 @@ the encrypted JSON (and in the group `msg` and the own-device sync), so the rela
 
 ### What the client does
 
-Photos are decoded, scaled so the longest edge is at most 2048 px and re-encoded (WebP, else JPEG) through a
-canvas, which **removes EXIF, GPS and other metadata**. Animated GIF, animated WebP, animated PNG, MP4 and WebM
+Photos are decoded, scaled and re-encoded (WebP, else JPEG) through a canvas: the longest edge is at most 1280 px, or with
+"HD" in the preview 2560 px and at most 500 KB (in low-data mode "HD" is the 1280 px size). Nothing is ever enlarged.
+This **removes EXIF, GPS and other metadata**. Animated GIF, animated WebP, animated PNG, MP4 and WebM
 are sent byte for byte so the animation survives. GIFs carry no EXIF; **MP4 and WebM can carry metadata
 (creation time, GPS, device) and it is not stripped.** Received files are stored decrypted in the IndexedDB
 `media` store, keyed by blob id, and removed when their message is deleted. There is no GIF search: it would
