@@ -82,8 +82,8 @@
 		display: grid;
 		flex: none;
 		place-items: center;
-		width: 2rem;
-		height: 2rem;
+		width: 2.75rem;
+		height: 2.75rem;
 		min-height: 0;
 		padding: 0;
 		border: 0;
