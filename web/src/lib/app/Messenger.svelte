@@ -29,7 +29,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import MentionPicker from './MentionPicker.svelte';
 	import { GroupError, MAX_MEMBERS, type GroupMessage, type GroupRecord, type SysLine } from '../groups';
 	import type { Notify } from '../group-engine';
-	import { canWrite, filterCandidates, insertMention, memberColor, mentionParts, mentionQuery, parseMentions, pickableContacts, rowPreview, type MemberAction } from '../group-ui';
+	import { canWrite, filterCandidates, insertMention, memberColor, mentionParts, mentionQuery, parseMentions, pickableContacts, profileTarget, rowPreview, type MemberAction } from '../group-ui';
 	import { openResult, scanResult, verificationHolds, type VerifyResult } from '../verification';
 	import { PHOTO_SIZE, hashBytes, clearGroupPhoto, clearOwnPhoto, clearPeerPhoto, loadGroupPhoto, loadOwnPhoto, loadPeerPhoto, loadPhotoSent, openImage, saveGroupPhoto, saveOwnPhoto, savePeerPhoto, savePhotoSent, type OwnPhoto } from '../photo';
 	import Scanner from './Scanner.svelte';
@@ -245,7 +245,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let gCreateOpen = $state(false);
 	let gSettingsOpen = $state(false);
 	/** Info page of the open conversation's contact. */
-	let infoOpen = $state(false);
+	/** Whose profile page is open. An address of its own, so it also opens over a group, where no contact is active. */
+	let infoFor = $state<string | null>(null);
 	let newMenu = $state(false);
 	let gMenu = $state<{ kind: 'sheet' | 'menu'; x: number; y: number; message: GroupMessage } | null>(null);
 	let gMenuEl = $state<HTMLElement | null>(null);
@@ -543,7 +544,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	// Navigation layers: sheet/picker/menu (1) > settings or other sub screen (1) > open chat (1) > list. One count drives the
 	// browser history (web at phone width), the native back state (Android) and the screen transitions.
-	const overlayCount = $derived((layers.lang || confirmOpen() || sheetOpen() || msgMenu || gMenu || newMenu || gCreateOpen || gSettingsOpen || ctx || menuOpen || viewer || chatSheet ? 1 : 0) + (emojiOpen || gifOpen ? 1 : 0));
+	const overlayCount = $derived((layers.lang || confirmOpen() || sheetOpen() || msgMenu || gMenu || newMenu || gCreateOpen || gSettingsOpen || ctx || menuOpen || viewer || chatSheet ? 1 : 0) + (gSettingsOpen && infoFor ? 1 : 0) + (emojiOpen || gifOpen ? 1 : 0));
 	const depth = $derived((active ? 1 : 0) + (view !== 'chat' ? 1 : 0) + (view === 'settings' && phoneLayout && setPage ? 1 : 0) + overlayCount);
 	const screen = $derived(view !== 'chat' ? 'sub' : active ? 'chat' : 'list');
 
@@ -767,7 +768,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			clearSwipe();
 			navHint = 'panel';
 			if (activeGroup) gSettingsOpen = true;
-			else if (activeContact) infoOpen = true;
+			else if (activeContact) infoFor = activeContact.address;
 			void tick().then(() => (navHint = ''));
 		}
 	};
@@ -2130,7 +2131,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	$effect(() => {
 		void active;
 		farFromBottom = false;
-		infoOpen = false;
+		infoFor = null;
+		gSettingsOpen = false;
 	});
 	function nearBottom(): boolean {
 		return !!scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
@@ -3247,6 +3249,51 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		void attachFiles(dropped.length ? dropped : imagesFrom(e.dataTransfer));
 	}
 
+	function insertContact(address: string, name: string, custom: boolean): void {
+		const contact: Contact = { address, name, custom };
+		reviveContact(address, Date.now());
+		contacts.push(contact);
+		persist();
+		syncAll({ k: 'state', contacts: [contact] });
+	}
+
+	/**
+	 * A tap on a person in a group. Only shows what this device already knows: no contact is added and nothing is sent.
+	 * My own row opens my profile in the settings.
+	 */
+	function openProfile(address: string): void {
+		// The click that follows a long press belongs to the message menu.
+		if (gMenu || !identity) return;
+		if (profileTarget(address, identity.address, contacts) === 'self') {
+			gSettingsOpen = false;
+			view = 'settings';
+			setPage = 'profile';
+		} else infoFor = address;
+	}
+
+	/**
+	 * Closes the profile, then acts on that person, never on the open group. The address is an argument because it is
+	 * gone from the page once that closes. `leave`: the action opens another screen, so the group page closes too.
+	 */
+	function fromProfile(address: string, act: (address: string) => unknown, leave = true): void {
+		infoFor = null;
+		if (leave) gSettingsOpen = false;
+		void act(address);
+	}
+
+	async function searchChat(address: string): Promise<void> {
+		openChat(address);
+		// Changing the chat closes the search of the old one first.
+		await tick();
+		openSearch();
+	}
+
+	/** "Start chat" on the profile of someone who is not a contact: adds them, like "New conversation" does. */
+	function startChatWith(address: string): void {
+		if (!contacts.some((c) => c.address === address)) insertContact(address, gc?.sharedNames[address] ?? t('name_contact') + ' ' + address.slice(0, 6), false);
+		openChat(address);
+	}
+
 	function addContact(event?: SubmitEvent): void {
 		event?.preventDefault();
 		const address = newAddress.trim().toLowerCase();
@@ -3263,15 +3310,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (waiting?.request) acceptRequest(address, false);
 		else if (!waiting) {
 			const typed = cleanName(newName);
-			const contact: Contact = {
-				address,
-				name: typed || t('name_contact') + ' ' + address.slice(0, 6),
-				custom: typed !== ''
-			};
-			reviveContact(address, Date.now());
-			contacts.push(contact);
-			persist();
-			syncAll({ k: 'state', contacts: [contact] });
+			insertContact(address, typed || t('name_contact') + ' ' + address.slice(0, 6), typed !== '');
 		}
 		newAddress = '';
 		newName = '';
@@ -4144,7 +4183,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		menuOpen = false;
 		ctx = null;
 		const contact = contacts.find((c) => c.address === address);
-		const name = contact?.name ?? shortAddress(address);
+		const name = contact?.name ?? gName(address);
 		if (!blocked.includes(address)) {
 			const ok = await ask({
 				body: t('q_block', { name }),
@@ -5305,10 +5344,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 								onpointercancel={pressEnd}
 								onpointermove={pressMove}
 							>
-								{#if !message.mine && !sameNext}<img class="face" class:px={!photoUrls[message.from]} src={avSrc(message.from)} alt="" />{/if}
+								{#if !message.mine && !sameNext}<button type="button" class="face person" data-face={message.from} title={t('info')} aria-label="{gName(message.from)}, {t('info')}" onclick={() => openProfile(message.from)}><img class:px={!photoUrls[message.from]} src={avSrc(message.from)} alt="" /></button>{/if}
 								{#if showSender}
 									<div class="sender">
-										<strong style:color="var(--gm-{memberColor(gst.members, message.from)})">{gName(message.from)}</strong>
+										<button type="button" class="person" data-sender={message.from} title={t('info')} aria-label="{gName(message.from)}, {t('info')}" onclick={() => openProfile(message.from)}><strong style:color="var(--gm-{memberColor(gst.members, message.from)})">{gName(message.from)}</strong></button>
 									</div>
 								{/if}
 								{#if message.reply}
@@ -5384,7 +5423,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			{:else if activeContact}
 				<header class="chat-head">
 					<button type="button" class="ibtn back" title={t('back')} aria-label={t('back')} onclick={() => (active = null)}><Icon name="back" /></button>
-					<button type="button" class="head-who" data-info-open title={t('info')} onclick={() => (infoOpen = true)}>
+					<button type="button" class="head-who" data-info-open title={t('info')} onclick={() => (infoFor = activeContact.address)}>
 						<span class="avatar" aria-hidden="true"><img src={avSrc(activeContact.address)} alt="" class:px={!photoUrls[activeContact.address]} /></span>
 						<span class="who">
 							<strong>{activeContact.name}{#if activeContact.verified}{@render verifiedMark(14)}{/if}</strong>
@@ -5817,33 +5856,38 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		onleave={groupLeave}
 		ondelete={groupDelete}
 		onsearch={() => ((gSettingsOpen = false), openSearch())}
+		onprofile={openProfile}
 		onclose={() => (gSettingsOpen = false)}
 	/>
 {/if}
 
-{#if infoOpen && activeContact && identity}
-	{@const who = activeContact}
+{#if infoFor && identity}
+	{@const address = infoFor}
+	{@const target = profileTarget(address, identity.address, contacts)}
+	{@const who = contacts.find((c) => c.address === address)}
 	<ContactInfo
-		name={who.name}
-		address={who.address}
-		src={avSrc(who.address)}
-		hasPhoto={!!photoUrls[who.address]}
-		verified={!!who.verified}
-		muted={muted.includes(who.address)}
-		pinned={pins.c.includes(who.address)}
-		blocked={blocked.includes(who.address)}
-		hidePhoto={!!who.hidePhoto}
-		onclose={() => (infoOpen = false)}
-		onsearch={() => ((infoOpen = false), openSearch())}
-		onmute={() => toggleMute(who.address)}
-		onpin={() => togglePinnedChat(who.address)}
-		oncopy={() => copyText(who.address)}
-		onverify={() => ((infoOpen = false), openVerify(who.address))}
-		onphoto={() => toggleHidePhoto(who.address)}
-		onblock={() => toggleBlock(who.address)}
-		onreport={() => reportAddress(who.address)}
-		ondeletechat={() => ((infoOpen = false), deleteConversation(who.address))}
-		ondelete={() => ((infoOpen = false), deleteContact(who.address))}
+		{target}
+		name={who?.name ?? gName(address)}
+		{address}
+		src={avSrc(address)}
+		hasPhoto={!!photoUrls[address]}
+		verified={!!who?.verified}
+		muted={muted.includes(address)}
+		pinned={pins.c.includes(address)}
+		blocked={blocked.includes(address)}
+		hidePhoto={!!who?.hidePhoto}
+		onclose={() => (infoFor = null)}
+		onstart={() => fromProfile(address, startChatWith)}
+		onsearch={() => fromProfile(address, searchChat)}
+		onmute={() => toggleMute(address)}
+		onpin={() => togglePinnedChat(address)}
+		oncopy={() => copyText(address)}
+		onverify={() => fromProfile(address, openVerify)}
+		onphoto={() => toggleHidePhoto(address)}
+		onblock={() => (target === 'request' ? blockRequest(address) : toggleBlock(address))}
+		onreport={() => reportAddress(address)}
+		ondeletechat={() => fromProfile(address, deleteConversation, false)}
+		ondelete={() => fromProfile(address, deleteContact, false)}
 	/>
 {/if}
 
@@ -7017,7 +7061,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	/* Desktop: compact, quiet controls in the spirit of macOS apps. Web and mobile keep their sizes. */
 	/* Buttons with two lines of text (quotes, search hits, the pin bar) grow with their content. */
-	.shell.desktop button:not(.contact):not(:where(.quote, .ghit, .pin-main)) {
+	.shell.desktop button:not(.contact):not(:where(.quote, .ghit, .pin-main, .person)) {
 		min-height: 0;
 		height: 28px;
 		padding: 0 0.7rem;
@@ -7880,6 +7924,24 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		margin: 0 0 0.2rem;
 		min-width: 0;
 	}
+	/* Picture and name of a sender keep their drawn size: no minimum height of a control here. */
+	.shell .messages .bubble .person {
+		min-height: 0;
+	}
+	.sender button {
+		display: flex;
+		min-width: 0;
+		/* A bigger tap area than the small text, without moving anything. */
+		margin: -8px;
+		padding: 8px;
+		border: 0;
+		background: transparent;
+		text-align: left;
+	}
+	.sender button:hover:not(:disabled) {
+		background: transparent;
+		text-decoration: underline;
+	}
 	.sender strong {
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -8303,10 +8365,27 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		width: 34px;
 		height: 34px;
 		border-radius: 50%;
+		padding: 0;
+		border: 0;
 		background: var(--panel-2);
+	}
+	.face:hover:not(:disabled) {
+		background: var(--panel-2);
+	}
+	/* Tap area of 44 px around the 34 px picture. */
+	.face::after {
+		position: absolute;
+		inset: -5px;
+		content: '';
+	}
+	.face img {
+		display: block;
+		width: 100%;
+		height: 100%;
+		border-radius: 50%;
 		object-fit: cover;
 	}
-	.face.px {
+	.face img.px {
 		image-rendering: pixelated;
 	}
 	.date-sep {
@@ -8473,7 +8552,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			padding: 10px 6px;
 			line-height: 24px;
 		}
-		.shell.desktop button:not(.contact):not(.ibtn):not(.me-btn):not(.clear):not(.head-who):not(:where(.quote, .ghit, .pin-main)) {
+		.shell.desktop button:not(.contact):not(.ibtn):not(.me-btn):not(.clear):not(.head-who):not(:where(.quote, .ghit, .pin-main, .person)) {
 			height: auto;
 			min-height: 40px;
 		}
