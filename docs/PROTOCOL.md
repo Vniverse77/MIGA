@@ -561,6 +561,18 @@ Inside the normal encrypted JSON (the relay sees none of it):
   device fetches the blob with the same key.
 - A message whose `att` is malformed is dropped.
 
+### Albums
+
+Four or more photos sent together are still one message each. `att` then also carries `"album": { "id": "<32 hex>", "i": 0 }`:
+the same random id on every photo and the place of this one (0 to 999). It is inside the encrypted JSON (and in the group
+`msg` and the own-device sync), so the relay does not see it.
+
+- Clients draw the photos of one sender with the same id as one grid, in the order of `i`. A photo that arrives more than an
+  hour after the previous one of its album stands alone. Reply, delete, pin and retry work on a single photo.
+- The caption and the quote travel with the first photo. Videos never carry `album`.
+- A malformed `album` is dropped and the photo stays an ordinary one. v0.10.10 and older ignore the field: every photo of an
+  album shows there as a normal photo.
+
 ### What the client does
 
 Photos are decoded, scaled so the longest edge is at most 2048 px and re-encoded (WebP, else JPEG) through a

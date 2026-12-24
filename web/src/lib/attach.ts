@@ -29,6 +29,8 @@ export type Att = {
 	h: number;
 	/** Tiny blurred preview as a data URL (under 2 KB), may be empty. */
 	thumb: string;
+	/** Photos sent together: the same random id on each, and the place in the album. v0.10.10 and older drop this field. */
+	album?: { id: string; i: number };
 	/** Blob delete token. Kept only on the sender's own devices, never sent to the recipient. */
 	del?: string;
 };
@@ -52,7 +54,10 @@ export function cleanAtt(value: unknown, withDelete = false): Att | null {
 	if (!(w >= 1 && w <= 20000 && h >= 1 && h <= 20000)) return null;
 	const thumb = typeof a.thumb === 'string' && THUMB.test(a.thumb) ? a.thumb : '';
 	const del = withDelete && typeof a.del === 'string' && HEX32.test(a.del) ? a.del : undefined;
-	return { blob: a.blob, key: a.key, nonce: a.nonce, hash: a.hash, mime: a.mime, size, w, h, thumb, ...(del ? { del } : {}) };
+	const al = a.album as { id?: unknown; i?: unknown } | null | undefined;
+	// Only a hint for the layout: a malformed one is dropped and the photo stays an ordinary one.
+	const album = typeof al?.id === 'string' && HEX32.test(al.id) && Number.isInteger(al.i) && (al.i as number) >= 0 && (al.i as number) < 1000 ? { id: al.id, i: al.i as number } : undefined;
+	return { blob: a.blob, key: a.key, nonce: a.nonce, hash: a.hash, mime: a.mime, size, w, h, thumb, ...(album ? { album } : {}), ...(del ? { del } : {}) };
 }
 
 /** The nonce of chunk `i`: the base nonce with the counter XORed into its last 8 bytes (big endian). */
