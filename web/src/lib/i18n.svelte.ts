@@ -617,7 +617,12 @@ const en = {
 	g_sys_photo_removed: '{by} removed the group photo',
 	date_today: 'Today',
 	date_yesterday: 'Yesterday',
-	al_after_account: 'The contact is kept. Create your address first; it opens right after.'
+	al_after_account: 'The contact is kept. Create your address first; it opens right after.',
+	oa_title: 'Add this contact in MIGA',
+	oa_open: 'Open in MIGA',
+	oa_get: 'Get the app',
+	oa_after: 'No app yet? Install it, then come back to this tab and tap “Open in MIGA”.',
+	oa_browser: 'Continue in browser'
 };
 
 export type MessageKey = keyof typeof en;
@@ -1236,7 +1241,12 @@ const tr: Dictionary = {
 	g_sys_photo_removed: '{by} grup fotoğrafını kaldırdı',
 	date_today: 'Bugün',
 	date_yesterday: 'Dün',
-	al_after_account: 'Kişi saklandı. Önce adresini oluştur; hemen ardından açılır.'
+	al_after_account: 'Kişi saklandı. Önce adresini oluştur; hemen ardından açılır.',
+	oa_title: 'Bu kişiyi MIGA’da ekle',
+	oa_open: 'MIGA’da aç',
+	oa_get: 'Uygulamayı indir',
+	oa_after: 'Uygulama yok mu? Yükle, sonra bu sekmeye dönüp “MIGA’da aç”a dokun.',
+	oa_browser: 'Tarayıcıda devam et'
 };
 
 // Turkmen: first draft, to be reviewed by a native speaker.
@@ -1854,7 +1864,12 @@ const tk: Dictionary = {
 	g_sys_photo_removed: '{by} toparyň suratyny aýyrdy',
 	date_today: 'Şu gün',
 	date_yesterday: 'Düýn',
-	al_after_account: 'Kontakt saklandy. Ilki salgyňyzy dörediň, soň ol derrew açylar.'
+	al_after_account: 'Kontakt saklandy. Ilki salgyňyzy dörediň, soň ol derrew açylar.',
+	oa_title: 'Bu kontakty MIGA-da goşuň',
+	oa_open: 'MIGA-da aç',
+	oa_get: 'Programmany al',
+	oa_after: 'Programma ýokmy? Ony guruň, soň şu sahypa gaýdyp geliň we “MIGA-da aç” düwmesine basyň.',
+	oa_browser: 'Brauzerde dowam et'
 };
 
 const dictionaries = { en, tk, tr } satisfies Record<string, Dictionary>;
