@@ -2044,6 +2044,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	const chatView = $derived(albumRows(shownMessages));
 	const groupView = $derived(albumRows(shownTimeline));
 	const albumOf = <T extends Message | GroupMessage>(albums: Map<string, T[]>, m: T): T[] => [...albums.values()].find((a) => a.some((x) => itemKey(x) === itemKey(m))) ?? [m];
+	/** An album shows one caption: an edit of any of its photos means that one. */
+	const captionOf = <T extends Message | GroupMessage>(albums: Map<string, T[]>, m: T): T => albumOf(albums, m).find((x) => x.text) ?? m;
 	let growing = false;
 	async function showOlder(): Promise<void> {
 		const el = scroller;
@@ -2840,6 +2842,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 
 	function startEdit(message: Message): void {
+		message = captionOf(chatView.albums, message);
 		msgMenu = null;
 		if (!active || !message.mine || message.state !== 'sent') return;
 		replyTo = null;
@@ -3816,6 +3819,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 
 	function startGroupEdit(message: GroupMessage): void {
+		message = captionOf(groupView.albums, message);
 		gMenu = null;
 		if (!active || !message.mine || message.sys) return;
 		replyTo = null;
