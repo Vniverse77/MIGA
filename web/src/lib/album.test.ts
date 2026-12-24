@@ -1,5 +1,5 @@
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { ALBUM_MAX, ALBUM_MIN, albumLayout, AlbumNotes, albumRows, albumSizes, albumStart, clock, itemKey, type AlbumItem } from './album.ts';
+import { ALBUM_MAX, ALBUM_MIN, albumLayout, AlbumNotes, AlbumWait, albumRows, albumSizes, albumStart, clock, itemKey, type AlbumItem } from './album.ts';
 import { cleanAtt, type Att } from './attach.ts';
 import { decrypt, encrypt, newIdentity, randomId } from './crypto.ts';
 
@@ -130,6 +130,29 @@ Deno.test('AlbumNotes: one alert per album, later items only change the text', (
 	assertEquals(next(msg('t2', { text: 'text' }))?.quiet, false);
 	for (let i = 0; i < ALBUM_MAX; i++) assertEquals(next(photo(`q${i}`, i, {}, B))?.quiet, i > 0);
 	assertEquals(next(photo('more', 10, {}, B))?.quiet, false); // a flood under one id does not stay silent
+});
+
+Deno.test('AlbumWait: one alert per album with its last text, and nothing is lost when something else follows', async () => {
+	const said: string[] = [];
+	const w = new AlbumWait<{ tag: string; body: string; quiet?: boolean; more?: boolean }>((n) => said.push(n.body), 20);
+	const start = (body: string, tag = 'c') => w.show({ tag, body, more: true, quiet: false });
+	const later = (body: string, tag = 'c') => w.show({ tag, body, more: true, quiet: true });
+	const pause = () => new Promise((r) => setTimeout(r, 50));
+	start('1'), later('2'), later('3');
+	assertEquals(said, []);
+	await pause();
+	assertEquals(said.splice(0), ['3']);
+	later('4'); // it had its alert
+	await pause();
+	assertEquals(said, []);
+	start('A1'), later('A2'), start('B1'), later('B2'); // two albums in a row, as a large selection makes them
+	await pause();
+	assertEquals(said.splice(0), ['A2', 'B2']);
+	start('C1'), later('C2'), w.show({ tag: 'c', body: 'text' }), start('other chat', 'd');
+	assertEquals(said.splice(0), ['C2', 'text']);
+	w.close('d'); // the chat was opened
+	await pause();
+	assertEquals(said, []);
 });
 
 Deno.test('clock', () => {

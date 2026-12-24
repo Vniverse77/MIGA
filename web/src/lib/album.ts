@@ -110,6 +110,41 @@ export function clock(seconds?: number): string {
 	return s < 3600 ? `${Math.floor(s / 60)}:${two(s % 60)}` : `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
 }
 
+/**
+ * For a shell that cannot change a notification on screen: an album waits a moment for its other photos and is then told
+ * once. Whatever else is announced in the same chat first lets the waiting album speak, so neither is lost.
+ */
+export class AlbumWait<N extends { tag: string; quiet?: boolean; more?: boolean }> {
+	private waiting = new Map<string, { note: N; timer: ReturnType<typeof setTimeout> }>();
+	constructor(
+		private say: (n: N) => void,
+		private ms = 4000
+	) {}
+
+	show(n: N): void {
+		const held = this.waiting.get(n.tag);
+		if (n.quiet) {
+			if (held) held.note = n;
+			return;
+		}
+		this.flush(n.tag);
+		if (n.more) this.waiting.set(n.tag, { note: n, timer: setTimeout(() => this.flush(n.tag), this.ms) });
+		else this.say(n);
+	}
+
+	/** The chat was opened: nothing left to tell. */
+	close(tag: string): void {
+		clearTimeout(this.waiting.get(tag)?.timer);
+		this.waiting.delete(tag);
+	}
+
+	private flush(tag: string): void {
+		const held = this.waiting.get(tag);
+		this.close(tag);
+		if (held) this.say(held.note);
+	}
+}
+
 export type AlbumNote = { photos: number; videos: number; caption: string; quiet: boolean };
 /** Counts what arrived of each album, so that an album alerts once and its later items only update that notification. */
 export class AlbumNotes {

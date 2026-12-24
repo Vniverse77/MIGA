@@ -11,12 +11,14 @@ import {
 	PUBLIC_RELAY,
 	type BackgroundControl,
 	type LinkPreviewFetcher,
+	type Note,
 	type Notifier,
 	type NotifyPermission,
 	type BackupTarget,
 	type Platform,
 	BackupWriteError
 } from './types';
+import { AlbumWait } from '../album';
 import { browserDownload } from './download';
 import { webNotifier } from './webnotify';
 import { browserBackupTarget } from './backup-web';
@@ -63,10 +65,6 @@ const background: BackgroundControl = {
  * cannot report clicks or replace a shown notification, so `onClick` and `tag` are not used here;
  * the app only notifies while its window is hidden or unfocused, so a stale entry is rare.
  */
-/** This shell cannot change a notification on screen, so an album waits a moment for its other photos and is then told once. */
-const ALBUM_WAIT = 4000;
-const waiting = new Map<string, { title: string; body: string }>();
-
 const nativeNotifier: Notifier = {
 	async permission(): Promise<NotifyPermission> {
 		try {
@@ -82,28 +80,21 @@ const nativeNotifier: Notifier = {
 			return 'unsupported';
 		}
 	},
-	show({ tag, title, body, quiet, more }) {
-		if (quiet) return void (waiting.has(tag) && waiting.set(tag, { title, body }));
-		if (more) {
-			waiting.set(tag, { title, body });
-			setTimeout(() => {
-				const n = waiting.get(tag);
-				if (n && waiting.delete(tag)) nativeNotifier.show({ tag, ...n, onClick: () => {} });
-			}, ALBUM_WAIT);
-			return;
-		}
-		// "Disable notifications" in the tray menu is kept by the shell; ask it each time (it is a cheap local call).
-		call<TrayState>('tray_state')
-			.catch(() => ({ notify: true }))
-			.then((s) => {
-				if (s.notify) sendNotification({ title, body });
-			})
-			.catch(() => {
-				// A failed notification must never break message handling.
-			});
-	},
-	close: (tag) => void waiting.delete(tag)
+	show: (n) => albums.show(n),
+	close: (tag) => albums.close(tag)
 };
+
+const albums = new AlbumWait<Note>(({ title, body }) => {
+	// "Disable notifications" in the tray menu is kept by the shell; ask it each time (it is a cheap local call).
+	call<TrayState>('tray_state')
+		.catch(() => ({ notify: true }))
+		.then((s) => {
+			if (s.notify) sendNotification({ title, body });
+		})
+		.catch(() => {
+			// A failed notification must never break message handling.
+		});
+});
 
 /**
  * Native save dialog (official dialog plugin), then one write to the path the person chose (fs plugin).
