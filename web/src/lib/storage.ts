@@ -71,6 +71,8 @@ const KEY_BLOCKED = 'miga.blocked';
 const KEY_RECEIPTS = 'miga.receipts';
 const KEY_LINKPREV = 'miga.linkpreview';
 const KEY_LOWDATA = 'miga.lowdata';
+const KEY_VOICE_SPEED = 'miga.voicespeed';
+const KEY_VOICE_HEARD = 'miga.voiceheard';
 const KEY_LIVE = 'miga.live';
 const KEY_TYPING = 'miga.typing';
 const KEY_PINS = 'miga.pins';
@@ -241,6 +243,38 @@ export function loadLowData(): boolean {
 export function saveLowData(on: boolean): void {
 	try {
 		localStorage.setItem(KEY_LOWDATA, on ? '1' : '0');
+	} catch {
+		// Kept for this session only.
+	}
+}
+
+/** Playback speed of voice messages. */
+export function loadVoiceSpeed(allowed: number[]): number {
+	try {
+		const n = Number(localStorage.getItem(KEY_VOICE_SPEED));
+		return allowed.includes(n) ? n : 1;
+	} catch {
+		return 1;
+	}
+}
+
+export function saveVoiceSpeed(speed: number): void {
+	try {
+		localStorage.setItem(KEY_VOICE_SPEED, String(speed));
+	} catch {
+		// Kept for this session only.
+	}
+}
+
+/** Short ids of the voice messages that were played on this device. */
+export function loadHeard(): string[] {
+	const v = readJson<unknown>(KEY_VOICE_HEARD, []);
+	return Array.isArray(v) ? v.filter((x) => typeof x === 'string' && /^[0-9a-f]{12}$/.test(x)) : [];
+}
+
+export function saveHeard(ids: string[]): void {
+	try {
+		localStorage.setItem(KEY_VOICE_HEARD, JSON.stringify(ids));
 	} catch {
 		// Kept for this session only.
 	}
@@ -472,6 +506,8 @@ export async function eraseAll(): Promise<void> {
 		KEY_RECEIPTS,
 		KEY_LINKPREV,
 		KEY_LOWDATA,
+		KEY_VOICE_SPEED,
+		KEY_VOICE_HEARD,
 		KEY_FILTERED,
 		KEY_UNREAD,
 		KEY_MUTED,

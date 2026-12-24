@@ -16,7 +16,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import QrCode from './QrCode.svelte';
 	import Attachment from './Attachment.svelte';
 	import Viewer from './Viewer.svelte';
-	import { MAX_ATTACHMENT, cleanAtt, type Att } from '../attach';
+	import { MAX_ATTACHMENT, VOICE_MIME, cleanAtt, type Att } from '../attach';
+	import { clock, isVoice, voiceSync } from '../voice';
+	import { canRecord, recorderFor, type VoiceFile } from '../voice-recorder.svelte';
+	import Voice from './Voice.svelte';
+	import VoiceBar from './VoiceBar.svelte';
+	import VoiceSending from './VoiceSending.svelte';
 	import { AttachError, deleteMedia, deleteRemote, fetchMedia, mediaIds, prepare, saveMedia, upload, type Prepared } from '../media';
 	import PhotoCrop from './PhotoCrop.svelte';
 	import { avatarUrl, groupAvatarUrl } from '../avatar';
@@ -535,6 +540,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		thumb: string;
 		w: number;
 		h: number;
+		voice?: { ms: number; wave: string };
 	};
 	let uploads = $state<UploadItem[]>([]);
 	const uploadData = new Map<string, { prepared?: Prepared; sealed?: ReturnType<typeof upload>['sealed']; cancel?: () => void }>();
@@ -1081,7 +1087,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		});
 
 		relay = new RelayClient(relayUrl(), me, {
-			onStatus: (s) => (status = s),
+			onStatus: (s) => {
+				status = s;
+				if (s === 'online') retryUploads();
+			},
 			onReady: () => {
 				// Unanswered on the old connection counts as not sent: everything goes out again, in order.
 				gc?.reconnected();
@@ -1365,7 +1374,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	function syncSend(to: string, message: SyncMessage): void {
 		if (!device || !sync) return;
-		outbox.push({ to, id: randomId(), body: seal(sync, message, device.address + to) });
+		outbox.push({ to, id: randomId(), body: seal(sync, voiceSync(message), device.address + to) });
 	}
 
 	function syncAll(message: SyncMessage): void {
@@ -2335,7 +2344,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 
 	/** What a chat list row, a reply quote or a notification shows for a message. */
-	const previewOf = (m: { text: string; att?: unknown }): string => m.text || (m.att ? t('att_photo') : '');
+	const attLabel = (att?: Att): string => (att && isVoice(att) ? `🎤 ${t('voice_msg')} (${clock(att.dur ?? 0)})` : t('att_photo'));
+	const previewOf = (m: { text: string; att?: Att }): string => m.text || (m.att ? attLabel(m.att) : '');
 
 	/** `request` set: a new address becomes a message request (it stays out of the chat list until accepted). */
 	// ── Profile photos ─────────────────────────────────────────────────────────────────────
@@ -2812,7 +2822,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	function startEdit(message: Message): void {
 		msgMenu = null;
-		if (!active || !message.mine || message.state !== 'sent') return;
+		if (!active || !message.mine || message.state !== 'sent' || isVoice(message.att)) return;
 		replyTo = null;
 		emojiOpen = false;
 		gifOpen = false;
@@ -3125,7 +3135,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			if (code === 'cancelled' || !live) return;
 			live.state = 'failed';
 			live.error = code;
-			showAttError(code);
+			if (code === 'network') setTimeout(retryUploads, 10_000);
+			if (!live.voice) showAttError(code);
 			return;
 		}
 		const peer = item.peer;
@@ -3146,6 +3157,23 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		uploads = uploads.filter((u) => u.key !== key);
 		uploadData.delete(key);
 		pumpMessages(peer);
+	}
+
+	/** Back online (or a while after a failed try): what did not get through goes again, encrypted once, in order. */
+	function retryUploads(): void {
+		if (status !== 'online') return;
+		for (const u of uploads) if (u.state === 'failed' && u.error === 'network') void sendUpload(u.key);
+	}
+
+	/** A recorded voice message takes the way of a photo. */
+	function sendVoice(peer: string, file: VoiceFile): void {
+		if (!identity || blocked.includes(peer)) return;
+		const reply = replyTo ?? undefined;
+		replyTo = null;
+		const key = randomId();
+		uploads.push({ key, peer, caption: '', ...(reply ? { reply } : {}), ts: Date.now(), state: 'sending', progress: 0, error: '', thumb: '', w: 1, h: 1, voice: { ms: file.ms, wave: file.wave } });
+		uploadData.set(key, { prepared: { bytes: file.data, mime: VOICE_MIME, w: 1, h: 1, thumb: '', dur: file.ms, wave: file.wave } });
+		void sendUpload(key);
 	}
 
 	function cancelUpload(key: string): void {
@@ -3635,7 +3663,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	function sysText(s: SysLine): string {
 		return t(`g_sys_${s.k}` as MessageKey, { by: s.by ? gName(s.by) : '', who: s.who ? gName(s.who) : '', name: s.name ?? '' });
 	}
-	const gPreview = (m: GroupMessage | undefined): string => rowPreview(m, gName, sysText, t('att_photo'), t('you'));
+	const gPreview = (m: GroupMessage | undefined): string => rowPreview(m, gName, sysText, attLabel(m?.att), t('you'));
 
 	function toggleNewMenu(): void {
 		newMenu = !newMenu;
@@ -4434,7 +4462,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				{#if draftPreview && !group}
 					<div class="prevbar"><LinkCard preview={draftPreview.preview} src={draftPreview.src} onremove={removeDraftPreview} /></div>
 				{/if}
-				<form class="composer" onsubmit={sendMessage}>
+				{@const rec = recorderFor(address)}
+				<VoiceBar {rec} onsend={(file) => sendVoice(address, file)} />
+				<form class="composer" style:display={rec.state === 'idle' ? null : 'none'} onsubmit={sendMessage}>
 					<div class="composer-pill">
 						<button type="button" class="attach-btn" aria-label={t('att_btn')} title={t('att_btn')} disabled={!!editing} onclick={pickFiles}>
 							<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -4461,6 +4491,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 							</svg>
 						</button>
 					</div>
+					{#if !draft.trim() && !editing && canRecord()}
+						<button type="button" class="ibtn primary send-btn" data-mic title={t('voice_rec')} aria-label={t('voice_rec')} onclick={() => rec.start()}><Icon name="mic" size={22} /></button>
+					{:else}
 					<button
 						type="submit"
 						class="ibtn primary send-btn"
@@ -4471,6 +4504,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					>
 						<Icon name={editing ? 'check' : 'send'} size={22} />
 					</button>
+					{/if}
 				</form>
 				<input bind:this={fileInput} class="file-input" type="file" multiple accept="image/*,video/mp4,video/webm" tabindex="-1" aria-hidden="true" onchange={(e) => { void attachFiles([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ''; }} />
 				{/if}
@@ -5240,7 +5274,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 							{@const showSender = !message.mine && !(prev && !prev.sys && prev.from === message.from)}
 							{@const samePrev = !!prev && !prev.sys && prev.from === message.from && sameDay(prev.ts, message.ts) && message.ts - prev.ts < 180_000}
 							{@const sameNext = !!next && !next.sys && next.from === message.from && sameDay(next.ts, message.ts) && next.ts - message.ts < 180_000}
-							{@const mediaOnly = !!message.att && !message.text && !message.reply}
+							{@const mediaOnly = !!message.att && !isVoice(message.att) && !message.text && !message.reply}
 							<div
 								class="bubble"
 								class:mine={message.mine}
@@ -5275,7 +5309,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 									</button>
 								{/if}
 								{#if message.att}
-									<Attachment att={message.att} onview={(url, a) => (viewer = { url, mime: a.mime })} />
+									{#if isVoice(message.att)}<Voice att={message.att} mine={message.mine} />{:else}<Attachment att={message.att} onview={(url, a) => (viewer = { url, mime: a.mime })} />{/if}
 								{/if}
 								{#if message.text || !message.att}
 									<p class="selectable">{#each mentionParts(message.text, message.mentions, (a) => (a === identity?.address ? myName || t('you') : gName(a))) as part, pi (pi)}{#if part.mention}<span class="mention" class:me={part.mention === identity?.address} data-mention-chip={part.mention}>{part.t}</span>{:else}{#each linkify(part.t) as lp, li (li)}{#if lp.url}<a href={lp.url} target="_blank" rel="noopener noreferrer" onclick={(e) => (e.preventDefault(), platform.openExternal(lp.url as string))}>{lp.t}</a>{:else}{lp.t}{/if}{/each}{/if}{/each}</p>
@@ -5309,6 +5343,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					{/each}
 					{#each uploads.filter((u) => u.peer === active) as u (u.key)}
 						<div class="bubble mine uploading" class:failed={u.state === 'failed'} data-upload={u.state}>
+{#if u.voice}<VoiceSending voice={u.voice} state={u.state} progress={u.progress} error={u.error} onretry={() => sendUpload(u.key)} oncancel={() => cancelUpload(u.key)} />{:else}
 							<div class="up-box" style:aspect-ratio={u.w / u.h} style:--ratio={u.w / u.h}>
 								{#if u.thumb}<img src={u.thumb} alt="" aria-hidden="true" />{/if}
 								<div class="up-over">
@@ -5325,7 +5360,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 									{/if}
 								</div>
 							</div>
-							{#if u.caption}<p class="selectable">{u.caption}</p>{/if}
+							{#if u.caption}<p class="selectable">{u.caption}</p>{/if}{/if}
 						</div>
 					{/each}
 					{#if gTypingNames.length}
@@ -5457,7 +5492,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 						{@const next = shownMessages[i + 1]}
 						{@const samePrev = !!prev && prev.mine === message.mine && sameDay(prev.ts, message.ts) && message.ts - prev.ts < 180_000}
 						{@const sameNext = !!next && next.mine === message.mine && sameDay(next.ts, message.ts) && next.ts - message.ts < 180_000}
-						{@const mediaOnly = !!message.att && !message.text && !message.reply && !message.preview}
+						{@const mediaOnly = !!message.att && !isVoice(message.att) && !message.text && !message.reply && !message.preview}
 						{#if !prev || !sameDay(prev.ts, message.ts)}
 							<div class="date-sep" data-date-sep><span>{dateLabel(message.ts)}</span></div>
 						{/if}
@@ -5488,7 +5523,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 								</button>
 							{/if}
 							{#if message.att}
-								<Attachment att={message.att} onview={(url, a) => (viewer = { url, mime: a.mime })} />
+								{#if isVoice(message.att)}<Voice att={message.att} mine={message.mine} />{:else}<Attachment att={message.att} onview={(url, a) => (viewer = { url, mime: a.mime })} />{/if}
 							{/if}
 							{#if message.text || !message.att}
 								<p class="selectable">{#if searchKeys.has(messageKey(message))}{#each segments(message.text, searchQuery) as seg, si (si)}{#if seg.hit}<mark class:cur={messageKey(message) === searchCurKey}>{seg.t}</mark>{:else}{seg.t}{/if}{/each}{:else}{#each linkify(message.text) as part, pi (pi)}{#if part.url}<a href={part.url} target="_blank" rel="noopener noreferrer" onclick={(e) => (e.preventDefault(), platform.openExternal(part.url as string))}>{part.t}</a>{:else}{part.t}{/if}{/each}{/if}</p>
@@ -5534,6 +5569,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					{/each}
 					{#each uploads.filter((u) => u.peer === active) as u (u.key)}
 						<div class="bubble mine uploading" class:failed={u.state === 'failed'} data-upload={u.state}>
+{#if u.voice}<VoiceSending voice={u.voice} state={u.state} progress={u.progress} error={u.error} onretry={() => sendUpload(u.key)} oncancel={() => cancelUpload(u.key)} />{:else}
 							<div class="up-box" style:aspect-ratio={u.w / u.h} style:--ratio={u.w / u.h}>
 								{#if u.thumb}<img src={u.thumb} alt="" aria-hidden="true" />{/if}
 								<div class="up-over">
@@ -5550,7 +5586,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 									{/if}
 								</div>
 							</div>
-							{#if u.caption}<p class="selectable">{u.caption}</p>{/if}
+							{#if u.caption}<p class="selectable">{u.caption}</p>{/if}{/if}
 						</div>
 					{/each}
 					{#if liveIn && liveIn.peer === active}
@@ -5649,7 +5685,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			{ icon: 'reply', label: t('reply'), run: () => reply(target) },
 			{ icon: pinnedNow(target) ? 'pin-off' : 'pin', label: t(pinnedNow(target) ? 'unpin_msg' : 'pin_msg'), run: () => toggleMessagePin(target) },
 			...(target.text ? [{ icon: 'copy' as const, label: t('msg_copy'), run: () => void copyMessage(target) }] : []),
-			...(target.mine && target.state === 'sent' ? [{ icon: 'edit' as const, label: t('edit_msg'), run: () => startEdit(target) }] : []),
+			...(target.mine && target.state === 'sent' && !isVoice(target.att) ? [{ icon: 'edit' as const, label: t('edit_msg'), run: () => startEdit(target) }] : []),
 			{ icon: 'trash', label: t('delete_msg_me'), danger: true, run: () => void deleteForMe(target) },
 			...(target.mine ? [{ icon: 'trash' as const, label: t('delete_msg_all'), danger: true, run: () => void deleteForEveryone(target) }] : [])
 		]}
@@ -5676,7 +5712,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				<Icon name="copy" size={16} />{t('msg_copy')}
 			</button>
 		{/if}
-		{#if target.mine && target.state === 'sent'}
+		{#if target.mine && target.state === 'sent' && !isVoice(target.att)}
 			<button type="button" role="menuitem" onclick={() => startEdit(target)}>
 				<Icon name="edit" size={16} />{t('edit_msg')}
 			</button>
@@ -5701,7 +5737,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			{ icon: 'reply', label: t('reply'), run: () => startGroupReply(target) },
 			{ icon: pinnedNow(target) ? 'pin-off' : 'pin', label: t(pinnedNow(target) ? 'unpin_msg' : 'pin_msg'), run: () => toggleMessagePin(target) },
 			...(target.text ? [{ icon: 'copy' as const, label: t('msg_copy'), run: () => void copyGroupMessage(target) }] : []),
-			...(target.mine && activeGroup && canWrite(activeGroup) ? [{ icon: 'edit' as const, label: t('edit_msg'), run: () => startGroupEdit(target) }] : []),
+			...(target.mine && !isVoice(target.att) && activeGroup && canWrite(activeGroup) ? [{ icon: 'edit' as const, label: t('edit_msg'), run: () => startGroupEdit(target) }] : []),
 			...(!target.mine ? [{ icon: 'alert' as const, label: t('report'), danger: true, run: () => void reportAddress(target.from) }] : []),
 			{ icon: 'trash', label: t('delete_msg_me'), danger: true, run: () => void groupDeleteMe(target) },
 			...(target.mine ? [{ icon: 'trash' as const, label: t('delete_msg_all'), danger: true, run: () => void groupDeleteAll(target) }] : [])
@@ -5715,7 +5751,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			<Icon name={pinnedNow(target) ? 'pin-off' : 'pin'} size={16} />{t(pinnedNow(target) ? 'unpin_msg' : 'pin_msg')}
 		</button>
 		{#if target.text}<button type="button" role="menuitem" onclick={() => void copyGroupMessage(target)}><Icon name="copy" size={16} />{t('msg_copy')}</button>{/if}
-		{#if target.mine && activeGroup && canWrite(activeGroup)}<button type="button" role="menuitem" onclick={() => startGroupEdit(target)}><Icon name="edit" size={16} />{t('edit_msg')}</button>{/if}
+		{#if target.mine && !isVoice(target.att) && activeGroup && canWrite(activeGroup)}<button type="button" role="menuitem" onclick={() => startGroupEdit(target)}><Icon name="edit" size={16} />{t('edit_msg')}</button>{/if}
 		{#if !target.mine}<button type="button" role="menuitem" class="danger" onclick={() => void reportAddress(target.from)}><Icon name="alert" size={16} />{t('report')}</button>{/if}
 		<button type="button" role="menuitem" class="danger" onclick={() => void groupDeleteMe(target)}><Icon name="trash" size={16} />{t('delete_msg_me')}</button>
 		{#if target.mine}<button type="button" role="menuitem" class="danger" onclick={() => void groupDeleteAll(target)}><Icon name="trash" size={16} />{t('delete_msg_all')}</button>{/if}

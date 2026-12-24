@@ -10,7 +10,8 @@ import {
 import { hkdf } from '@noble/hashes/hkdf';
 import { sha256, sha512 } from '@noble/hashes/sha2';
 import { bytesToHex, hexToBytes, randomBytes, utf8ToBytes } from '@noble/hashes/utils';
-import { cleanAtt, type Att } from './attach.ts';
+import { cleanAtt, cleanVoice, type Att } from './attach.ts';
+import { isVoice, voiceOut } from './voice.ts';
 import { cleanPreview, type Preview } from './preview.ts';
 import type { Message } from './storage';
 import { cleanPow, type Pow } from './pow';
@@ -166,7 +167,9 @@ export function encrypt(
 ): string {
 	const build = (opts: { dupCaption: boolean; prev: 'full' | 'noimg' | 'none'; thumb: boolean }) => {
 		// With an attachment, `text` is the old-client fallback and `cap` the real caption.
-		const wire = att
+		const wire = isVoice(att)
+			? voiceOut({ text: '', att })
+			: att
 			? {
 					text: text && opts.dupCaption ? `${text}\n${ATT_PLACEHOLDER}` : ATT_PLACEHOLDER,
 					cap: text,
@@ -560,12 +563,13 @@ function parsePlain(parsed: Record<string, any>): Plain | null {
 				? { text: '', ts, ...(ack.length ? { ack } : {}), ...(seen.length ? { seen } : {}) }
 				: null;
 		}
-		const att = parsed.att === undefined ? null : cleanAtt(parsed.att);
+		// A voice message this version cannot read stays what its text says.
+		const att = cleanVoice(parsed.voice) ?? (parsed.att === undefined ? null : cleanAtt(parsed.att));
 		if (parsed.att !== undefined && !att) return null;
 		const text = att ? (typeof parsed.cap === 'string' ? parsed.cap.slice(0, MAX_TEXT) : '') : parsed.text;
 		const prev = att || parsed.prev === undefined ? null : cleanPreview(parsed.prev, text.slice(0, MAX_TEXT));
 		return {
-			text: att ? (typeof parsed.cap === 'string' ? parsed.cap.slice(0, MAX_TEXT) : '') : parsed.text,
+			text,
 			...(att ? { att } : {}),
 			...(prev ? { prev } : {}),
 			ts: Number(parsed.ts) || Date.now(),

@@ -36,6 +36,9 @@ export type Prepared = {
 	w: number;
 	h: number;
 	thumb: string;
+	/** Voice messages: length and waveform. */
+	dur?: number;
+	wave?: string;
 };
 
 /**
@@ -185,7 +188,7 @@ export function upload(p: Prepared, onProgress: (f: number) => void, reuse?: { c
 		reuse ??
 		(() => {
 			const e = encryptFile(p.bytes);
-			return { cipher: e.cipher, att: { key: e.key, nonce: e.nonce, hash: e.hash, mime: p.mime, size: p.bytes.length, w: p.w, h: p.h, thumb: p.thumb } };
+			return { cipher: e.cipher, att: { key: e.key, nonce: e.nonce, hash: e.hash, mime: p.mime, size: p.bytes.length, w: p.w, h: p.h, thumb: p.thumb, ...(p.dur ? { dur: p.dur, wave: p.wave } : {}) } };
 		})();
 	const stop = new AbortController();
 	const answered = (status: number, body: { id?: string; del?: string } | null): Att => {

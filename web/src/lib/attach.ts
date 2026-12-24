@@ -31,11 +31,33 @@ export type Att = {
 	thumb: string;
 	/** Blob delete token. Kept only on the sender's own devices, never sent to the recipient. */
 	del?: string;
+	/** Length of a voice message in milliseconds. Voice messages only. */
+	dur?: number;
+	/** Waveform of a voice message: one character 0-9a-v (5 bits) per bar. */
+	wave?: string;
 };
 
 const HEX32 = /^[0-9a-f]{32}$/;
 const MIMES = /^(image\/(jpeg|png|webp|gif)|video\/(mp4|webm))$/;
 const THUMB = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]{0,4000}$/;
+
+/** The one format of voice messages: Opus in Ogg (see voice.ts). */
+export const VOICE_MIME = 'audio/ogg';
+
+/** Validates the metadata of a voice message. Null when malformed. */
+export function cleanVoice(value: unknown, withDelete = false): Att | null {
+	const a = (value ?? {}) as Partial<Att>;
+	const dur = Math.round(Number(a.dur));
+	if (a.mime !== VOICE_MIME || !(dur >= 1 && dur <= 3_600_000)) return null;
+	const att = cleanAtt({ ...a, mime: 'image/png', w: 1, h: 1, thumb: '' }, withDelete);
+	const wave = typeof a.wave === 'string' && /^[0-9a-v]{1,64}$/.test(a.wave) ? a.wave : '';
+	return att && { ...att, mime: VOICE_MIME, dur, ...(wave ? { wave } : {}) };
+}
+
+/** What a stored or synced chat message may carry: a photo, GIF or video, or a voice message. */
+export function cleanMessageAtt(value: unknown, withDelete = false): Att | null {
+	return cleanVoice(value, withDelete) ?? cleanAtt(value, withDelete);
+}
 
 /** Validates attachment metadata from the network, storage or another device. Null when malformed. */
 export function cleanAtt(value: unknown, withDelete = false): Att | null {
@@ -142,4 +164,4 @@ export function sniffMime(b: Uint8Array): string {
 }
 
 export const extFor = (mime: string) =>
-	({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'video/webm': 'webm' })[mime] ?? 'bin';
+	({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'video/webm': 'webm', [VOICE_MIME]: 'ogg' })[mime] ?? 'bin';

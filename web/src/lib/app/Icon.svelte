@@ -53,7 +53,10 @@
 		| 'crown'
 		| 'at'
 		| 'logout'
-		| 'undo';
+		| 'undo'
+		| 'mic'
+		| 'play'
+		| 'pause';
 
 	let { name, size = 20 }: { name: IconName; size?: number } = $props();
 </script>
@@ -80,6 +83,13 @@
 	{:else if name === 'send'}
 		<path d="M21 3 10 14" />
 		<path d="M21 3l-7 18-4-7-7-4z" />
+	{:else if name === 'mic'}
+		<rect x="9" y="3" width="6" height="11" rx="3" />
+		<path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+	{:else if name === 'play'}
+		<path d="M8 5.5v13l10.5-6.5z" />
+	{:else if name === 'pause'}
+		<path d="M8.5 6v12M15.5 6v12" />
 	{:else if name === 'camera'}
 		<path d="M4 8h3l1.5-2h7L17 8h3v11H4z" />
 		<circle cx="12" cy="13" r="3.5" />

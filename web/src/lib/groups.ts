@@ -3,7 +3,8 @@
 import { ed25519 } from '@noble/curves/ed25519';
 import { sha256 } from '@noble/hashes/sha2';
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
-import { cleanAtt, type Att } from './attach';
+import { cleanAtt, cleanMessageAtt, type Att } from './attach';
+import { voiceIn } from './voice';
 import { cleanReply, isAddress, MAX_TEXT, type Identity, type Reply } from './crypto';
 
 export const MAX_MEMBERS = 5;
@@ -335,12 +336,12 @@ export function cleanRecord(value: unknown): GroupRecord | null {
 
 /** Validates a group message from storage or another device. */
 export function cleanGroupMessage(value: unknown, gid: string, members: string[]): GroupMessage | null {
-	const m = (value ?? {}) as Partial<GroupMessage>;
+	const m = voiceIn((value ?? {}) as Partial<GroupMessage>, true);
 	if (!isMsgId(m.id) || typeof m.from !== 'string' || !isAddress(m.from) || typeof m.mine !== 'boolean') return null;
 	if (typeof m.text !== 'string' || m.text.length > MAX_TEXT) return null;
 	const sys = m.sys === undefined ? undefined : cleanSys(m.sys, [...members, m.from]);
 	if (m.sys !== undefined && !sys) return null;
-	const att = m.att === undefined ? undefined : cleanAtt(m.att, true);
+	const att = m.att === undefined ? undefined : cleanMessageAtt(m.att, true);
 	if (m.att !== undefined && !att) return null;
 	const reply = m.reply === undefined ? undefined : cleanReply(m.reply);
 	const to: GroupMessage['to'] = {};

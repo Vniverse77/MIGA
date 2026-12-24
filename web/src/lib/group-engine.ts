@@ -2,7 +2,8 @@
 // It talks to the world only through `GroupDeps` (relay transport, storage, contacts), so the same code
 // runs in the app and in tests with real relay clients and no browser. See docs/PROTOCOL.md, "Groups (v1)".
 import type { Att } from './attach';
-import { cleanAtt } from './attach';
+import { cleanAtt, cleanMessageAtt, cleanVoice } from './attach';
+import { voiceOut } from './voice';
 import { cleanReply, editTime, encryptGroup, encryptGroupLive, isAddress, MAX_TEXT, randomId, textFits, TooLargeError, type Identity, type Plain, type Reply } from './crypto';
 import { cleanGroupMessage, cleanGroupName, MAX_GONE, cleanMentions, cleanMsgIds, cleanRecord, GroupError, isGid, isMsgId, judgeState, newState, photoSysId, renamed, signState, sysId, systemLines, transferred, unbanned, wireId, withMember, withoutMember, type GroupMessage, type GroupRecord, type GroupState, type GroupSync, type SysLine } from './groups';
 import type { GroupStore, OutItem } from './group-store';
@@ -435,7 +436,7 @@ export class GroupEngine {
 			const text = input.text.slice(0, MAX_TEXT);
 			if (!text.trim() && !input.att) throw new GroupError('bad_message');
 			if (!textFits(text)) throw new GroupError('too_large');
-			const att = input.att ? cleanAtt(input.att, true) : null;
+			const att = input.att ? cleanMessageAtt(input.att, true) : null;
 			if (input.att && !att) throw new GroupError('bad_message');
 			const reply = input.reply ? cleanReply(input.reply) : null;
 			const mentions = cleanMentions(input.mentions, rec.state.members).filter((a) => a !== this.me);
@@ -450,8 +451,7 @@ export class GroupEngine {
 			await this.d.store.putMessage(message);
 			this.d.transport.syncAll({ k: 'gmsg', gid, message });
 			await this.fanOut(rec, 'msg', {
-				text,
-				...(att ? { att: { ...att, del: undefined } } : {}),
+				...voiceOut({ text, ...(att ? { att: { ...att, del: undefined } } : {}) }),
 				...(reply ? { reply } : {}),
 				...(mentions.length ? { mentions } : {}),
 				...(name ? { name } : {})
@@ -672,7 +672,8 @@ export class GroupEngine {
 		if (g.t === 'msg') {
 			if (!isMsgId(g.id) || typeof g.text !== 'string' || g.text.length > MAX_TEXT) return;
 			if (rec.gone?.includes(g.id) || (await this.d.store.getMessage(gid, g.id))) return;
-			const att = g.att === undefined ? null : cleanAtt(g.att);
+			const voice = cleanVoice(g.voice); // unreadable: the text stays
+			const att = voice ?? (g.att === undefined ? null : cleanAtt(g.att));
 			if (g.att !== undefined && !att) return;
 			if (!g.text.trim() && !att) return;
 			const mentions = cleanMentions(g.mentions, rec.state.members);
@@ -680,7 +681,7 @@ export class GroupEngine {
 			const reply = cleanReply(g.reply);
 			const name = typeof g.name === 'string' && g.name.trim() ? cleanGroupName(g.name) : '';
 			const message: GroupMessage = {
-				gid, id: g.id, from, mine: false, text: g.text, ts,
+				gid, id: g.id, from, mine: false, text: voice ? '' : g.text, ts,
 				...(att ? { att } : {}), ...(reply ? { reply } : {}), ...(mentions.length ? { mentions } : {}),
 				...(mentionsMe ? { mentionsMe: true } : {}), ...(name ? { name } : {})
 			};
