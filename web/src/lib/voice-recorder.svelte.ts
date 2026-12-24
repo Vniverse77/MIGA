@@ -187,14 +187,19 @@ export function recorderFor(chat: string): VoiceRecorder {
 	return r;
 }
 
-/** Nothing is ever recorded in the background: app switched away, tab hidden, phone ringing (`miga-pause`, from the Android app). */
+/**
+ * Nothing is ever recorded in the background: tab hidden, or the Android app left (`miga-pause`). A phone call or another
+ * app that takes the microphone stops it too (`miga-call`), and so does playing a voice message. What was recorded stays.
+ */
 function pauseAll(): void {
 	for (const r of recorders.values()) void r.pause();
 }
 if (typeof document !== 'undefined') {
 	document.addEventListener('visibilitychange', () => hidden() && pauseAll());
 	addEventListener('pagehide', pauseAll);
-	addEventListener('miga-pause', () => {
+	addEventListener('miga-pause', pauseAll);
+	addEventListener('miga-play', pauseAll);
+	addEventListener('miga-call', () => {
 		pauseAll();
 		voicePlayer.pause();
 	});

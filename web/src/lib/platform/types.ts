@@ -141,6 +141,8 @@ export interface Platform {
 	publicOrigin(): string;
 	/** Opens a link outside the app (system browser on desktop and mobile). */
 	openExternal(url: string): void;
+	/** Opens this app's page in the system settings, for a permission that was refused. Missing where there is no such page. */
+	appSettings?(): void;
 	/** True when the app's files come from inside a package, not from a server. */
 	readonly packaged: boolean;
 	/** Called once when the app mounts: lets a packaged build drop page behaviours (menus, zoom, drag). */

@@ -6,6 +6,7 @@
 	import { VOICE_MAX_MS, VOICE_MIN_MS, clock, packWave, unpackWave } from '../voice';
 	import type { VoiceFile, VoiceRecorder } from '../voice-recorder.svelte';
 	import { voicePlayer as player } from '../voice-player.svelte';
+	import { platform } from '../platform';
 	import Icon from './Icon.svelte';
 	import Wave from './Wave.svelte';
 
@@ -31,7 +32,7 @@
 		};
 	});
 	$effect(() => {
-		if (!rec.error) return;
+		if (!rec.error || rec.error === 'denied') return; // the way to the settings stays until the next try
 		const r = rec;
 		const timer = setTimeout(() => (r.error = ''), 9000);
 		return () => clearTimeout(timer);
@@ -64,7 +65,12 @@
 	}
 </script>
 
-{#if errorText}<p class="voice-error" role="alert">{errorText}</p>{/if}
+{#if errorText}
+	<div class="voice-error" role="alert">
+		<p>{errorText}</p>
+		{#if rec.error === 'denied' && platform.appSettings}<button type="button" onclick={() => platform.appSettings?.()}>{t('voice_settings')}</button>{/if}
+	</div>
+{/if}
 {#if rec.state !== 'idle'}
 	<div class="bar" data-voice-bar={rec.state} role="group" aria-label={t('voice_rec')}>
 		<button type="button" class="ibtn" aria-label={t('voice_drop')} title={t('voice_drop')} onclick={drop}><Icon name="trash" size={20} /></button>
@@ -191,11 +197,28 @@
 		border-radius: 4px;
 	}
 	.voice-error {
-		margin: 0;
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
 		padding: 0.4rem 1.25rem;
 		border-top: 1px solid var(--danger);
 		background: var(--panel);
 		color: var(--danger);
 		font-size: 0.85em;
+	}
+	.voice-error p {
+		flex: 1;
+		margin: 0;
+	}
+	.voice-error button {
+		flex: none;
+		padding: 0 0.9rem;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: transparent;
+		color: var(--heading);
+		font: inherit;
+		font-weight: 600;
+		cursor: pointer;
 	}
 </style>

@@ -125,8 +125,8 @@
 		position: relative;
 		display: grid;
 		place-items: center;
-		width: 2.6rem;
-		height: 2.6rem;
+		width: 2.75rem;
+		height: 2.75rem;
 		min-height: 0;
 		padding: 0;
 		border: 0;
@@ -181,9 +181,11 @@
 		border-radius: 50%;
 		background: var(--accent-2);
 	}
+	/* A small pill; the touch area reaches past it (the app's 44 px minimum for buttons would make it a big circle). */
 	.voice .speed {
+		position: relative;
 		min-width: 2.6rem;
-		min-height: 1.4rem;
+		min-height: 1.5rem !important;
 		margin-left: auto;
 		padding: 0 0.4rem;
 		border: 0;
@@ -193,6 +195,11 @@
 		font: inherit;
 		font-weight: 600;
 		cursor: pointer;
+	}
+	.voice .speed::after {
+		content: '';
+		position: absolute;
+		inset: -0.35rem -0.5rem -0.8rem;
 	}
 	p {
 		grid-column: 1 / -1;

@@ -40,6 +40,7 @@ class VoicePlayer {
 			if (from > 0) a.currentTime = (from * ms) / 1000;
 		}
 		this.failed = '';
+		dispatchEvent(new Event('miga-play')); // a running recording would only record the speaker
 		const a = this.audio!;
 		a.defaultPlaybackRate = a.playbackRate = this.speed;
 		a.play().catch((e) => {

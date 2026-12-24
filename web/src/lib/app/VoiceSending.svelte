@@ -34,9 +34,14 @@
 		flex: 1;
 	}
 	.sending button {
-		min-height: 1.7rem;
-		padding: 0 0.6rem;
-		font-size: 1em;
+		min-height: 2rem !important;
+		padding: 0 0.7rem;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: transparent;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
 	}
 	p {
 		margin: 0.1rem 0;

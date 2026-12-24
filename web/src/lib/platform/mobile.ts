@@ -32,6 +32,7 @@ type Native = {
 	batteryExemption?(): void;
 	convertImage?(base64: string, maxEdge: number): string;
 	openExternal?(url: string): boolean;
+	appSettings?(): void;
 	// Automatic backup (MainActivity.kt): a document the person picked once, kept writable through a persisted grant.
 	pickBackupFile?(name: string): void;
 	writeBackup?(uri: string, base64: string): string;
@@ -249,6 +250,7 @@ export const platform: Platform = {
 		if (native()?.openExternal?.(url)) return;
 		void window.open(url, '_blank', 'noopener,noreferrer');
 	},
+	appSettings: () => native()?.appSettings?.(),
 	setupWindow: () => {},
 	convertImage: async (bytes, maxEdge) => {
 		const n = native();

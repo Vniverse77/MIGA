@@ -921,7 +921,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	);
 	const activeMessages = $derived(active ? (chats[active] ?? []) : []);
 	/** The open chat's pinned messages that are still here, newest pin first. */
-	const pinSource = $derived<{ id: string; mine: boolean; text: string; att?: unknown }[]>(activeGroup ? gTimeline.filter((m) => !m.sys) : activeMessages);
+	const pinSource = $derived<{ id: string; mine: boolean; text: string; att?: Att }[]>(activeGroup ? gTimeline.filter((m) => !m.sys) : activeMessages);
 	const pinnedMsgs = $derived(
 		active ? (pins.m[active] ?? []).flatMap((k) => pinSource.filter((m) => pinKey(m) === k)) : []
 	);
@@ -3159,10 +3159,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		pumpMessages(peer);
 	}
 
-	/** Back online (or a while after a failed try): what did not get through goes again, encrypted once, in order. */
+	/** Voice messages and second tries go one after the other, so they arrive in the order they were made. */
+	let uploadLine: Promise<unknown> = Promise.resolve();
+
+	/** Back online (or a while after a failed try): what did not get through goes again, encrypted only once. */
 	function retryUploads(): void {
-		if (status !== 'online') return;
-		for (const u of uploads) if (u.state === 'failed' && u.error === 'network') void sendUpload(u.key);
+		const stuck = (key: string) => status === 'online' && uploads.some((u) => u.key === key && u.state === 'failed' && u.error === 'network');
+		for (const { key } of uploads) if (stuck(key)) uploadLine = uploadLine.then(() => (stuck(key) ? sendUpload(key) : undefined));
 	}
 
 	/** A recorded voice message takes the way of a photo. */
@@ -3173,7 +3176,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const key = randomId();
 		uploads.push({ key, peer, caption: '', ...(reply ? { reply } : {}), ts: Date.now(), state: 'sending', progress: 0, error: '', thumb: '', w: 1, h: 1, voice: { ms: file.ms, wave: file.wave } });
 		uploadData.set(key, { prepared: { bytes: file.data, mime: VOICE_MIME, w: 1, h: 1, thumb: '', dur: file.ms, wave: file.wave } });
-		void sendUpload(key);
+		uploadLine = uploadLine.then(() => sendUpload(key));
 	}
 
 	function cancelUpload(key: string): void {
@@ -5343,7 +5346,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					{/each}
 					{#each uploads.filter((u) => u.peer === active) as u (u.key)}
 						<div class="bubble mine uploading" class:failed={u.state === 'failed'} data-upload={u.state}>
-{#if u.voice}<VoiceSending voice={u.voice} state={u.state} progress={u.progress} error={u.error} onretry={() => sendUpload(u.key)} oncancel={() => cancelUpload(u.key)} />{:else}
+							{#if u.voice}<VoiceSending voice={u.voice} state={u.state} progress={u.progress} error={u.error} onretry={() => sendUpload(u.key)} oncancel={() => cancelUpload(u.key)} />{:else}
 							<div class="up-box" style:aspect-ratio={u.w / u.h} style:--ratio={u.w / u.h}>
 								{#if u.thumb}<img src={u.thumb} alt="" aria-hidden="true" />{/if}
 								<div class="up-over">
@@ -5569,7 +5572,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					{/each}
 					{#each uploads.filter((u) => u.peer === active) as u (u.key)}
 						<div class="bubble mine uploading" class:failed={u.state === 'failed'} data-upload={u.state}>
-{#if u.voice}<VoiceSending voice={u.voice} state={u.state} progress={u.progress} error={u.error} onretry={() => sendUpload(u.key)} oncancel={() => cancelUpload(u.key)} />{:else}
+							{#if u.voice}<VoiceSending voice={u.voice} state={u.state} progress={u.progress} error={u.error} onretry={() => sendUpload(u.key)} oncancel={() => cancelUpload(u.key)} />{:else}
 							<div class="up-box" style:aspect-ratio={u.w / u.h} style:--ratio={u.w / u.h}>
 								{#if u.thumb}<img src={u.thumb} alt="" aria-hidden="true" />{/if}
 								<div class="up-over">
