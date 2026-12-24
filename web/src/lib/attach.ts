@@ -84,6 +84,9 @@ export function encryptFile(plain: Uint8Array): { cipher: Uint8Array; key: strin
 	return { cipher, key: bytesToHex(key), nonce: bytesToHex(base), hash: bytesToHex(sha256(plain)) };
 }
 
+/** Bytes of the encrypted file for `size` bytes of content. */
+export const cipherSize = (size: number): number => size + Math.max(1, Math.ceil(size / CHUNK)) * TAG;
+
 /** Decrypts and verifies a file. Throws on any tampering, truncation or hash mismatch. */
 export function decryptFile(cipher: Uint8Array, att: Pick<Att, 'key' | 'nonce' | 'hash' | 'size'>): Uint8Array {
 	const key = hexToBytes(att.key);

@@ -70,6 +70,7 @@ const KEY_LINK = 'miga.link';
 const KEY_BLOCKED = 'miga.blocked';
 const KEY_RECEIPTS = 'miga.receipts';
 const KEY_LINKPREV = 'miga.linkpreview';
+const KEY_LOWDATA = 'miga.lowdata';
 const KEY_LIVE = 'miga.live';
 const KEY_TYPING = 'miga.typing';
 const KEY_PINS = 'miga.pins';
@@ -224,6 +225,22 @@ export function loadLinkPreviews(): boolean {
 export function saveLinkPreviews(on: boolean): void {
 	try {
 		localStorage.setItem(KEY_LINKPREV, on ? '1' : '0');
+	} catch {
+		// Kept for this session only.
+	}
+}
+
+export function loadLowData(): boolean {
+	try {
+		return localStorage.getItem(KEY_LOWDATA) === '1';
+	} catch {
+		return false;
+	}
+}
+
+export function saveLowData(on: boolean): void {
+	try {
+		localStorage.setItem(KEY_LOWDATA, on ? '1' : '0');
 	} catch {
 		// Kept for this session only.
 	}
@@ -454,6 +471,7 @@ export async function eraseAll(): Promise<void> {
 		KEY_BLOCKED,
 		KEY_RECEIPTS,
 		KEY_LINKPREV,
+		KEY_LOWDATA,
 		KEY_FILTERED,
 		KEY_UNREAD,
 		KEY_MUTED,

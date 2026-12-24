@@ -37,6 +37,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { linkify } from '../links';
 	import { cleanPreview, firstLink, type Preview } from '../preview';
 	import { fetchLinkPreview, previewsAvailable, type Fetched } from '../previewfetch';
+	import { lowData } from '../lowdata.svelte';
 	import LinkCard from './LinkCard.svelte';
 	import { eraseWireState, exportNegotiated, importNegotiated, localWireStore, setWireStore } from '../wire';
 	import { VERSION_LABEL, VERSION_TITLE } from '../version';
@@ -276,7 +277,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** Desktop right-click menu on a conversation row. */
 	let ctx = $state<{ x: number; y: number; address: string } | null>(null);
 	const isDesktop = platform.target === 'desktop';
-	type SettingsPage = 'profile' | 'address' | 'appearance' | 'language' | 'notifications' | 'privacy' | 'devices' | 'key' | 'about' | 'advanced';
+	type SettingsPage = 'profile' | 'address' | 'appearance' | 'language' | 'notifications' | 'data' | 'privacy' | 'devices' | 'key' | 'about' | 'advanced';
 	/** Phone layout: the settings list is one screen and each row opens a sub screen. Wide layout: list and page side by side. */
 	let setPage = $state<SettingsPage | ''>('');
 	let narrow = $state(false);
@@ -300,7 +301,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	const setGroups: { id: string; title?: MessageKey; pages: SettingsPage[] }[] = [
 		// Erasing the account lives under Account > Advanced: findable (Play requires deletion inside the app), not in the open.
 		{ id: 'account', title: 'set_g_account', pages: ['profile', 'address', 'advanced'] },
-		{ id: 'prefs', title: 'set_g_prefs', pages: ['appearance', 'language', 'notifications', 'privacy'] },
+		{ id: 'prefs', title: 'set_g_prefs', pages: ['appearance', 'language', 'notifications', 'data', 'privacy'] },
 		{ id: 'security', title: 'set_g_security', pages: ['devices', 'key'] },
 		{ id: 'about', pages: ['about'] }
 	];
@@ -310,6 +311,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		appearance: 'set_theme',
 		language: 'language',
 		notifications: 'notif_title',
+		data: 'low_title',
 		privacy: 'set_privacy',
 		devices: 'set_devices',
 		key: 'set_key',
@@ -322,6 +324,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		appearance: 'sun',
 		language: 'globe',
 		notifications: 'bell',
+		data: 'download',
 		privacy: 'eye',
 		devices: 'laptop',
 		key: 'key',
@@ -332,6 +335,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (p === 'appearance') return t(`theme_${getTheme()}`);
 		if (p === 'language') return languages.find((l) => l.code === getLanguage())?.name ?? '';
 		if (p === 'notifications') return t(notifyPerm === 'granted' ? 'set_on' : 'set_off');
+		if (p === 'data') return t(lowData.on ? 'set_on' : 'set_off');
 		if (p === 'devices') return String(devices.length + 1);
 		if (p === 'advanced') return t('set_erase');
 		if (p === 'key' && needsBackup) return t('set_backup_short');
@@ -383,6 +387,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let draftPreview = $state<DraftPreview | null>(null);
 	let previewTried = '';
 	let previewSending = false;
+	const PREVIEW_WAIT_MS = 1200;
 	function clearDraftPreview(): void {
 		if (draftPreview?.src) URL.revokeObjectURL(draftPreview.src);
 		draftPreview = null;
@@ -390,7 +395,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	$effect(() => {
 		const text = draft;
 		const peer = active;
-		const on = linkPreviews && previewsAvailable() && !editing && !!peer;
+		const on = linkPreviews && !lowData.on && previewsAvailable() && !editing && !!peer;
 		const link = on ? firstLink(text) : null;
 		untrack(() => {
 			if (!link) {
@@ -403,7 +408,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const timer = setTimeout(async () => {
 			previewTried = link;
 			const got: Fetched | null = await fetchLinkPreview(link);
-			if (!got || firstLink(draft) !== link || active !== peer || !linkPreviews) return;
+			if (!got || firstLink(draft) !== link || active !== peer || !linkPreviews || lowData.on) return;
 			clearDraftPreview();
 			const { meta, image } = got;
 			draftPreview = {
@@ -534,6 +539,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let uploads = $state<UploadItem[]>([]);
 	const uploadData = new Map<string, { prepared?: Prepared; sealed?: ReturnType<typeof upload>['sealed']; cancel?: () => void }>();
 	let fileInput = $state<HTMLInputElement | null>(null);
+	/** Low-data mode: the next photo goes out in normal quality. */
+	let fullOnce = $state(false);
 	let dragging = $state(false);
 	let attError = $state('');
 	let attErrorTimer: ReturnType<typeof setTimeout> | undefined;
@@ -2987,7 +2994,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const preview: Preview = { ...d.preview };
 		if (d.prepared) {
 			try {
-				const img = await upload(d.prepared, () => {}).promise;
+				// The text does not wait for the picture: what is not up by now stays behind.
+				const up = upload(d.prepared, () => {});
+				const late = setTimeout(up.cancel, PREVIEW_WAIT_MS);
+				const img = await up.promise.finally(() => clearTimeout(late));
 				void saveMedia(img.blob, new Blob([d.prepared.bytes as BlobPart], { type: img.mime }), img.mime);
 				preview.img = img;
 			} catch {
@@ -3057,6 +3067,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	async function attachFiles(files: Iterable<File>): Promise<void> {
 		const peer = active;
 		if (!peer || !identity || blocked.includes(peer)) return;
+		const small = lowData.on && !fullOnce;
+		fullOnce = false;
 		for (const file of files) {
 			if (file.size > MAX_ATTACHMENT) {
 				showAttError('too_big');
@@ -3074,7 +3086,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			uploads.push(item);
 			const mine = () => uploads.find((u) => u.key === item.key);
 			try {
-				const prepared = await prepare(file);
+				const prepared = await prepare(file, { small });
 				const live = mine();
 				if (!live) continue; // cancelled while preparing
 				live.thumb = prepared.thumb;
@@ -4430,6 +4442,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 							</svg>
 						</button>
 						<textarea class="composer-input" rows="1" bind:this={composerInput} bind:value={draft} oninput={() => (growComposer(), group && trackCaret())} onkeyup={() => group && trackCaret()} onclick={() => group && trackCaret()} onkeydown={group ? onGroupComposerKey : onComposerKey} onfocus={() => (composerFocused = true)} onblur={() => (composerFocused = false)} onpaste={onPaste} placeholder={t('ph_message')} enterkeyhint="send" autocomplete="off" autocapitalize="sentences" maxlength={MAX_TEXT}></textarea>
+						{#if lowData.on && !draft}
+							<button type="button" class="attach-btn hd-btn" aria-label={t('low_full')} title={t('low_full')} aria-pressed={fullOnce} onclick={() => (fullOnce = !fullOnce)}>HD</button>
+						{/if}
 						<button
 							type="button"
 							class="emoji-btn"
@@ -4853,6 +4868,16 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 						<p class="hint">{t('notif_privacy')}</p>
 						<p class="hint">{t(platform.target === 'desktop' ? 'notif_note_desktop' : platform.target === 'web' ? 'notif_note_web' : 'notif_note_android')}</p>
 						<BackgroundSetting />
+					</section>
+
+							{:else if curPage === 'data'}
+					<section class="card">
+						<h2>{t('low_title')}</h2>
+						<label class="check">
+							<input type="checkbox" checked={lowData.on} data-low-data onchange={(e) => lowData.set(e.currentTarget.checked)} />
+							<span>{t('low_label')}</span>
+						</label>
+						<p class="hint">{t('low_note')}</p>
 					</section>
 
 							{:else if curPage === 'privacy'}
@@ -6791,6 +6816,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		background: none;
 		color: var(--muted);
 		cursor: pointer;
+	}
+	.composer .hd-btn {
+		font-size: 0.8rem;
+		font-weight: 600;
+	}
+	.composer .hd-btn[aria-pressed='true'] {
+		background: color-mix(in srgb, var(--accent-2) 18%, transparent);
+		color: var(--accent-2);
 	}
 	.file-input {
 		display: none;

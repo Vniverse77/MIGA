@@ -514,6 +514,15 @@ encrypted message. The relay stores opaque bytes and a size; it cannot tell a ph
 | `GET /blob/{id}` | `200` ciphertext (`Content-Type: application/octet-stream`, range requests work), `404` unknown or expired |
 | `DELETE /blob/{id}` with header `X-Delete-Token: <del>` | `204`; `403` for a wrong token; `404` unknown |
 
+**One piece at a time.** Clients move a file in pieces of about one second (16 KiB to 1 MiB, by the measured speed), so
+a text message waits for one piece at most and not for the whole file. Downloads use range requests. Uploads stream the
+body of a single `PUT`; an empty `OPTIONS /blob` sent behind each piece comes back when the piece is through, then the next
+one follows. That needs HTTP/2 and a Chromium web view; elsewhere the file goes out whole. Nothing on the relay changed for it.
+
+**Low-data mode** (a setting of one device, off by default). Photos, videos and link card pictures are loaded only after a tap
+or when they are on the device already (link cards keep their icon), the device fetches no pages for link previews, and
+photos go out with at most about 100 KB. Profile and group photos (256 px) still load by themselves.
+
 - `id` and `del` are random 128-bit values. The relay keeps only `SHA-256(del)`.
 - Errors on upload: `413` over the size limit (cut off while streaming, nothing is buffered in memory),
   `400` empty body, `429` more than 30 uploads per 10 minutes (or more than 2 at once) from one IP, `503` more than 16 uploads at once on the whole relay (`MIGA_BLOB_UPLOADS_TOTAL`),

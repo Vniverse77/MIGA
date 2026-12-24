@@ -3,7 +3,8 @@
 	// and above the composer (with a remove icon). It only shows what the sender put in the message; it never
 	// loads anything from the website itself.
 	import { onDestroy } from 'svelte';
-	import { fetchMedia } from '../media';
+	import { fetchMedia, loadMedia } from '../media';
+	import { lowData } from '../lowdata.svelte';
 	import type { Preview } from '../preview';
 	import { platform } from '../platform';
 	import { t } from '../i18n.svelte';
@@ -17,9 +18,10 @@
 		const img = preview.img;
 		let live = true;
 		if (!img || src) return;
-		fetchMedia(img).then(
+		// Low-data mode: the text of the card is in the message, its picture only shows when it is here already.
+		(lowData.on ? loadMedia(img.blob) : fetchMedia(img)).then(
 			(blob) => {
-				if (!live) return;
+				if (!live || !blob) return;
 				if (current) URL.revokeObjectURL(current);
 				current = URL.createObjectURL(blob);
 				url = current;
