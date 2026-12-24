@@ -29,7 +29,7 @@ export type Att = {
 	h: number;
 	/** Tiny blurred preview as a data URL (under 2 KB), may be empty. */
 	thumb: string;
-	/** Photos sent together: the same random id on each, and the place in the album. v0.10.10 and older drop this field. */
+	/** Photos and videos sent together: the same random id on each, and the place in the album. v0.10.10 and older drop this field. */
 	album?: { id: string; i: number };
 	/** Blob delete token. Kept only on the sender's own devices, never sent to the recipient. */
 	del?: string;

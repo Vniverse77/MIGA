@@ -563,15 +563,20 @@ Inside the normal encrypted JSON (the relay sees none of it):
 
 ### Albums
 
-Four or more photos sent together are still one message each. `att` then also carries `"album": { "id": "<32 hex>", "i": 0 }`:
-the same random id on every photo and the place of this one (0 to 999). It is inside the encrypted JSON (and in the group
-`msg` and the own-device sync), so the relay does not see it.
+Photos and videos sent together (4 or more) are still one message each. `att` then also carries
+`"album": { "id": "<32 hex>", "i": 0 }`: the same random id on every item and the place of this one (0 to 999). It is inside
+the encrypted JSON (and in the group `msg` and the own-device sync), so the relay does not see it.
 
-- Clients draw the photos of one sender with the same id as one grid, in the order of `i`. A photo that arrives more than an
-  hour after the previous one of its album stands alone. Reply, delete, pin and retry work on a single photo.
-- The caption and the quote travel with the first photo. Videos never carry `album`.
-- A malformed `album` is dropped and the photo stays an ordinary one. v0.10.10 and older ignore the field: every photo of an
-  album shows there as a normal photo.
+- An album holds at most 10 items. A larger selection goes out as several albums; what is left over is one more album when
+  there are enough, else single messages.
+- Clients draw the items of one sender with the same id as one block, in the order of `i`, laid out from `w` and `h`. An item
+  that arrives more than an hour after the previous one of its album, or after the 10th, starts a new block. Reply, delete, pin
+  and retry work on a single item; deleting all of an album is one delete with all its ids.
+- The caption and the quote travel with the first item.
+- A malformed `album` is dropped and the photo or video stays an ordinary one. v0.10.10 and older ignore the field: every item
+  of an album shows there as a normal message.
+- Notifications: an album alerts once, its later items only update the text. That needs the app to be running: the watch
+  connection of a closed Android app gets only id, sender and time, so there each item is still "New message".
 
 ### What the client does
 

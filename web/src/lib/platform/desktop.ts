@@ -63,6 +63,10 @@ const background: BackgroundControl = {
  * cannot report clicks or replace a shown notification, so `onClick` and `tag` are not used here;
  * the app only notifies while its window is hidden or unfocused, so a stale entry is rare.
  */
+/** This shell cannot change a notification on screen, so an album waits a moment for its other photos and is then told once. */
+const ALBUM_WAIT = 4000;
+const waiting = new Map<string, { title: string; body: string }>();
+
 const nativeNotifier: Notifier = {
 	async permission(): Promise<NotifyPermission> {
 		try {
@@ -78,7 +82,16 @@ const nativeNotifier: Notifier = {
 			return 'unsupported';
 		}
 	},
-	show({ title, body }) {
+	show({ tag, title, body, quiet, more }) {
+		if (quiet) return void (waiting.has(tag) && waiting.set(tag, { title, body }));
+		if (more) {
+			waiting.set(tag, { title, body });
+			setTimeout(() => {
+				const n = waiting.get(tag);
+				if (n && waiting.delete(tag)) nativeNotifier.show({ tag, ...n, onClick: () => {} });
+			}, ALBUM_WAIT);
+			return;
+		}
 		// "Disable notifications" in the tray menu is kept by the shell; ask it each time (it is a cheap local call).
 		call<TrayState>('tray_state')
 			.catch(() => ({ notify: true }))
@@ -89,7 +102,7 @@ const nativeNotifier: Notifier = {
 				// A failed notification must never break message handling.
 			});
 	},
-	close() {}
+	close: (tag) => void waiting.delete(tag)
 };
 
 /**

@@ -4,6 +4,17 @@ export type Target = 'web' | 'desktop' | 'mobile';
 
 export type NotifyPermission = 'granted' | 'denied' | 'default' | 'unsupported';
 
+export type Note = {
+	tag: string;
+	title: string;
+	body: string;
+	onClick: () => void;
+	/** Only the text changed: no sound, vibration or new pop-up. */
+	quiet?: boolean;
+	/** Part of an album: quiet updates may follow within moments. */
+	more?: boolean;
+};
+
 /** Local notifications while the app is running. Nothing here talks to any server. */
 export interface Notifier {
 	/** Current permission, without asking. */
@@ -16,7 +27,7 @@ export interface Notifier {
 	 */
 	askEarly?: boolean;
 	/** Shows a notification; the same `tag` replaces the earlier one. `onClick` runs if the platform supports clicks. */
-	show(n: { tag: string; title: string; body: string; onClick: () => void }): void;
+	show(n: Note): void;
 	/** Removes the notification with this tag, if the platform allows it. */
 	close(tag: string): void;
 }

@@ -1,5 +1,5 @@
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { albumRows, itemKey, wideTiles, type AlbumItem } from './album.ts';
+import { ALBUM_MAX, ALBUM_MIN, albumLayout, AlbumNotes, albumRows, albumSizes, albumStart, clock, itemKey, type AlbumItem } from './album.ts';
 import { cleanAtt, type Att } from './attach.ts';
 import { decrypt, encrypt, newIdentity, randomId } from './crypto.ts';
 
@@ -50,7 +50,7 @@ Deno.test('albumRows: a photo that stands alone is an ordinary message', () => {
 	assertEquals(albums.size, 0);
 });
 
-Deno.test('albumRows: senders and albums never mix, videos stay out, a photo much later starts its own row', () => {
+Deno.test('albumRows: senders and albums never mix, a video shares the album, a photo much later starts its own row', () => {
 	const peer = { mine: false, from: 'peer' };
 	const late = 2 * 60 * 60 * 1000;
 	const list = [
@@ -58,10 +58,80 @@ Deno.test('albumRows: senders and albums never mix, videos stay out, a photo muc
 		photo('n0', 0, {}, B), msg('v', { att: att({ id: A, i: 2 }, 'video/mp4') }), photo('late', 3, { ts: late })
 	];
 	const { rows, albums } = albumRows(list);
-	assertEquals(ids(rows), ['m0', 't0', 'o0', 'n0', 'v', 'late']);
-	assertEquals([...albums.values()].map(ids), [['m0', 'm1'], ['t0', 't1']]);
+	assertEquals(ids(rows), ['m0', 't0', 'o0', 'n0', 'late']);
+	assertEquals([...albums.values()].map(ids).sort(), [['m0', 'm1', 'v'], ['t0', 't1']]);
 });
 
-Deno.test('wideTiles: every row of the grid is full', () => {
-	for (let n = 2; n <= 40; n++) assertEquals((wideTiles(n) * 3 + (n - wideTiles(n)) * 2) % 6, 0, `${n}`);
+Deno.test('albumRows: an album never grows past the maximum, the next one starts a new row', () => {
+	const { rows, albums } = albumRows(Array.from({ length: ALBUM_MAX + 3 }, (_, i) => photo(`p${i}`, i)));
+	assertEquals(ids(rows), ['p0', `p${ALBUM_MAX}`]);
+	assertEquals([...albums.values()].map((a) => a.length), [ALBUM_MAX, 3]);
+});
+
+Deno.test('albumStart: the album at the top of the drawn part is whole', () => {
+	const list = [msg('a'), photo('p0', 0), photo('p1', 1), photo('p2', 2), msg('b')];
+	assertEquals([0, 1, 2, 3, 4].map((n) => albumStart(list, n)), [0, 1, 1, 1, 4]);
+	assertEquals(albumStart([], 0), 0);
+});
+
+for (const min of new Set([2, 3, ALBUM_MIN])) {
+	Deno.test(`albumSizes with a threshold of ${min}: albums of 10, the rest by the normal rule, nothing lost`, () => {
+		for (let n = 1; n <= 45; n++) {
+			const sizes = albumSizes(n, min);
+			assertEquals(sizes.reduce((a, b) => a + b, 0), n);
+			assert(sizes.every((s) => s === 1 || (s >= min && s <= ALBUM_MAX)), `${n}: ${sizes}`);
+			assertEquals(sizes.filter((s) => s === ALBUM_MAX).length, Math.floor(n / ALBUM_MAX));
+		}
+		assertEquals(albumSizes(23, min), min <= 3 ? [10, 10, 3] : [10, 10, 1, 1, 1]);
+		assertEquals(albumSizes(min, min), [min]);
+		assertEquals(albumSizes(min - 1, min), Array(min - 1).fill(1));
+	});
+}
+
+Deno.test('albumLayout: full rows without holes, in order, proportions kept, for 1 to 10 of any mix', () => {
+	const shapes = [{ w: 4, h: 3 }, { w: 3, h: 4 }, { w: 16, h: 9 }, { w: 9, h: 16 }, { w: 1, h: 1 }];
+	let seed = 7;
+	const next = () => (seed = (seed * 48271) % 2147483647);
+	for (let round = 0; round < 400; round++) {
+		const sizes = Array.from({ length: 1 + (round % 10) }, () => shapes[next() % shapes.length]);
+		const { ratio, tiles } = albumLayout(sizes);
+		assertEquals(tiles.length, sizes.length);
+		assert(Math.abs(tiles.reduce((sum, t) => sum + t.w * t.h, 0) - 1) < 1e-9, 'the tiles cover the album');
+		for (const [i, tile] of tiles.entries()) {
+			const after = tiles[i + 1];
+			assert(!after || (Math.abs(after.y - tile.y) < 1e-9 ? Math.abs(after.x - tile.x - tile.w) < 1e-9 : after.x === 0 && Math.abs(tile.x + tile.w - 1) < 1e-9), 'the next one follows on the right or starts a row');
+			const drawn = (tile.w * ratio) / tile.h;
+			assert(Math.abs(drawn / (sizes[i].w / sizes[i].h) - 1) < 1e-6, `${i}: trimmed`);
+			assert(tile.w >= 0.12, `${i}: a sliver ${tile.w}`);
+		}
+		if (sizes.length > 1) assert(ratio > 0.45 && ratio < 3.8, `${sizes.length}: ${ratio}`);
+	}
+});
+
+Deno.test('albumLayout: 2 and 3 items, and extreme pictures', () => {
+	const rows = (sizes: { w: number; h: number }[]) => new Set(albumLayout(sizes).tiles.map((t) => t.y)).size;
+	const [wide, tall] = [{ w: 4, h: 3 }, { w: 3, h: 4 }];
+	assertEquals([rows([wide, wide]), rows([tall, tall]), rows([wide, tall]), rows([tall, tall, tall])], [1, 1, 1, 1]);
+	assertEquals(rows([wide, wide, wide]) <= 2, true);
+	const { ratio, tiles } = albumLayout([{ w: 20000, h: 1 }, { w: 1, h: 20000 }]);
+	assertEquals([ratio, tiles[0].w, tiles[1].w], [2.5, 0.8, 0.2]);
+});
+
+Deno.test('AlbumNotes: one alert per album, later items only change the text', () => {
+	const notes = new AlbumNotes();
+	const next = (m: AlbumItem, from = 'x', chat = 'c') => notes.next(chat, from, m);
+	assertEquals(next(photo('a', 0, { text: 'hi' })), { photos: 1, videos: 0, caption: 'hi', quiet: false });
+	assertEquals(next(photo('b', 1)), { photos: 2, videos: 0, caption: 'hi', quiet: true });
+	assertEquals(next(msg('v', { att: att({ id: A, i: 2 }, 'video/mp4') })), { photos: 2, videos: 1, caption: 'hi', quiet: true });
+	assertEquals(next(photo('o', 0), 'other')?.quiet, false); // the same id from someone else is another album
+	assertEquals(next(photo('d', 3)), null); // a newer message is on show
+	assertEquals(next(photo('e', 0), 'x', 'chat 2')?.quiet, false);
+	assertEquals(next(msg('t', { text: 'text' }))?.quiet, false);
+	assertEquals(next(msg('t2', { text: 'text' }))?.quiet, false);
+	for (let i = 0; i < ALBUM_MAX; i++) assertEquals(next(photo(`q${i}`, i, {}, B))?.quiet, i > 0);
+	assertEquals(next(photo('more', 10, {}, B))?.quiet, false); // a flood under one id does not stay silent
+});
+
+Deno.test('clock', () => {
+	assertEquals([undefined, 0, NaN, Infinity, 0.2, 7, 65, 3725].map((s) => clock(s)), ['', '', '', '', '0:01', '0:07', '1:05', '1:02:05']);
 });

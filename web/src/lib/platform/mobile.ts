@@ -26,6 +26,8 @@ type Native = {
 	notifyPermission?(): string;
 	requestNotifyPermission?(): void;
 	notify?(tag: string, title: string, body: string): void;
+	/** The same, without a sound: only the text changed. */
+	notifyQuiet?(tag: string, title: string, body: string): void;
 	cancel?(tag: string): void;
 	getBackground?(): boolean;
 	setBackground?(on: boolean): void;
@@ -113,7 +115,8 @@ const nativeNotifier: Notifier = {
 		const shell = native();
 		if (!shell?.notify) return webNotifier.show(n);
 		taps.set(n.tag, n.onClick);
-		shell.notify(n.tag, n.title, n.body);
+		if (n.quiet && shell.notifyQuiet) shell.notifyQuiet(n.tag, n.title, n.body);
+		else shell.notify(n.tag, n.title, n.body);
 	},
 	close(tag) {
 		taps.delete(tag);

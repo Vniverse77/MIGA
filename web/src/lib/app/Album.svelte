@@ -1,20 +1,29 @@
-<script lang="ts" generics="T extends AlbumItem & { state?: string }">
-	// The photos of one album as a grid inside a single bubble. Each tile is still its own message: `data-photo` tells the
-	// page which one was held, right-clicked or swiped.
-	import { itemKey, wideTiles, type AlbumItem } from '../album';
+<script lang="ts" generics="T extends { id: string; mine: boolean; state?: string; att?: Att; w?: number; h?: number }">
+	// The photos and videos of one album inside a single bubble: neat rows that follow their proportions. Each tile is still its
+	// own message: `data-photo` tells the page which one was held, right-clicked or swiped. The preview before sending and the
+	// running uploads draw their own tiles (`tile`) in the same layout.
+	import type { Snippet } from 'svelte';
+	import { albumLayout, itemKey } from '../album';
 	import type { Att } from '../attach';
 	import { t } from '../i18n.svelte';
 	import Attachment from './Attachment.svelte';
 	import Icon from './Icon.svelte';
 
-	let { items, marked, onview, onretry, ondiscard }: { items: T[]; marked: string; onview: (url: string, att: Att) => void; onretry?: (m: T) => void; ondiscard?: (m: T) => void } = $props();
-	const wide = $derived(wideTiles(items.length));
+	let { items, marked = '', onview, onretry, ondiscard, tile }: { items: T[]; marked?: string; onview?: (url: string, att: Att) => void; onretry?: (m: T) => void; ondiscard?: (m: T) => void; tile?: Snippet<[T]> } = $props();
+	const layout = $derived(albumLayout(items.map((m) => ({ w: m.att?.w ?? m.w ?? 1, h: m.att?.h ?? m.h ?? 1 }))));
+	/** Up to the next tile there is a gap; at the outer edge there is none. */
+	const span = (from: number, size: number) => `calc(${size * 100}% - ${from + size < 0.999 ? 3 : 0}px)`;
 </script>
 
-<div class="album" data-album={items.length}>
+<div class="album" data-album={items.length} style:aspect-ratio={layout.ratio}>
 	{#each items as m, i (m.id)}
-		<div class="tile" class:wide={i < wide} class:marked={marked === itemKey(m)} data-photo={itemKey(m)}>
-			<Attachment att={m.att!} {onview} />
+		{@const p = layout.tiles[i]}
+		<div class="tile" class:marked={marked === itemKey(m)} data-photo={itemKey(m)} style:left="{p.x * 100}%" style:top="{p.y * 100}%" style:width={span(p.x, p.w)} style:height={span(p.y, p.h)}>
+			{#if tile}
+				{@render tile(m)}
+			{:else if m.att}
+				<Attachment att={m.att} tile onview={onview ?? (() => {})} />
+			{/if}
 			{#if m.state === 'failed' && onretry && ondiscard}
 				<div class="fail">
 					<button type="button" data-retry aria-label={t('att_retry')} title={t('att_retry')} onclick={() => onretry(m)}><Icon name="refresh" size={18} /></button>
@@ -27,9 +36,7 @@
 
 <style>
 	.album {
-		display: grid;
-		grid-template-columns: repeat(6, 1fr);
-		gap: 3px;
+		position: relative;
 		width: min(18rem, 70vw);
 		overflow: hidden;
 		border-radius: calc(var(--radius-lg) - 4px);
@@ -38,13 +45,8 @@
 		margin-bottom: 0.3rem;
 	}
 	.tile {
-		position: relative;
-		grid-column: span 2;
-		min-width: 0;
-		aspect-ratio: 1;
-	}
-	.tile.wide {
-		grid-column: span 3;
+		position: absolute;
+		overflow: hidden;
 	}
 	.tile.marked {
 		outline: 3px solid var(--accent-2);

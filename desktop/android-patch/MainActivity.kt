@@ -329,7 +329,13 @@ class MainActivity : TauriActivity() {
     // One notification per tag (the tag is "chat-<address>"): a new one replaces the old. Tapping it opens the app
     // and the page opens that chat.
     @JavascriptInterface
-    fun notify(tag: String, title: String, body: String) {
+    fun notify(tag: String, title: String, body: String) = post(tag, title, body, false)
+
+    // Only the text of a notification changed (more photos of the same album): no sound, vibration or pop-up.
+    @JavascriptInterface
+    fun notifyQuiet(tag: String, title: String, body: String) = post(tag, title, body, true)
+
+    private fun post(tag: String, title: String, body: String, quiet: Boolean) {
       if (!MigaService.canNotify(this@MainActivity)) return
       val open = PendingIntent.getActivity(
         this@MainActivity, tag.hashCode(),
@@ -341,6 +347,7 @@ class MainActivity : TauriActivity() {
         .setContentTitle(title)
         .setContentText(body)
         .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        .setSilent(quiet)
         .setCategory(NotificationCompat.CATEGORY_MESSAGE)
         .setPriority(NotificationCompat.PRIORITY_HIGH)
         .setAutoCancel(true)
