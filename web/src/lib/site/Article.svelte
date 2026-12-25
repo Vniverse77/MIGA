@@ -1,15 +1,25 @@
 <script lang="ts">
 	import SiteHeader from './SiteHeader.svelte';
 	import SeoHead from './SeoHead.svelte';
+	import JsonLd from './JsonLd.svelte';
 	import { renderMarkdown } from './markdown';
 	import { ARTICLE_DATE, ARTICLE_DATE_TR, articles, type ArticleId } from './articles';
-	import { landingSeo } from './seo';
+	import { abs, landingSeo } from './seo';
 
 	let { id }: { id: ArticleId } = $props();
 	const article = $derived(articles[id]);
 	const html = $derived(renderMarkdown(article.body));
 	const other = $derived(articles[article.other]);
 	const seo = landingSeo.tr;
+	const jsonLd = $derived({
+		'@context': 'https://schema.org',
+		'@type': 'Article',
+		headline: article.h1,
+		description: article.description,
+		datePublished: ARTICLE_DATE,
+		inLanguage: 'tr',
+		mainEntityOfPage: abs(article.path)
+	});
 </script>
 
 <SeoHead
@@ -21,6 +31,7 @@
 	imageAlt={article.h1}
 	ogType="article"
 />
+<JsonLd data={jsonLd} />
 
 <SiteHeader lang="tr" landingLang />
 

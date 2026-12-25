@@ -5,7 +5,8 @@
 	import CopyButton from './CopyButton.svelte';
 	import { t, translate, type Lang } from '../i18n.svelte';
 	import SeoHead from './SeoHead.svelte';
-	import { landingSeo } from './seo';
+	import JsonLd from './JsonLd.svelte';
+	import { landingSeo, SITE } from './seo';
 	import { RELEASE_VERSION, URLS, YAY, FLATPAK_CMD } from './release';
 	import type { MessageKey } from '../i18n.svelte';
 	import type { SceneHandle } from './landing-scene';
@@ -15,6 +16,17 @@
 	const tt = (key: MessageKey, vars?: Record<string, string | number>) =>
 		lang ? translate(lang, key, vars) : t(key, vars);
 	const seo = $derived(landingSeo[lang ?? 'en']);
+	const jsonLd = $derived([
+		{ '@context': 'https://schema.org', '@type': 'WebSite', name: 'MIGA', url: `${SITE}/` },
+		{
+			'@context': 'https://schema.org',
+			'@type': 'SoftwareApplication',
+			name: 'MIGA',
+			applicationCategory: 'CommunicationApplication',
+			operatingSystem: 'Android, Linux, Web',
+			offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' }
+		}
+	]);
 
 	type Os = 'android' | 'linux' | 'web' | 'windows';
 
@@ -175,6 +187,7 @@
 	imageAlt={seo.imageAlt}
 	hreflang
 />
+<JsonLd data={jsonLd} />
 
 <SiteHeader {lang} landingLang />
 
