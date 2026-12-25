@@ -23,6 +23,13 @@ export function opening(list: Item[], n: number) {
 	return { ids: tail.map(itemKey), count: Math.max(PAGE, list.length - start + 2) };
 }
 
+/** The list grew: how many to draw so that the first drawn message stays drawn. What was copied in above it
+ * (history from another device) is not drawn with it. */
+export function grownCount(list: readonly Item[], first: string, count: number): number {
+	const at = first ? list.findLastIndex((m) => itemKey(m) === first) : -1;
+	return at < 0 ? count : Math.max(count, list.length - at);
+}
+
 /** An album's caption can be on a different tile. Keep the line on the first surviving row. */
 export function lineKey<T extends Item>(ids: readonly string[], view: { rows: T[]; albums: Map<string, T[]> }) {
 	if (!ids.length) return '';

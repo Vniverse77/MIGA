@@ -2,7 +2,7 @@ import { assertEquals } from 'jsr:@std/assert@1';
 import { albumRows, itemKey } from './album.ts';
 import type { GroupMessage } from './groups.ts';
 import { GroupReads, cleanGroupUnread } from './group-read.ts';
-import { afterDelete, cleanReadTime, lineKey, opening, reachedTime, readIndex, unreadTail } from './unread.ts';
+import { afterDelete, cleanReadTime, grownCount, lineKey, opening, reachedTime, readIndex, unreadTail } from './unread.ts';
 
 const gid = 'a'.repeat(32);
 const messages = (n: number): GroupMessage[] => Array.from({ length: n }, (_, i) => ({
@@ -112,4 +112,15 @@ Deno.test('800 unread: the first look at the line reads one message, not the 300
 	const list = messages(900);
 	const start = opening(list, 800);
 	assertEquals(readIndex(list, 800, new Map())(start.ids[0], 800).length, 1);
+});
+
+Deno.test('the drawn window grows by what lands after its first message, not by copied history', () => {
+	const list = messages(400);
+	const first = itemKey(list[350]);
+	const history = Array.from({ length: 1000 }, (_, i) => ({ ...list[0], id: (5000 + i).toString(16).padStart(32, '0') }));
+	assertEquals(grownCount([...history, ...list], first, 50), 50);
+	assertEquals(grownCount([...list, ...messages(3).map((m) => ({ ...m, mine: true }))], first, 50), 53);
+	assertEquals(grownCount([...list.slice(0, 360), ...history, ...list.slice(360)], first, 50), 1050);
+	assertEquals(grownCount(list.slice(0, 340), first, 50), 50);
+	assertEquals(grownCount(list, '', 50), 50);
 });

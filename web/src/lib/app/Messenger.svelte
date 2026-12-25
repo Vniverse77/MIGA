@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { PAGE, opening, lineKey, readIndex, lowestVisible, afterDelete, reachedTime, cleanReadTime } from '../unread';
+	import { PAGE, opening, grownCount, lineKey, readIndex, lowestVisible, afterDelete, reachedTime, cleanReadTime } from '../unread';
 	import { holdOpening } from '../read-viewport';
 	import { loadEnterSends, saveEnterSends, sendsOnEnter } from '../enter-key';
 	import { platform } from '../platform';
@@ -2919,7 +2919,7 @@
 				shownFor = key;
 				drawFromLine();
 			} else if ((farFromBottom || lineIds.length) && len > shownLen) {
-				shownCount += len - shownLen;
+				shownCount = grownCount(fullList, shownFirst, shownCount);
 			}
 			shownLen = len;
 		});
@@ -2927,6 +2927,12 @@
 
 	const shownMessages = $derived(activeMessages.slice(albumStart(activeMessages, Math.max(0, activeMessages.length - shownCount))));
 	const shownTimeline = $derived(gTimeline.slice(albumStart(gTimeline, Math.max(0, gTimeline.length - shownCount))));
+	// The first message on screen, as it was before the list changes again.
+	let shownFirst = '';
+	$effect(() => {
+		const first = (activeGroup ? shownTimeline : shownMessages)[0];
+		shownFirst = first ? itemKey(first) : '';
+	});
 	// Albums take one row; `*Albums` holds their photos by the key of that row.
 	const chatView = $derived(albumRows(shownMessages));
 	const groupView = $derived(albumRows(shownTimeline));
