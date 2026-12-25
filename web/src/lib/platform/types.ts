@@ -139,7 +139,7 @@ export type FoundBackup = {
 };
 
 export type BackupFindStatus = 'ok' | 'none' | 'no_grant' | 'wrong_folder' | 'cancelled';
-export type BackupFindResult = { status: BackupFindStatus; files: FoundBackup[] };
+export type BackupFindResult = { status: BackupFindStatus; files: FoundBackup[]; gen?: number };
 
 /**
  * The file that automatic backup rewrites. The person picks it once (`pick`, from a tap); after that `write` replaces its
@@ -166,8 +166,8 @@ export interface BackupTarget {
 	find?(ask: boolean): Promise<BackupFindResult>;
 	/** Android 10+: true once when the app returns after an activity rebuild from the folder picker (no credentials stored). */
 	consumePendingRestore?(): boolean;
-	/** Android 10+: clears the one-shot pending folder outcome after a live dialog has handled it. */
-	clearPendingRestore?(): void;
+	/** Android 10+: clears the pending folder outcome for `gen` (or `0` on explicit close) after a live dialog handles it. */
+	clearPendingRestore?(gen?: number): void;
 	/**
 	 * Replaces the file. Throws BackupWriteError. Answers with the real place when this write created the file (a place
 	 * from `auto` exists only once it has content), otherwise with nothing.

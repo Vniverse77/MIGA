@@ -1361,7 +1361,7 @@
 	let backupOpen = $state(false);
 	let restoreOpen = $state(false);
 	$effect(() => {
-		if (!pageLive) return;
+		if (!ready || !pageLive) return;
 		if (platform.backupTarget.consumePendingRestore?.()) restoreOpen = true;
 	});
 	/** Automatic backup (autobackup.ts): the engine, its status, and the "Protect your account" step. */
@@ -7494,7 +7494,7 @@
 {#if backupOpen && identity && pageLive}
 	<BackupDialog {identity} snapshot={backupSnapshot} last={backupInfo} onsaved={backedUp} onclose={() => (backupOpen = false)} />
 {/if}
-{#if restoreOpen && pageLive}
+{#if restoreOpen && ready && pageLive}
 	<RestoreDialog replacing={!!identity} onrestore={applyRestored} onclose={() => (restoreOpen = false)} />
 {/if}
 {#if pageLive}<Shortcuts contacts={chatContacts} entries={switcherEntries} {chats} onchat={openChat} onhit={(address, message) => void openHit(address, message)} />{/if}

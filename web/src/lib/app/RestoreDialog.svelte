@@ -60,6 +60,11 @@
 		error = t(key);
 	}
 
+	function closeDialog(): void {
+		platform.backupTarget.clearPendingRestore?.(0);
+		onclose();
+	}
+
 	async function scanFolder(ask: boolean): Promise<void> {
 		if (!platform.backupTarget.find || finding) return;
 		finding = true;
@@ -67,8 +72,9 @@
 		try {
 			const res = await platform.backupTarget.find(ask);
 			if (!alive) return;
-			// The live dialog received this result, so clear any one-shot pending picker outcome.
-			platform.backupTarget.clearPendingRestore?.();
+			// Acknowledge only this generation once the live dialog received the result.
+			if (res.gen && res.gen > 0) platform.backupTarget.clearPendingRestore?.(res.gen);
+			else if (ask) platform.backupTarget.clearPendingRestore?.(0);
 			if (res.status === 'wrong_folder') {
 				setError('rs_folder_wrong');
 				return;
@@ -233,7 +239,7 @@
 	}
 </script>
 
-<Sheet title={t('rs_title')} {onclose} {busy}>
+<Sheet title={t('rs_title')} onclose={closeDialog} {busy}>
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="body"
@@ -342,7 +348,7 @@
 				</div>
 			{/if}
 			<div class="actions">
-				<button type="button" class="btn" disabled={busy} onclick={onclose}>{t('cancel')}</button>
+				<button type="button" class="btn" disabled={busy} onclick={closeDialog}>{t('cancel')}</button>
 				<button type="button" class="btn primary" class:danger={replacing} disabled={busy || (source.kind !== 'raw' && !pass)} onclick={restore}>
 					{busy ? t('rs_opening') : t('restore')}
 				</button>

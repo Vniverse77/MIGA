@@ -68,7 +68,7 @@ type Native = {
 	writeNewInBackupFolder?(name: string, base64: string): string;
 	findBackupFiles?(ask: boolean, reqId: string): void;
 	consumePendingRestore?(): boolean;
-	clearPendingRestore?(): void;
+	clearPendingRestore?(gen: number): void;
 	// Closed-app read-only watch bridge (MainActivity.kt).
 	configureWatch?(url: string, address: string, token: string): void;
 	clearWatch?(): void;
@@ -255,11 +255,12 @@ function answerBackupFind(reqId: string, json: string): void {
 	if (!done) return;
 	findWaiters.delete(reqId);
 	try {
-		const raw = JSON.parse(json) as { status?: unknown; folder?: unknown; files?: unknown };
+		const raw = JSON.parse(json) as { status?: unknown; gen?: unknown; folder?: unknown; files?: unknown };
 		const status: BackupFindStatus =
 			raw.status === 'ok' || raw.status === 'none' || raw.status === 'no_grant' || raw.status === 'wrong_folder' || raw.status === 'cancelled'
 				? raw.status
 				: 'none';
+		const gen = typeof raw.gen === 'number' && Number.isFinite(raw.gen) && raw.gen >= 0 ? raw.gen : 0;
 		const folder = typeof raw.folder === 'string' ? raw.folder : native()?.backupFolder?.() || 'Documents/MIGA';
 		const list = Array.isArray(raw.files) ? raw.files : [];
 		const files: FoundBackup[] = [];
@@ -277,9 +278,9 @@ function answerBackupFind(reqId: string, json: string): void {
 				head: typeof r.head === 'string' ? fromBase64(r.head) : new Uint8Array()
 			});
 		}
-		done({ status, files });
+		done({ status, files, gen });
 	} catch {
-		done({ status: 'none', files: [] });
+		done({ status: 'none', files: [], gen: 0 });
 	}
 }
 /** Ref of a MIGA-folder file that does not exist yet; the first write makes it and answers with its real place. */
@@ -313,8 +314,8 @@ const nativeBackupTarget: BackupTarget = {
 	consumePendingRestore() {
 		return !!native()?.consumePendingRestore?.();
 	},
-	clearPendingRestore() {
-		native()?.clearPendingRestore?.();
+	clearPendingRestore(gen = 0) {
+		native()?.clearPendingRestore?.(gen);
 	},
 	pick(name) {
 		const n = native();
