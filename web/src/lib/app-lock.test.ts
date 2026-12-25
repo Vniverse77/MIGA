@@ -21,6 +21,7 @@ import {
 	sameLock,
 	decideLockRead,
 	lockWriteAllowed,
+	damagedWaitTickAllowed,
 	eraseSignal,
 	nextEnableRound,
 	nextLockScreenMode,
@@ -877,6 +878,27 @@ Deno.test('the lock-off tick returns before it rereads storage', async () => {
 	const tick = runtime.split('function persistRemain')[1]?.split('async function withLock')[0] ?? '';
 	assert(tick.includes('record === null'));
 	assert(tick.indexOf('record === null') < tick.indexOf('reread()'));
+});
+
+Deno.test('a damaged tick may update an existing wait key and never creates the lock record', () => {
+	assertEquals(damagedWaitTickAllowed(true, false), true);
+	assertEquals(damagedWaitTickAllowed(false, false), false);
+	assertEquals(damagedWaitTickAllowed(true, true), false);
+	assertEquals(lockWriteAllowed('tick', false), false);
+});
+
+Deno.test('the damaged tick updates lock-wait only, and the file input stays out of the tab order', async () => {
+	const runtime = await Deno.readTextFile(new URL('./app/lock.svelte.ts', import.meta.url));
+	const screen = await Deno.readTextFile(new URL('./app/LockScreen.svelte', import.meta.url));
+	const tick = runtime.split('function persistRemain')[1]?.split('async function withLock')[0] ?? '';
+	assert(tick.includes('damagedWaitTickAllowed'));
+	assert(tick.includes('LOCK_WAIT') || tick.includes('waitKeyExists') || tick.includes('lockWritesAreHalted'));
+	assertEquals(tick.includes('writeLockChecked'), false);
+	const file = screen.split('data-lock-file')[0]?.slice(-80) + (screen.split('data-lock-file')[1]?.split('>')[0] ?? '');
+	assert(file.includes('tabindex="-1"') || screen.split('class="file-input"')[1]?.includes('tabindex="-1"'));
+	assert(screen.includes('aria-hidden="true"'));
+	assert(screen.includes('data-lock-file'));
+	assert(screen.includes('`${t(\'rs_file\')} ${fileName}`') || screen.includes("${t('rs_file')} ${fileName}"));
 });
 
 Deno.test('eraseAll removes the lock key', async () => {
