@@ -16,7 +16,8 @@ Deno.test('Lock + basics 2A: flushDraftsNow runs on lock, blocks post-erase writ
 	assertEquals(flushBlock.includes('canPersistDrafts()'), true, 'flushDraftsNow must check canPersistDrafts() so cross-tab erase does not rewrite miga.drafts on pagehide');
 
 	// Group pendingSession restore in gc.ready must stay gated behind appLock.held
-	const gcReadyBlock = msg.split('void gc.ready.then(() => {')[1]?.split('\n\t\t});\n')[0] ?? '';
+	const gcReadyIdx = msg.indexOf('void gc.ready.then(');
+	const gcReadyBlock = msg.slice(gcReadyIdx, msg.indexOf('const handleWakeTag =', gcReadyIdx));
 	assertEquals(gcReadyBlock.includes('appLock.held'), true, 'Group pendingSession restore must be gated while appLock.held is true');
 
 	// Erase from lock screen and remote bye must both stop late sends, clear drafts and save cache
@@ -119,4 +120,69 @@ Deno.test('Lock + typing: locking stops 1:1 typing, live text and group typing i
 	const typingSection = msg.split('let typingState: TypingState = TYPING_IDLE;')[1]?.split('// A live line belongs')[0] ?? '';
 	const heldChecks = typingSection.match(/!appLock\.held/g) ?? [];
 	assertEquals(heldChecks.length >= 3, true, 'all three typing/live effects (1:1 typing, live, group typing) must gate on !appLock.held');
+});
+
+Deno.test('Findings 14 & 15: gc.ready rejection clears pendingSession and handleWakeTag rechecks appLock.held after gc.ready', async () => {
+	const msg = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const startIdx = msg.indexOf('void gc.ready.then(');
+	const endIdx = msg.indexOf('platform.watch?.onFallbackTap?.(handleWakeTag);', startIdx);
+	const code = stripTypeScriptTypes(msg.slice(startIdx, endIdx));
+	const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+
+	// Finding 14: if gc.ready rejects, pendingSession must be cleared so session persistence is not stuck.
+	const res14 = await new AsyncFn(
+		`
+		let pendingSession = { active: '0123456789abcdef0123456789abcdef' };
+		let active = null;
+		const chatContacts = [], contacts = [];
+		const appLock = { held: false, gate: (fn) => fn() };
+		const resolveSessionTarget = () => null;
+		const switchChat = () => {};
+		const TEST_NOTIFY_TAG = 'test';
+		const openNotificationSettings = () => {};
+		const openChat = () => {};
+		let view = 'chat', menuOpen = false;
+		let rejectReady;
+		const gc = { ready: new Promise((_, rej) => { rejectReady = rej; }), get: () => undefined, chats: [] };
+		${code}
+		rejectReady(new Error('idb failed'));
+		await new Promise((r) => setTimeout(r, 10));
+		return { pendingSession };
+	`
+	)();
+	assertEquals(res14.pendingSession, null, 'gc.ready rejection must clear pendingSession');
+
+	// Finding 15: handleWakeTag called while unlocked, app locks before gc.ready resolves -> openChat waits behind appLock.gate.
+	const res15 = await new AsyncFn(
+		`
+		let pendingSession = null;
+		let active = null;
+		const chatContacts = [], contacts = [];
+		const opened = [];
+		let gated = null;
+		const appLock = { held: false, gate: (fn) => { gated = fn; } };
+		const resolveSessionTarget = () => null;
+		const switchChat = () => {};
+		const TEST_NOTIFY_TAG = 'test';
+		const openNotificationSettings = () => {};
+		const openChat = (p) => opened.push(p);
+		let view = 'chat', menuOpen = false;
+		let resolveReady;
+		const gid = '0123456789abcdef0123456789abcdef';
+		let loaded = false;
+		const gc = { ready: new Promise((res) => { resolveReady = res; }), get: (id) => (loaded && id === gid ? { state: { id: gid } } : undefined), chats: [] };
+		${code}
+		handleWakeTag('chat-' + gid);
+		appLock.held = true;
+		loaded = true;
+		resolveReady();
+		await new Promise((r) => setTimeout(r, 10));
+		const whileLocked = [...opened];
+		appLock.held = false;
+		if (gated) gated();
+		return { whileLocked, afterUnlock: [...opened] };
+	`
+	)();
+	assertEquals(res15.whileLocked, [], 'handleWakeTag must not open group chat when app locked while gc.ready was pending');
+	assertEquals(res15.afterUnlock, ['0123456789abcdef0123456789abcdef'], 'gated wake tag must open group after unlock');
 });

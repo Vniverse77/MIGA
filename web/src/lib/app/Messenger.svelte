@@ -1736,24 +1736,29 @@
 			onGroupPhoto: (gid, att) => void takeGroupPhoto(gid, att),
 			onMediaGone: (blobs, full) => scheduleMediaGc(blobs, full)
 		});
-		void gc.ready.then(() => {
-			const finishPending = () => {
-				if (!pendingSession) return;
-				const saved = pendingSession;
+		void gc.ready.then(
+			() => {
+				const finishPending = () => {
+					if (!pendingSession) return;
+					const saved = pendingSession;
+					pendingSession = null;
+					if (active) return;
+					const target = resolveSessionTarget(
+						saved,
+						chatContacts.map((c) => c.address),
+						(gc?.chats ?? []).map((g) => g.state.id)
+					);
+					if (target) {
+						switchChat(target.active);
+					}
+				};
+				if (appLock.held) appLock.gate(finishPending);
+				else finishPending();
+			},
+			() => {
 				pendingSession = null;
-				if (active) return;
-				const target = resolveSessionTarget(
-					saved,
-					chatContacts.map((c) => c.address),
-					(gc?.chats ?? []).map((g) => g.state.id)
-				);
-				if (target) {
-					switchChat(target.active);
-				}
-			};
-			if (appLock.held) appLock.gate(finishPending);
-			else finishPending();
-		});
+			}
+		);
 		const handleWakeTag = (tag: string) => {
 			if (appLock.held) {
 				appLock.gate(() => handleWakeTag(tag));
@@ -1773,18 +1778,31 @@
 				if (contacts.some((c) => c.address === peer && !c.request) || gc?.get(peer)) {
 					openChat(peer);
 				} else if (gc) {
-					void gc.ready.then(() => {
-						if (gc?.get(peer)) openChat(peer);
-					});
+					void gc.ready.then(
+						() => {
+							if (!gc?.get(peer)) return;
+							if (appLock.held) {
+								appLock.gate(() => {
+									if (gc?.get(peer)) openChat(peer);
+								});
+							} else {
+								openChat(peer);
+							}
+						},
+						() => {}
+					);
 				}
 			}
 		};
 		platform.watch?.onFallbackTap?.(handleWakeTag);
-		void gc.ready.then(() => {
-			void syncGroupPhotos();
-			const pendingTap = platform.watch?.consumePendingTap();
-			if (pendingTap) handleWakeTag(pendingTap);
-		});
+		void gc.ready.then(
+			() => {
+				void syncGroupPhotos();
+				const pendingTap = platform.watch?.consumePendingTap();
+				if (pendingTap) handleWakeTag(pendingTap);
+			},
+			() => {}
+		);
 
 		relay = new RelayClient(relayUrl(), me, {
 			onStatus: (s) => {
