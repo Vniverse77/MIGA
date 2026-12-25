@@ -1,29 +1,32 @@
 // Runtime of the app lock (0.10.21). The page hides chats while `held` is true.
 import {
 	LOCK_KEY,
+	LOCK_MARK,
 	backupKeyMatches,
-	cleanLock,
 	codeProblem,
 	codesMatch,
 	lockHidesContent,
 	makeRecord,
 	monoClock,
 	persistWait,
-	readLock,
+	readLockState,
 	shouldLockAfterHide,
 	tryCode,
 	viewOf,
-	writeLock,
+	waitAfter,
+	writeLockChecked,
+	type HideStamp,
 	type LockDelay,
 	type LockRecord,
 	type LockView,
 	type Store
 } from '../app-lock';
-import { loadAutoBackup } from '../storage';
-import { open } from '../backup';
+import { decodeBackup } from '../backup-data';
+import { hexToBytes, identityFromSecret } from '../crypto';
+import { loadAutoBackup, loadIdentity } from '../storage';
 import { platform } from '../platform';
 
-const clock = monoClock();
+const mono = monoClock();
 
 function browserStore(): Store {
 	return {
@@ -35,20 +38,25 @@ function browserStore(): Store {
 			}
 		},
 		set: (k, v) => {
-			try {
-				localStorage.setItem(k, v);
-			} catch {
-				// The lock cannot persist; the next start treats a missing record as off.
-			}
+			localStorage.setItem(k, v);
 		},
 		remove: (k) => {
-			try {
-				localStorage.removeItem(k);
-			} catch {
-				// ignored
-			}
+			localStorage.removeItem(k);
 		}
 	};
+}
+
+function delayStamp(): HideStamp {
+	const wall = Date.now();
+	const native = platform.lockElapsed?.();
+	if (typeof native === 'number' && Number.isFinite(native)) return { delay: native, wall };
+	return { delay: Math.max(mono.now(), wall), wall };
+}
+
+function waitNow(): number {
+	const native = platform.lockElapsed?.();
+	if (typeof native === 'number' && Number.isFinite(native)) return native;
+	return mono.now();
 }
 
 export type LockRuntime = ReturnType<typeof createLockRuntime>;
@@ -57,23 +65,31 @@ export function createLockRuntime() {
 	const store = browserStore();
 	let record = $state<LockRecord | 'damaged' | null>(null);
 	let unlocked = $state(false);
-	let hiddenAt: number | null = null;
+	let hiddenAt: HideStamp | null = null;
 	let waitUntil = 0;
 	let mustRenew = $state(false);
+	let hideTimer: ReturnType<typeof setTimeout> | undefined;
 	let channel: BroadcastChannel | null = null;
 	const pending: (() => void)[] = [];
+	let lastWritten = '';
+
+	function reread(): void {
+		record = readLockState(store);
+	}
 
 	function load(): void {
-		record = readLock(store);
+		reread();
 		const view = viewOf(record);
 		if (view.state === 'off') {
 			unlocked = true;
 			waitUntil = 0;
+			mustRenew = false;
 			return;
 		}
-		unlocked = false;
-		const remain = view.state === 'damaged' ? 0 : view.waitRemain;
-		waitUntil = remain > 0 ? clock.now() + remain : 0;
+		if (!unlocked) {
+			const remain = view.state === 'damaged' ? 0 : view.waitRemain;
+			waitUntil = remain > 0 ? waitNow() + remain : waitUntil;
+		}
 	}
 
 	function view(): LockView {
@@ -81,41 +97,64 @@ export function createLockRuntime() {
 	}
 
 	function held(): boolean {
+		if (mustRenew) return true;
 		return lockHidesContent(view(), unlocked);
 	}
 
 	function lockOn(): boolean {
-		const v = view();
-		return v.state !== 'off';
+		return view().state !== 'off';
 	}
 
 	function remain(): number {
-		return Math.max(0, waitUntil - clock.now());
+		return Math.max(0, waitUntil - waitNow());
 	}
 
-	function save(next: LockRecord | null): void {
-		writeLock(store, next);
+	function save(next: LockRecord | null): boolean {
+		const json = next ? JSON.stringify(next) : '';
+		if (json === lastWritten && ((next && store.get(LOCK_MARK) === '1') || (!next && !store.get(LOCK_KEY)))) {
+			record = next;
+			return true;
+		}
+		if (!writeLockChecked(store, next)) return false;
+		lastWritten = json;
 		record = next;
+		return true;
 	}
 
 	function persistRemain(): void {
+		reread();
 		if (!record || record === 'damaged') return;
-		save(persistWait(record, remain()));
+		const next = persistWait(record, remain());
+		if (next.waitRemain === record.waitRemain && next.fails === record.fails) return;
+		save(next);
+	}
+
+	async function withLock<T>(fn: () => Promise<T> | T): Promise<T> {
+		const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+		if (locks?.request) return locks.request('miga-lock', fn) as Promise<T>;
+		return fn();
 	}
 
 	function lockNow(broadcast = true): void {
+		reread();
 		if (!lockOn()) return;
 		persistRemain();
 		unlocked = false;
+		mustRenew = false;
 		hiddenAt = null;
+		clearTimeout(hideTimer);
 		if (broadcast) channel?.postMessage('lock');
 		platform.setLockScreen?.(true, true);
 	}
 
 	function afterUnlock(): void {
 		unlocked = true;
+		mustRenew = false;
 		waitUntil = 0;
-		if (record && record !== 'damaged') save({ ...record, fails: 0, waitRemain: 0 });
+		if (record && record !== 'damaged') {
+			const mark = platform.lockBioMark?.() ?? record.bioMark;
+			save({ ...record, fails: 0, waitRemain: 0, bioMark: record.bio ? mark || record.bioMark : '' });
+		}
 		platform.setLockScreen?.(true, false);
 		const jobs = pending.splice(0);
 		for (const job of jobs) job();
@@ -126,115 +165,189 @@ export function createLockRuntime() {
 		else pending.push(job);
 	}
 
-	async function unlock(code: string): Promise<'ok' | 'wrong' | 'wait' | 'short' | 'damaged'> {
-		if (record === 'damaged' || record === null) return 'damaged';
-		const left = remain();
-		const result = await tryCode(record, code, left);
-		save(result.record);
-		if (result.ok) {
-			afterUnlock();
-			return 'ok';
-		}
-		if (result.reason === 'wait') {
-			waitUntil = clock.now() + result.waitRemain;
-			return 'wait';
-		}
-		if (result.reason === 'short') return 'short';
-		if (result.waitRemain > 0) waitUntil = clock.now() + result.waitRemain;
-		return 'wrong';
+	async function unlock(code: string): Promise<'ok' | 'wrong' | 'wait' | 'short' | 'damaged' | 'store'> {
+		return withLock(async () => {
+			reread();
+			if (record === 'damaged' || record === null) return 'damaged';
+			const left = remain();
+			const result = await tryCode(record, code, left);
+			if (!save(result.record) && !result.ok) return 'store';
+			if (result.ok) {
+				afterUnlock();
+				return 'ok';
+			}
+			if (result.reason === 'wait') {
+				waitUntil = waitNow() + result.waitRemain;
+				return 'wait';
+			}
+			if (result.reason === 'short') return 'short';
+			if (result.waitRemain > 0) waitUntil = waitNow() + result.waitRemain;
+			return 'wrong';
+		});
 	}
 
-	async function enable(code: string, again: string, delay: LockDelay): Promise<'ok' | 'short' | 'mismatch'> {
+	async function enable(code: string, again: string, delay: LockDelay): Promise<'ok' | 'short' | 'mismatch' | 'store'> {
 		if (codeProblem(code)) return 'short';
 		if (!codesMatch(code, again)) return 'mismatch';
 		const next = await makeRecord(code, { delay });
-		save(next);
+		if (!save(next)) return 'store';
 		unlocked = true;
 		platform.setLockScreen?.(true, false);
 		return 'ok';
 	}
 
-	async function change(current: string, next: string, again: string): Promise<'ok' | 'wrong' | 'wait' | 'short' | 'mismatch' | 'damaged'> {
-		if (!record || record === 'damaged') return 'damaged';
-		const check = await tryCode(record, current, remain());
-		if (!check.ok) {
-			save(check.record);
-			if (check.waitRemain > 0) waitUntil = clock.now() + check.waitRemain;
-			return check.reason === 'wait' ? 'wait' : check.reason === 'short' ? 'short' : 'wrong';
-		}
-		if (codeProblem(next)) return 'short';
-		if (!codesMatch(next, again)) return 'mismatch';
-		const made = await makeRecord(next, { delay: record.delay, bio: record.bio, bioMark: record.bioMark });
-		save(made);
-		return 'ok';
+	async function change(
+		current: string,
+		next: string,
+		again: string
+	): Promise<'ok' | 'wrong' | 'wait' | 'short' | 'mismatch' | 'damaged' | 'store'> {
+		return withLock(async () => {
+			reread();
+			if (!record || record === 'damaged') return 'damaged';
+			const check = await tryCode(record, current, remain());
+			if (!check.ok) {
+				if (!save(check.record)) return 'store';
+				if (check.waitRemain > 0) waitUntil = waitNow() + check.waitRemain;
+				return check.reason === 'wait' ? 'wait' : check.reason === 'short' ? 'short' : 'wrong';
+			}
+			if (codeProblem(next)) return 'short';
+			if (!codesMatch(next, again)) return 'mismatch';
+			const made = await makeRecord(next, { delay: record.delay, bio: record.bio, bioMark: record.bioMark });
+			if (!save(made)) return 'store';
+			return 'ok';
+		});
 	}
 
-	async function disable(code: string): Promise<'ok' | 'wrong' | 'wait' | 'short' | 'damaged'> {
-		if (!record || record === 'damaged') return 'damaged';
-		const check = await tryCode(record, code, remain());
-		if (!check.ok) {
-			save(check.record);
-			if (check.waitRemain > 0) waitUntil = clock.now() + check.waitRemain;
-			return check.reason === 'wait' ? 'wait' : check.reason === 'short' ? 'short' : 'wrong';
-		}
-		save(null);
-		unlocked = true;
-		platform.setLockScreen?.(false, false);
-		return 'ok';
+	async function disable(code: string): Promise<'ok' | 'wrong' | 'wait' | 'short' | 'damaged' | 'store'> {
+		return withLock(async () => {
+			reread();
+			if (!record || record === 'damaged') return 'damaged';
+			const check = await tryCode(record, code, remain());
+			if (!check.ok) {
+				if (!save(check.record)) return 'store';
+				if (check.waitRemain > 0) waitUntil = waitNow() + check.waitRemain;
+				return check.reason === 'wait' ? 'wait' : check.reason === 'short' ? 'short' : 'wrong';
+			}
+			if (!save(null)) return 'store';
+			unlocked = true;
+			platform.clearLockNative?.();
+			platform.setLockScreen?.(false, false);
+			return 'ok';
+		});
 	}
 
 	function setDelay(delay: LockDelay): void {
+		reread();
 		if (!record || record === 'damaged') return;
 		save({ ...record, delay });
 	}
 
 	function setBio(on: boolean, mark: string): void {
+		reread();
 		if (!record || record === 'damaged') return;
 		save({ ...record, bio: on, bioMark: on ? mark : '' });
 	}
 
-	async function unlockWithBackup(passphrase: string, file?: Uint8Array | null): Promise<boolean> {
-		const auto = loadAutoBackup();
-		let ok = !!(auto && (await backupKeyMatches(passphrase, auto)));
-		if (!ok && file && file.length) {
-			try {
-				await open(file, passphrase);
-				ok = true;
-			} catch {
-				ok = false;
-			}
-		}
-		if (!ok) return false;
-		mustRenew = true;
-		unlocked = true;
-		platform.setLockScreen?.(true, false);
-		return true;
+	async function noteBackupFail(): Promise<void> {
+		reread();
+		if (!record || record === 'damaged') return;
+		const fails = record.fails + 1;
+		const waitRemain = waitAfter(fails);
+		save({ ...record, fails, waitRemain });
+		if (waitRemain > 0) waitUntil = waitNow() + waitRemain;
 	}
 
-	async function renew(code: string, again: string): Promise<'ok' | 'short' | 'mismatch'> {
+	async function unlockWithBackup(passphrase: string, file?: Uint8Array | null): Promise<'ok' | 'wrong' | 'wait'> {
+		return withLock(async () => {
+			reread();
+			if (remain() > 0) return 'wait';
+			const auto = loadAutoBackup();
+			let ok = !!(auto && (await backupKeyMatches(passphrase, auto)));
+			if (!ok && file && file.length) {
+				try {
+					const content = await decodeBackup(file, passphrase);
+					const me = loadIdentity();
+					const got = identityFromSecret(hexToBytes(content.secret)).address;
+					ok = !!me && got === me.address;
+				} catch {
+					ok = false;
+				}
+			}
+			if (!ok) {
+				await noteBackupFail();
+				return remain() > 0 ? 'wait' : 'wrong';
+			}
+			mustRenew = true;
+			unlocked = false;
+			platform.setLockScreen?.(true, true);
+			return 'ok';
+		});
+	}
+
+	async function renew(code: string, again: string): Promise<'ok' | 'short' | 'mismatch' | 'store'> {
 		if (codeProblem(code)) return 'short';
 		if (!codesMatch(code, again)) return 'mismatch';
+		reread();
 		const delay = record && record !== 'damaged' ? record.delay : 0;
-		save(await makeRecord(code, { delay }));
-		mustRenew = false;
+		const bio = record && record !== 'damaged' ? record.bio : false;
+		const bioMark = platform.lockBioMark?.() ?? '';
+		if (!save(await makeRecord(code, { delay, bio, bioMark }))) return 'store';
 		afterUnlock();
 		return 'ok';
 	}
 
 	function onHide(): void {
 		persistRemain();
+		reread();
 		if (!lockOn() || !unlocked) return;
-		hiddenAt = clock.now();
+		hiddenAt = delayStamp();
 		const delay = record && record !== 'damaged' ? record.delay : 0;
-		if (delay === 0) lockNow();
+		if (delay === 0) {
+			unlocked = false;
+			platform.setLockScreen?.(true, true);
+			return;
+		}
+		clearTimeout(hideTimer);
+		hideTimer = setTimeout(() => {
+			if (unlocked && hiddenAt && shouldLockAfterHide(delay, hiddenAt, delayStamp())) {
+				unlocked = false;
+				platform.setLockScreen?.(true, true);
+			}
+		}, delay);
 	}
 
 	function onShow(): void {
-		if (!lockOn()) return;
+		reread();
+		if (!lockOn()) {
+			platform.setLockScreen?.(false, false);
+			return;
+		}
 		const delay = record && record !== 'damaged' ? record.delay : 0;
-		if (unlocked && shouldLockAfterHide(delay, hiddenAt, clock.now())) lockNow();
+		if (unlocked && shouldLockAfterHide(delay, hiddenAt, delayStamp())) {
+			unlocked = false;
+			platform.setLockScreen?.(true, true);
+		}
 		hiddenAt = null;
+		clearTimeout(hideTimer);
 		platform.setLockScreen?.(lockOn(), held());
+	}
+
+	function onStorage(e: StorageEvent): void {
+		if (e.key && e.key !== LOCK_KEY && e.key !== LOCK_MARK) return;
+		const wasOn = lockOn();
+		reread();
+		if (!wasOn && lockOn()) {
+			unlocked = false;
+			platform.setLockScreen?.(true, true);
+		}
+		if (wasOn && !lockOn()) {
+			unlocked = true;
+			mustRenew = false;
+			platform.setLockScreen?.(false, false);
+		}
+		if (record && record !== 'damaged' && record.waitRemain > 0) {
+			waitUntil = Math.max(waitUntil, waitNow() + record.waitRemain);
+		}
 	}
 
 	load();
@@ -257,25 +370,34 @@ export function createLockRuntime() {
 		document.addEventListener('visibilitychange', vis);
 		window.addEventListener('pagehide', hide);
 		window.addEventListener('miga-pause', hide);
+		window.addEventListener('storage', onStorage);
 		platform.setLockScreen?.(lockOn(), held());
+		platform.setLockLang?.();
 		return () => {
 			persistRemain();
+			clearTimeout(hideTimer);
 			document.removeEventListener('visibilitychange', vis);
 			window.removeEventListener('pagehide', hide);
 			window.removeEventListener('miga-pause', hide);
+			window.removeEventListener('storage', onStorage);
 			channel?.close();
 		};
 	}
 
 	function bioNeedsCode(): boolean {
 		if (!record || record === 'damaged' || !record.bio) return true;
+		if (!platform.lockBioAvailable?.()) return true;
 		const now = platform.lockBioMark?.() ?? '';
-		return !record.bioMark || (!!now && now !== record.bioMark);
+		return !record.bioMark || now === 'changed' || (!!now && now !== record.bioMark);
+	}
+
+	function bioReady(): boolean {
+		return !!(record && record !== 'damaged' && record.bio && platform.lockBioAvailable?.() && !bioNeedsCode());
 	}
 
 	async function unlockBio(): Promise<boolean> {
-		if (!record || record === 'damaged' || !record.bio) return false;
-		if (bioNeedsCode()) return false;
+		reread();
+		if (!bioReady()) return false;
 		const ok = (await platform.askLockBio?.()) === true;
 		if (!ok) return false;
 		afterUnlock();
@@ -311,6 +433,7 @@ export function createLockRuntime() {
 		unlockWithBackup,
 		unlockBio,
 		bioNeedsCode,
+		bioReady,
 		load,
 		afterUnlock,
 		renew,
@@ -320,4 +443,4 @@ export function createLockRuntime() {
 	};
 }
 
-export { LOCK_KEY, cleanLock };
+export { LOCK_KEY, LOCK_MARK };

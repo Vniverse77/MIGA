@@ -657,7 +657,7 @@
 	}
 	$effect(() => {
 		if (!platform.appHistory) return;
-		(window as unknown as { __migaBack?: () => boolean }).__migaBack = () => (appLock.held ? true : stepBack());
+		(window as unknown as { __migaBack?: () => boolean }).__migaBack = () => (appLock.held ? false : stepBack());
 		return () => {
 			delete (window as unknown as { __migaBack?: () => boolean }).__migaBack;
 		};
@@ -1182,6 +1182,10 @@
 		codeInput = formatLinkCode(code);
 	}
 	function applyInvite(): void {
+		if (appLock.held) {
+			appLock.gate(() => applyInvite());
+			return;
+		}
 		if (!invite || !identity) return;
 		const next = invite;
 		invite = null;
@@ -1292,6 +1296,7 @@
 		});
 		baseTitle = document.title || 'MIGA';
 		const stopLock = appLock.start();
+		let lockWasHeld = appLock.held;
 		const onVisible = () => {
 			visible = pageShown();
 			if (visible) void refreshPermission();
@@ -1301,6 +1306,17 @@
 		};
 		onVisible();
 		document.addEventListener('visibilitychange', onVisible);
+		let lockWasOn = appLock.on;
+		const lockWatch = setInterval(() => {
+			if (appLock.held && !lockWasHeld) dismissConfirm();
+			if (appLock.on && !lockWasOn) {
+				for (const c of contacts) platform.notifier.close('chat-' + c.address);
+				if (gc) for (const g of gc.records) platform.notifier.close('chat-' + g.state.id);
+				platform.notifier.close('requests');
+			}
+			lockWasHeld = appLock.held;
+			lockWasOn = appLock.on;
+		}, 400);
 		window.addEventListener('focus', onWindowFocus);
 		const onReports = (event: StorageEvent) => {
 			if (!event.key || event.key === 'miga.report-pending') {
@@ -1331,6 +1347,7 @@
 			clearInterval(hxTimer);
 			clearTimeout(hxFlashTimer);
 			stopLock();
+			clearInterval(lockWatch);
 		};
 	});
 
@@ -2124,8 +2141,10 @@
 		saveDevices($state.snapshot(devices));
 	}
 
-	async function eraseThisDevice(): Promise<void> {
-		if (needsBackup) {
+	async function eraseThisDevice(fromLock = false): Promise<void> {
+		if (fromLock) {
+			if (!(await ask({ title: t('set_erase'), body: t('q_erase'), confirm: t('erase'), danger: true }))) return;
+		} else if (needsBackup) {
 			// The only copy of the key is on this device: offer the backup before anything is lost.
 			const choice = await askChoice({ title: t('erase_nb_title'), body: `${t('erase_nb_body')}\n\n${t('q_erase')}`, confirm: t('erase_nb_anyway'), alt: t('erase_nb_backup'), danger: true });
 			if (choice === 'alt') backupOpen = true;
@@ -2647,7 +2666,7 @@
 			body: t('req_notify'),
 			onClick: () => {
 				window.focus();
-				view = 'requests';
+				appLock.gate(() => (view = 'requests'));
 			}
 		});
 	}
@@ -3468,6 +3487,11 @@
 
 	/** Called for the file picker, a paste and a drop: shows the files first, `attachFiles` runs on Send. */
 	function previewFiles(files: Iterable<File>): void {
+		if (appLock.held) {
+			const kept = [...files];
+			appLock.gate(() => previewFiles(kept));
+			return;
+		}
 		if (!active || !identity || blocked.includes(active)) return;
 		const all = [...files];
 		const fit = all.filter((f) => f.size <= MAX_ATTACHMENT);
@@ -3732,6 +3756,10 @@
 	}
 
 	function scanned(result: Scanned): void {
+		if (appLock.held) {
+			appLock.gate(() => scanned(result));
+			return;
+		}
 		const kind = scanning;
 		scanning = null;
 		if (result.kind === 'link' && kind === 'link') {
@@ -4444,8 +4472,8 @@
 		platform.notifier.show({
 			...how,
 			tag: 'chat-' + rec.state.id,
-			title: notifyMode === 'generic' ? 'MIGA' : rec.state.name,
-			body: notifyMode === 'generic' ? t('notif_new_message') : mention ? t('g_notif_mention', { name: sender }) : notifyMode === 'full' ? `${sender}: ${text}`.slice(0, 140) : t('notif_new_message'),
+			title: appLock.on || notifyMode === 'generic' ? 'MIGA' : rec.state.name,
+			body: appLock.on || notifyMode === 'generic' ? t('notif_new_message') : mention ? t('g_notif_mention', { name: sender }) : notifyMode === 'full' ? `${sender}: ${text}`.slice(0, 140) : t('notif_new_message'),
 			onClick: () => {
 				window.focus();
 				openChat(rec.state.id);
@@ -5080,7 +5108,6 @@
 					</button>
 					{/if}
 				</form>
-				<input bind:this={fileInput} class="file-input" type="file" multiple accept="image/*,video/mp4,video/webm" tabindex="-1" aria-hidden="true" onchange={(e) => { previewFiles([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ''; }} />
 				{/if}
 {/snippet}
 
@@ -5354,7 +5381,8 @@
 {/snippet}
 
 {#if appLock.held}
-	<LockScreen lock={appLock} onerase={() => eraseThisDevice()} />
+	<LockScreen lock={appLock} onerase={() => eraseThisDevice(true)} />
+	<input bind:this={fileInput} class="file-input" type="file" multiple accept="image/*,video/mp4,video/webm" tabindex="-1" aria-hidden="true" onchange={(e) => { previewFiles([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ''; }} />
 {:else}
 <div class="shell" use:swipeNav={{ rules: navRules, haptic: () => platform.haptic?.(), ondrag: () => (pressEnd(), rowPressEnd()) }} class:desktop={wide} class:sub={view !== 'chat' && !!identity} class:chat-open={active !== null || view !== 'chat'} class:nav-fwd={nav === 'fwd'} class:nav-back={nav === 'back'} class:nav-fade={nav === 'fade'} class:nav-panel={nav === 'panel'}>
 	{#if ready && !identity}
@@ -5424,6 +5452,9 @@
 					{/if}
 				{:else}
 					{@render listSearch()}
+					{#if appLock.on}
+						<button type="button" class="ibtn" data-lock-now title={t('lock_now')} aria-label={t('lock_now')} onclick={() => appLock.lockNow()}><Icon name="lock" /></button>
+					{/if}
 				{/if}
 				{#if !phoneLayout && contacts.length}
 					<button type="button" class="ibtn" title={t('new_conversation')} aria-label={t('new_conversation')} aria-haspopup="menu" aria-expanded={newMenu} data-new onclick={toggleNewMenu}>
@@ -5732,7 +5763,7 @@
 					<section class="card">
 						<h2>{t('set_erase')}</h2>
 						<p class="hint">{t('set_erase_help')}</p>
-						<button type="button" class="danger" onclick={eraseThisDevice}>{t('erase')}</button>
+						<button type="button" class="danger" onclick={() => eraseThisDevice()}>{t('erase')}</button>
 					</section>
 							{/if}
 						</div>

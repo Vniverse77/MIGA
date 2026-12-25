@@ -579,7 +579,8 @@ export async function eraseAll(): Promise<void> {
 		KEY_AUTOBACKUP_SKIP,
 		KEY_STORE,
 		RECENT_EMOJI_KEY,
-		'miga.lock'
+		'miga.lock',
+		'miga.lock-on'
 	]) {
 		localStorage.removeItem(key);
 	}
@@ -587,6 +588,11 @@ export async function eraseAll(): Promise<void> {
 		sessionStorage.removeItem('miga.lock-session');
 	} catch {
 		// nothing stored
+	}
+	try {
+		(window as unknown as { MigaNative?: { clearLockNative?: () => void } }).MigaNative?.clearLockNative?.();
+	} catch {
+		// web
 	}
 }
 

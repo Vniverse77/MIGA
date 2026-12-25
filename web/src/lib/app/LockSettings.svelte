@@ -38,7 +38,7 @@
 		if (r === 'ok') {
 			step = 'idle';
 			notice = t('lock_on_done');
-		} else notice = t(r === 'mismatch' ? 'lock_mismatch' : 'lock_short');
+		} else notice = t(r === 'mismatch' ? 'lock_mismatch' : r === 'store' ? 'lock_store' : 'lock_short');
 	}
 
 	async function saveChange(): Promise<void> {

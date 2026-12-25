@@ -244,6 +244,11 @@ export interface Platform {
 	askLockBio?(): Promise<boolean>;
 	/** Opaque marker of the enrolled biometric set; a change asks for the code once. */
 	lockBioMark?(): string;
+	/** Android: milliseconds since boot, including sleep. */
+	lockElapsed?(): number;
+	/** Clears native lock prefs and the biometric key. */
+	clearLockNative?(): void;
+	setLockLang?(): void;
 }
 
 /** The public relay, used by builds that are not served by a relay themselves. */
