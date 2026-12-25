@@ -850,6 +850,7 @@ const en = {
 	lock_keys: 'Keyboard',
 	page_other_tab: 'MIGA is open in another tab',
 	page_use_here: 'Use it here',
+	page_files_unsent: 'Files that were still sending were not sent. Their captions are saved as drafts.',
 	msg_unknown: 'This version of MIGA cannot show this message. Update MIGA and ask for it again.'
 };
 
@@ -1702,6 +1703,7 @@ const tr: Dictionary = {
 	lock_keys: 'Klavye',
 	page_other_tab: 'MIGA başka bir sekmede açık',
 	page_use_here: 'Burada kullan',
+	page_files_unsent: 'Hâlâ gönderilen dosyalar gönderilmedi. Açıklamaları taslak olarak kaydedildi.',
 	msg_unknown: 'MIGA\'nın bu sürümü bu mesajı gösteremiyor. MIGA\'yı güncelleyin ve mesajı yeniden isteyin.'
 };
 
@@ -2553,6 +2555,7 @@ const tk: Dictionary = {
 	lock_keys: 'Klaviatura',
 	page_other_tab: 'MIGA başga goýmada açyk',
 	page_use_here: 'Şu ýerde ulan',
+	page_files_unsent: 'Heniz iberilýän faýllar iberilmedi. Düşündirişleri draft hökmünde saklandy.',
 	msg_unknown: 'MIGA-nyň bu wersiýasy bu habary görkezip bilenok. MIGA-ny täzeläň we habary täzeden soraň.'
 };
 

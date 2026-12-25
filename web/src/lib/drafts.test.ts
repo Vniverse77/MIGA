@@ -294,6 +294,7 @@ Deno.test('Messenger draft guards: restore different account and cross-tab erase
 			`
 			const { loadDrafts, saveDrafts, saveDraftEntry, setDraft, deleteDraft, DRAFTS_KEY, DRAFT_SAVE_MS, loadIdentity, hasStoredIdentity, bytesToHex, idA, idB, peerA, ls } = deps;
 			let ready = true, pageIdle = false, pageGate = false, erasing = false, replacingAccount = false;
+			const isPageWriter = () => true;
 			let identity = idA;
 			let draftSaveTimer, draftDirtyPeer = null;
 			const ERASE_DISABLE_MS = 2500;
@@ -590,6 +591,7 @@ Deno.test('Recheck A: applyRestored keeps drafts and resets replacingAccount on 
 			`
 			const { loadDrafts, saveDraftEntry, setDraft, deleteDraft, DRAFTS_KEY, hasStoredIdentity, bytesToHex, idA, idB, peerA, ls } = deps;
 			let ready = true, pageIdle = false, pageGate = false, erasing = false, replacingAccount = false, restoreOpen = true;
+			const isPageWriter = () => true;
 			let identity = idA;
 			let draftSaveTimer, draftDirtyPeer = null;
 			let active = peerA, draft = 'keep my old draft', replyTo = null, picked = null, pickedCaption = '';
@@ -657,6 +659,7 @@ Deno.test('Recheck A: applyRestored keeps drafts and resets replacingAccount on 
 			`
 			const { loadDrafts, saveDraftEntry, setDraft, deleteDraft, DRAFTS_KEY, hasStoredIdentity, bytesToHex, idA, idB, peerA, ls } = deps;
 			let ready = true, pageIdle = false, pageGate = false, erasing = false, replacingAccount = false, restoreOpen = true;
+			const isPageWriter = () => true;
 			let identity = idA;
 			let draftSaveTimer, draftDirtyPeer = null;
 			let active = peerA, draft = 'account A private draft', replyTo = null, picked = null, pickedCaption = '';

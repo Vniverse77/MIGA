@@ -227,7 +227,8 @@
 		type Unread,
 		storeReadable,
 		storeState,
-		setPageWriter
+		setPageWriter,
+		isPageWriter
 	} from '../storage';
 	import { createPageLock, type PageLockHandle } from '../page-lock';
 	import { powDay, solvePow, type Pow } from '../pow';
@@ -587,6 +588,8 @@
 	let pageIdle = $state(false);
 	let pageGate = $state(true);
 	let pageLock: PageLockHandle | null = null;
+	let pageUnsent = $state(false);
+	const pageLive = $derived(!appLock.held && !pageIdle && !pageGate);
 	let drafts = $state<DraftMap>({});
 	let draft = $state('');
 	/** Text being edited for an existing message; kept separate from `draft` so editing never overwrites or creates a draft. */
@@ -1635,8 +1638,22 @@
 				if (storeState() === 'failed') reopenTimer = setInterval(reopen, REOPEN_MS);
 			});
 		};
-		const haltPage = () => {
+		let pageWasActive = false;
+		const haltPage = async () => {
+			const hadWork = uploads.length > 0 || !!picked;
+			const reloadIdle = pageWasActive;
+			for (const item of uploads) {
+				if (item.caption?.trim()) drafts = setDraft(drafts, item.peer, item.caption, item.reply ?? null);
+			}
+			if (picked?.peer && pickedCaption.trim()) drafts = setDraft(drafts, picked.peer, pickedCaption, replyTo);
 			flushDraftsNow();
+			cancelUploadsFor();
+			cancelPicked();
+			try {
+				if (active) recorderFor(active)?.cancel?.();
+			} catch {
+				// no recorder
+			}
 			setPageWriter(false);
 			auto.engine.stop();
 			relay?.close();
@@ -1649,12 +1666,26 @@
 			clearInterval(reopenTimer);
 			clearInterval(hxTimer);
 			clearTimeout(ackTimer);
+			await Promise.race([
+				Promise.allSettled([flushWrites(), ...pendingIds.values()]),
+				new Promise((r) => setTimeout(r, 2000))
+			]);
 			ready = false;
 			pageIdle = true;
 			pageGate = false;
+			if (hadWork) {
+				pageUnsent = true;
+				try {
+					sessionStorage.setItem('miga.page-unsent', '1');
+				} catch {
+					// ignore
+				}
+			}
+			if (reloadIdle && !closed) location.reload();
 		};
 		const activatePage = () => {
 			if (closed) return;
+			pageWasActive = true;
 			setPageWriter(true);
 			pageIdle = false;
 			pageGate = false;
@@ -1677,6 +1708,12 @@
 			onActive: activatePage,
 			onIdle: haltPage
 		});
+		try {
+			pageUnsent = sessionStorage.getItem('miga.page-unsent') === '1';
+			sessionStorage.removeItem('miga.page-unsent');
+		} catch {
+			pageUnsent = false;
+		}
 		void pageLock.start();
 		document.addEventListener('visibilitychange', onVisible);
 		window.addEventListener('miga-pause', onPause);
@@ -2599,6 +2636,7 @@
 	}
 
 	async function eraseThisDevice(fromLock = false): Promise<void> {
+		if (!isPageWriter()) return;
 		if (fromLock) {
 			if (!(await ask({ title: t('set_erase'), body: t('q_erase'), confirm: t('erase'), danger: true }))) return;
 		} else if (needsBackup) {
@@ -3096,7 +3134,7 @@
 	$effect(() => {
 		if (platform.target === 'web') setUnreadBadge(unreadTotal);
 		platform.setUnread?.(unreadTotal);
-		document.title = appLock.held ? baseTitle : unreadTotal > 0 ? `(${unreadTotal > 99 ? '99+' : unreadTotal}) ${baseTitle}` : baseTitle;
+		document.title = appLock.held || pageIdle || pageGate ? baseTitle : unreadTotal > 0 ? `(${unreadTotal > 99 ? '99+' : unreadTotal}) ${baseTitle}` : baseTitle;
 	});
 
 	/** The open chat is on screen: its incoming messages are read as they arrive. */
@@ -4557,6 +4595,7 @@
 
 	/** Puts a restored account in place and reloads. What the backup brings is merged into what is here. */
 	async function applyRestored({ secret, content }: Restored): Promise<void> {
+		if (!isPageWriter()) return;
 		const prevSecretHex = identity ? bytesToHex(identity.secret) : '';
 		const different = !!identity && prevSecretHex !== bytesToHex(secret);
 		if (different) {
@@ -6155,6 +6194,7 @@
 {:else if pageIdle}
 	<div class="page-idle" data-page-idle>
 		<p>{t('page_other_tab')}</p>
+		{#if pageUnsent}<p data-page-unsent>{t('page_files_unsent')}</p>{/if}
 		<button type="button" class="primary" data-page-use onclick={() => void pageLock?.takeOver()}>{t('page_use_here')}</button>
 	</div>
 {:else}
@@ -7099,7 +7139,7 @@
 </div>
 {/if}
 
-{#if !appLock.held && ctx}
+{#if pageLive && ctx}
 	<div class="menu ctx" role="menu" use:inView style:left="{ctx.x}px" style:top="{ctx.y}px">
 	{#if gc?.get(ctx.address)}
 		{@const gr = gc.get(ctx.address)}
@@ -7138,7 +7178,7 @@
 	</div>
 {/if}
 
-{#if chatSheet && !appLock.held}
+{#if chatSheet && pageLive}
 	{@const addr = chatSheet}
 	{@const who = contacts.find((c) => c.address === addr)}
 	{@const grp = gc?.get(addr)}
@@ -7153,7 +7193,7 @@
 	/>
 {/if}
 
-{#if msgMenu?.kind === 'sheet' && !appLock.held}
+{#if msgMenu?.kind === 'sheet' && pageLive}
 	{@const target = msgMenu.message}
 	<MessageSheet
 		preview={previewOf(target)}
@@ -7168,7 +7208,7 @@
 			...(target.mine ? [{ icon: 'trash' as const, label: t('delete_msg_all'), danger: true, run: () => void deleteForEveryone(target) }] : [])
 		]}
 	/>
-{:else if msgMenu && !appLock.held}
+{:else if msgMenu && pageLive}
 	{@const target = msgMenu.message}
 	<div
 		class="menu ctx msg-menu"
@@ -7211,7 +7251,7 @@
 	</div>
 {/if}
 
-{#if gMenu?.kind === 'sheet' && !appLock.held}
+{#if gMenu?.kind === 'sheet' && pageLive}
 	{@const target = gMenu.message}
 	<MessageSheet
 		preview={previewOf(target)}
@@ -7226,7 +7266,7 @@
 			...(target.mine ? [{ icon: 'trash' as const, label: t('delete_msg_all'), danger: true, run: () => void groupDeleteAll(target) }] : [])
 		]}
 	/>
-{:else if gMenu && !appLock.held}
+{:else if gMenu && pageLive}
 	{@const target = gMenu.message}
 	<div class="menu ctx msg-menu" role="menu" tabindex="-1" bind:this={gMenuEl} style:left="{gMenu.x}px" style:top="{gMenu.y}px" onkeydown={menuKey}>
 		<button type="button" role="menuitem" onclick={() => startGroupReply(target)}><Icon name="reply" size={16} />{t('reply')}</button>
@@ -7241,7 +7281,7 @@
 	</div>
 {/if}
 
-{#if newMenu && !appLock.held}
+{#if newMenu && pageLive}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="newmenu-backdrop" onclick={() => (newMenu = false)}></div>
 	<div class="menu newmenu" role="menu" data-new-menu>
@@ -7250,7 +7290,7 @@
 	</div>
 {/if}
 
-{#if gCreateOpen && !appLock.held}
+{#if gCreateOpen && pageLive}
 	<GroupCreate
 		contacts={pickableContacts(contacts, blocked).map((c) => ({ address: c.address, name: c.name }))}
 		{avSrc}
@@ -7265,7 +7305,7 @@
 	/>
 {/if}
 
-{#if gSettingsOpen && activeGroup && identity && gc && !appLock.held}
+{#if gSettingsOpen && activeGroup && identity && gc && pageLive}
 	{@const gr = activeGroup}
 	{@const gid = gr.state.id}
 	<GroupSettings
@@ -7299,7 +7339,7 @@
 	/>
 {/if}
 
-{#if infoFor && identity && !appLock.held}
+{#if infoFor && identity && pageLive}
 	{@const address = infoFor}
 	{@const target = profileTarget(address, identity.address, contacts)}
 	{@const who = contacts.find((c) => c.address === address)}
@@ -7335,7 +7375,7 @@
 	/>
 {/if}
 
-{#if reportCtx && identity && !appLock.held}
+{#if reportCtx && identity && pageLive}
 	{@const r = reportCtx}
 	{@const who = contacts.find((c) => c.address === r.target)}
 	<ReportSheet
@@ -7358,20 +7398,20 @@
 	/>
 {/if}
 
-{#if cropBitmap && !appLock.held}
+{#if cropBitmap && pageLive}
 	<PhotoCrop bitmap={cropBitmap} onsave={useCroppedPhoto} oncancel={() => { cropBitmap?.close(); cropBitmap = null; cropTarget = null; }} />
 {/if}
 
-{#if picked && !appLock.held}
+{#if picked && pageLive}
 	<PhotoPreview files={picked.files} bind:caption={pickedCaption} max={MAX_TEXT} error={attError} onsend={(...args) => { const p = picked; const cap = pickedCaption; picked = null; pickedCaption = ''; if (p) void attachFiles(p.peer, args[0], args[1], args[2], cap); }} oncancel={cancelPicked} />
 {/if}
 
-{#if viewer && !appLock.held}
+{#if viewer && pageLive}
 	<Viewer {...viewer} onclose={() => (viewer = null)} />
 {/if}
 
 <ConfirmDialog />
-{#if protectOpen && !appLock.held}
+{#if protectOpen && pageLive}
 	<ProtectAccount
 		{auto}
 		onbusy={(on) => (protectHold = on)}
@@ -7384,13 +7424,13 @@
 		}}
 	/>
 {/if}
-{#if backupOpen && identity && !appLock.held}
+{#if backupOpen && identity && pageLive}
 	<BackupDialog {identity} snapshot={backupSnapshot} last={backupInfo} onsaved={backedUp} onclose={() => (backupOpen = false)} />
 {/if}
-{#if restoreOpen && !appLock.held}
+{#if restoreOpen && pageLive}
 	<RestoreDialog replacing={!!identity} onrestore={applyRestored} onclose={() => (restoreOpen = false)} />
 {/if}
-{#if !appLock.held}<Shortcuts contacts={chatContacts} entries={switcherEntries} {chats} onchat={openChat} onhit={(address, message) => void openHit(address, message)} />{/if}
+{#if pageLive}<Shortcuts contacts={chatContacts} entries={switcherEntries} {chats} onchat={openChat} onhit={(address, message) => void openHit(address, message)} />{/if}
 {#if scanning}
 	<Scanner accept={scanning} held={appLock.held} onresult={scanned} onclose={() => (scanning = null)} />
 {/if}

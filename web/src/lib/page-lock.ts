@@ -6,6 +6,7 @@ export const PAGE_CHANNEL = 'miga-page';
 export const PAGE_LEASE_KEY = 'miga.page';
 export const LEASE_STALE_MS = 4_000;
 export const LEASE_BEAT_MS = 1_000;
+export const TAKE_WAIT_MS = 1_000;
 
 export type Lease = { id: string; at: number };
 
@@ -23,8 +24,8 @@ export type PageLockDeps = {
 	now?: () => number;
 	id?: string;
 	autoTake?: boolean;
-	onActive: () => void;
-	onIdle: () => void;
+	onActive: () => void | Promise<void>;
+	onIdle: () => void | Promise<void>;
 };
 
 export type PageLockHandle = {
@@ -76,12 +77,13 @@ function readLease(storage: Storage | null): Lease | null {
 	}
 }
 
-function writeLease(storage: Storage | null, lease: Lease): void {
-	if (!storage) return;
+function writeLease(storage: Storage | null, lease: Lease): boolean {
+	if (!storage) return false;
 	try {
 		storage.setItem(PAGE_LEASE_KEY, JSON.stringify(lease));
+		return true;
 	} catch {
-		// storage may be full or blocked
+		return false;
 	}
 }
 
@@ -96,8 +98,12 @@ function dropLease(storage: Storage | null, id: string): void {
 	}
 }
 
+function sleep(ms: number): Promise<void> {
+	return new Promise((r) => setTimeout(r, ms));
+}
+
 export function createPageLock(deps: PageLockDeps): PageLockHandle {
-	const locks = deps.locks !== undefined ? deps.locks : defaultLocks();
+	let locks = deps.locks !== undefined ? deps.locks : defaultLocks();
 	const storage = deps.storage !== undefined ? deps.storage : defaultStorage();
 	const now = deps.now ?? (() => Date.now());
 	const id = deps.id ?? randomId();
@@ -110,20 +116,30 @@ export function createPageLock(deps: PageLockDeps): PageLockHandle {
 	let ownedChannel = false;
 	let queued = false;
 	let onStorage: ((ev: StorageEvent) => void) | null = null;
+	let givingUp: Promise<void> | null = null;
+	let yielded = false;
+	let lockFailed = false;
 
 	const becomeActive = () => {
 		if (stopped || holding) return;
 		holding = true;
 		idleTold = false;
-		deps.onActive();
+		void deps.onActive();
 	};
-	const becomeIdle = () => {
+	const becomeIdle = async () => {
 		const was = holding;
 		holding = false;
 		if (was || !idleTold) {
 			idleTold = true;
-			deps.onIdle();
+			await deps.onIdle();
 		}
+	};
+
+	const giveUp = () => {
+		if (!givingUp) givingUp = becomeIdle().finally(() => {
+			givingUp = null;
+		});
+		return givingUp;
 	};
 
 	const listen = (ch: PageChannel) => {
@@ -132,13 +148,16 @@ export function createPageLock(deps: PageLockDeps): PageLockHandle {
 			if (!data || typeof data !== 'object') return;
 			const msg = data as { t?: unknown; id?: unknown };
 			if (msg.t === 'take' && typeof msg.id === 'string' && msg.id !== id && holding) {
-				releaseHold?.();
-				if (!locks) dropLease(storage, id);
-				becomeIdle();
-				if (locks) queueLock();
+				yielded = true;
+				void giveUp().then(() => {
+					releaseHold?.();
+					if (!locks) dropLease(storage, id);
+					channel?.postMessage({ t: 'gone', id });
+					if (locks) queueLock();
+				});
 				return;
 			}
-			if (msg.t === 'gone' && !holding && !stopped && !locks) void tryFallbackClaim();
+			if (msg.t === 'gone' && !holding && !stopped && !locks && !yielded) void tryFallbackClaim();
 		};
 		if (ch.listen) ch.listen(onMsg);
 		else ch.onmessage = onMsg;
@@ -166,13 +185,34 @@ export function createPageLock(deps: PageLockDeps): PageLockHandle {
 		}
 	};
 
+	let abortHold: ((err: Error) => void) | null = null;
 	const holdWithLocks = () =>
-		new Promise<void>((resolve) => {
+		new Promise<void>((resolve, reject) => {
+			abortHold = reject;
 			releaseHold = () => {
 				releaseHold = null;
+				abortHold = null;
 				resolve();
 			};
 		});
+	const onLockAborted = () => {
+		abortHold?.(new Error('AbortError'));
+		abortHold = null;
+	};
+
+	async function fallbackNoLocks(): Promise<void> {
+		locks = null;
+		if (typeof addEventListener === 'function' && !onStorage) {
+			onStorage = (ev) => {
+				if (ev.key && ev.key !== PAGE_LEASE_KEY) return;
+				void tryFallbackClaim();
+			};
+			addEventListener('storage', onStorage);
+		}
+		await tryFallbackClaim();
+		if (!holding && deps.autoTake) await steal();
+		if (!holding) await becomeIdle();
+	}
 
 	async function acquireLocks(): Promise<void> {
 		if (!locks) return;
@@ -180,32 +220,91 @@ export function createPageLock(deps: PageLockDeps): PageLockHandle {
 		const first = new Promise<boolean>((resolve) => {
 			decided = resolve;
 		});
-		void locks.request(PAGE_LOCK, { ifAvailable: true }, async (lock) => {
-			if (!lock) {
+		try {
+			void Promise.resolve(
+				locks.request(PAGE_LOCK, { ifAvailable: true }, async (lock) => {
+					if (!lock) {
+						decided(false);
+						return false;
+					}
+					decided(true);
+					becomeActive();
+					try {
+						await holdWithLocks();
+					} catch {
+						await giveUp();
+					}
+					return true;
+				})
+			).catch(() => {
+				lockFailed = true;
 				decided(false);
-				return false;
-			}
-			decided(true);
-			becomeActive();
-			await holdWithLocks();
-			return true;
-		});
+				onLockAborted();
+			});
+		} catch {
+			decided(false);
+		}
 		if (await first) return;
-		becomeIdle();
-		if (deps.autoTake) await steal();
+		if (lockFailed) {
+			await fallbackNoLocks();
+			return;
+		}
+		if (deps.autoTake) {
+			await steal();
+			for (let i = 0; i < 40 && !holding && !stopped; i++) await sleep(25);
+			if (holding) return;
+		}
+		await becomeIdle();
 		queueLock();
 	}
 
 	function queueLock(): void {
 		if (!locks || stopped || holding || queued) return;
 		queued = true;
-		void locks.request(PAGE_LOCK, async () => {
+		try {
+			void Promise.resolve(
+				locks.request(PAGE_LOCK, async () => {
+					queued = false;
+					if (stopped) return;
+					becomeActive();
+					try {
+						await holdWithLocks();
+					} catch {
+						await giveUp();
+					}
+					if (!stopped && !holding) queueLock();
+				})
+			).catch(() => {
+				queued = false;
+				onLockAborted();
+				void fallbackNoLocks();
+			});
+		} catch {
 			queued = false;
-			if (stopped) return;
-			becomeActive();
-			await holdWithLocks();
-			if (!stopped && !holding) queueLock();
-		});
+			void fallbackNoLocks();
+		}
+	}
+
+	async function stealLock(): Promise<void> {
+		if (!locks || stopped || holding) return;
+		try {
+			void Promise.resolve(
+				locks.request(PAGE_LOCK, { steal: true }, async () => {
+					if (stopped) return;
+					becomeActive();
+					try {
+						await holdWithLocks();
+					} catch {
+						await giveUp();
+					}
+				})
+			).catch(() => {
+				onLockAborted();
+			});
+		} catch {
+			// steal unsupported: stay waiting
+		}
+		for (let i = 0; i < 40 && !holding && !stopped; i++) await sleep(25);
 	}
 
 	function leaseFree(cur: Lease | null): boolean {
@@ -213,22 +312,31 @@ export function createPageLock(deps: PageLockDeps): PageLockHandle {
 	}
 
 	async function tryFallbackClaim(): Promise<void> {
-		if (stopped || locks) return;
+		if (stopped || locks || yielded) return;
 		const cur = readLease(storage);
 		if (!leaseFree(cur) && cur?.id !== id) {
-			becomeIdle();
+			await becomeIdle();
 			return;
 		}
-		writeLease(storage, { id, at: now() });
+		const wrote = writeLease(storage, { id, at: now() });
+		if (!wrote) {
+			becomeActive();
+			return;
+		}
 		const again = readLease(storage);
-		if (again?.id !== id) {
-			becomeIdle();
+		if (again && again.id !== id) {
+			await becomeIdle();
 			return;
 		}
 		becomeActive();
 		if (!beat) {
 			beat = setInterval(() => {
 				if (!holding || stopped) return;
+				const owner = readLease(storage);
+				if (owner && owner.id !== id) {
+					void giveUp();
+					return;
+				}
 				writeLease(storage, { id, at: now() });
 			}, LEASE_BEAT_MS);
 		}
@@ -237,6 +345,11 @@ export function createPageLock(deps: PageLockDeps): PageLockHandle {
 	async function steal(): Promise<void> {
 		channel?.postMessage({ t: 'take', id });
 		if (!locks) {
+			for (let i = 0; i < 20; i++) {
+				const cur = readLease(storage);
+				if (!cur || cur.id === id || now() - cur.at > LEASE_STALE_MS) break;
+				await sleep(50);
+			}
 			writeLease(storage, { id, at: now() });
 			await tryFallbackClaim();
 		}
@@ -245,25 +358,24 @@ export function createPageLock(deps: PageLockDeps): PageLockHandle {
 	return {
 		async start() {
 			stopped = false;
+			yielded = false;
+			lockFailed = false;
 			openChannel();
-			if (locks) await acquireLocks();
-			else {
-				if (typeof addEventListener === 'function') {
-					onStorage = (ev) => {
-						if (ev.key && ev.key !== PAGE_LEASE_KEY) return;
-						void tryFallbackClaim();
-					};
-					addEventListener('storage', onStorage);
+			if (locks) {
+				try {
+					await acquireLocks();
+				} catch {
+					await fallbackNoLocks();
 				}
-				await tryFallbackClaim();
-				if (!holding && deps.autoTake) await steal();
-			}
+			} else await fallbackNoLocks();
 		},
 		async takeOver() {
 			if (stopped || holding) return;
+			yielded = false;
 			await steal();
 			if (locks) {
-				for (let i = 0; i < 40 && !holding && !stopped; i++) await new Promise((r) => setTimeout(r, 25));
+				for (let i = 0; i < 40 && !holding && !stopped; i++) await sleep(25);
+				if (!holding && !stopped) await stealLock();
 			}
 		},
 		stop() {

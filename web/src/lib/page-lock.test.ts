@@ -41,6 +41,7 @@ function fakeLocks() {
 		held = next.name;
 		next.grant({ name: next.name });
 	};
+	let abortHold: (() => void) | null = null;
 	const locks = {
 		request(
 			name: string,
@@ -51,12 +52,16 @@ function fakeLocks() {
 			const cb = typeof optsOrCb === 'function' ? optsOrCb : maybeCb!;
 			return new Promise((resolve, reject) => {
 				const run = async (lock: { name: string } | null) => {
+					if (lock) {
+						abortHold = () => reject(new Error('AbortError'));
+					}
 					try {
 						resolve(await cb(lock as Lock | null));
 					} catch (e) {
 						reject(e);
 					} finally {
 						if (lock) {
+							abortHold = null;
 							held = null;
 							pump();
 						}
@@ -68,6 +73,12 @@ function fakeLocks() {
 						held = name;
 						void run({ name });
 					}
+					return;
+				}
+				if (opts.steal && held) {
+					abortHold?.();
+					held = name;
+					void run({ name });
 					return;
 				}
 				if (!held) {
@@ -223,6 +234,140 @@ Deno.test('fallback lease: only one writer, steal and stale crash', async () => 
 
 Deno.test('PAGE_LOCK name stays distinct from autobackup and app lock', () => {
 	assertEquals(PAGE_LOCK, 'miga.page');
+});
+
+Deno.test('lock is not released until the idle handler finishes writing', async () => {
+	const locks = fakeLocks();
+	const bus = fakeChannel();
+	const channel = {
+		postMessage: (d: unknown) => bus.postMessage(d),
+		close: () => {},
+		listen: (fn: (ev: { data: unknown }) => void) => bus.add(fn)
+	};
+	let idleDone = false;
+	const a = createPageLock({
+		locks,
+		channel,
+		onActive() {},
+		async onIdle() {
+			await new Promise((r) => setTimeout(r, 40));
+			idleDone = true;
+		}
+	});
+	let sawIdleDone = false;
+	const b = createPageLock({
+		locks,
+		channel,
+		onActive() {
+			sawIdleDone = idleDone;
+		},
+		onIdle() {}
+	});
+	await a.start();
+	await b.start();
+	await b.takeOver();
+	assertEquals(sawIdleDone, true, 'new page must start only after the old page finished idle work');
+	a.stop();
+	b.stop();
+});
+
+Deno.test('frozen holder: take over steals the lock after the wait', async () => {
+	const locks = fakeLocks();
+	const bus = fakeChannel();
+	let frozen = true;
+	const channelA = {
+		postMessage: (d: unknown) => bus.postMessage(d),
+		close: () => {},
+		listen: (fn: (ev: { data: unknown }) => void) =>
+			bus.add((ev) => {
+				if (!frozen) fn(ev);
+			})
+	};
+	const channelB = {
+		postMessage: (d: unknown) => bus.postMessage(d),
+		close: () => {},
+		listen: (fn: (ev: { data: unknown }) => void) => bus.add(fn)
+	};
+	const a = createPageLock({ locks, channel: channelA, onActive() {}, onIdle() {} });
+	const b = createPageLock({ locks, channel: channelB, onActive() {}, onIdle() {} });
+	await a.start();
+	await b.start();
+	await b.takeOver();
+	assertEquals(b.active(), true, 'steal must take the lock from a frozen holder');
+	a.stop();
+	b.stop();
+});
+
+Deno.test('refused lock request falls back and start settles', async () => {
+	const bad = { request: () => Promise.reject(new Error('SecurityError')) } as unknown as LockManager;
+	const log: string[] = [];
+	const x = createPageLock({
+		locks: bad,
+		storage: memStorage(),
+		onActive: () => log.push('active'),
+		onIdle: () => log.push('idle')
+	});
+	const result = await Promise.race([
+		x.start().then(() => 'done'),
+		new Promise((r) => setTimeout(() => r('never'), 300))
+	]);
+	assertEquals(result, 'done');
+	assertEquals(x.active(), true);
+	x.stop();
+});
+
+Deno.test('three tabs: the tab that pressed Use it here gets the lock', async () => {
+	const locks = fakeLocks();
+	const bus = fakeChannel();
+	const channel = {
+		postMessage: (d: unknown) => bus.postMessage(d),
+		close: () => {},
+		listen: (fn: (ev: { data: unknown }) => void) => bus.add(fn)
+	};
+	const a = createPageLock({ locks, channel, id: 'A', onActive() {}, onIdle() {} });
+	const b = createPageLock({ locks, channel, id: 'B', onActive() {}, onIdle() {} });
+	const c = createPageLock({ locks, channel, id: 'C', onActive() {}, onIdle() {} });
+	await a.start();
+	await b.start();
+	await c.start();
+	await c.takeOver();
+	await new Promise((r) => setTimeout(r, 30));
+	assertEquals([a.active(), b.active(), c.active()], [false, false, true]);
+	a.stop();
+	b.stop();
+	c.stop();
+});
+
+Deno.test('without Web Locks a refused lease write still becomes active', async () => {
+	const full = {
+		...memStorage(),
+		setItem() {
+			throw new Error('full');
+		}
+	};
+	const y = createPageLock({
+		locks: null,
+		storage: full,
+		onActive() {},
+		onIdle() {}
+	});
+	await y.start();
+	assertEquals(y.active(), true);
+	y.stop();
+});
+
+Deno.test('Messenger hand-over waits for writes, cancels sends, hides dialogs, refuses restore and erase', async () => {
+	const src = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const halt = src.split('const haltPage = ')[1]?.split('const activatePage')[0] ?? '';
+	assert(halt.includes('flushWrites'), 'halt must wait for queued writes');
+	assert(halt.includes('cancelUploadsFor'), 'halt must cancel uploads and voice sends');
+	assert(halt.includes('location.reload'), 'old page must reload into the idle screen');
+	assert(src.includes('pageLive') || src.includes('!pageIdle && !pageGate'), 'dialogs must hide while idle');
+	assert(!/\{#if restoreOpen && !appLock.held\}/.test(src), 'restore dialog must not stay open while idle');
+	const restore = src.split('async function applyRestored')[1]?.split('function ')[0] ?? '';
+	assert(restore.includes('isPageWriter'), 'restore must refuse when this page is not the writer');
+	const erase = src.split('async function eraseThisDevice')[1]?.split('async function ')[0] ?? '';
+	assert(erase.includes('isPageWriter'), 'erase must refuse when this page is not the writer');
 });
 
 export type { PageLockHandle };

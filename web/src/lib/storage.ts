@@ -706,7 +706,8 @@ export async function eraseAll(): Promise<void> {
 		'miga.lock-on',
 		'miga.lock-wait',
 		'miga.lock-session',
-		'miga.page'
+		'miga.page',
+		'miga.page-unsent'
 	];
 	for (const store of [
 		typeof localStorage !== 'undefined' ? localStorage : null,
