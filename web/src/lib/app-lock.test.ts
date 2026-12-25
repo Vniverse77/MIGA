@@ -1,0 +1,143 @@
+// App lock (0.10.21): hash, wait, clock, damaged setting, backup passphrase check.
+import { assert, assertEquals, assertNotEquals } from 'jsr:@std/assert@1';
+import { DEFAULT_KDF, deriveKey } from './backup.ts';
+import { bytesToHex, randomBytes } from '@noble/hashes/utils';
+import {
+	FAILS_BEFORE_WAIT,
+	LOCK_KEY,
+	WAIT_START_MS,
+	backupKeyMatches,
+	cleanLock,
+	codeProblem,
+	codesMatch,
+	genericNotify,
+	lockHidesContent,
+	makeRecord,
+	persistWait,
+	readLock,
+	shouldLockAfterHide,
+	tryCode,
+	viewOf,
+	waitAfter,
+	writeLock,
+	type Store
+} from './app-lock.ts';
+
+const FAST = { logN: 12, r: 8, p: 1 };
+
+function mem(): Store & { data: Map<string, string> } {
+	const data = new Map<string, string>();
+	return {
+		data,
+		get: (k) => data.get(k) ?? null,
+		set: (k, v) => void data.set(k, v),
+		remove: (k) => void data.delete(k)
+	};
+}
+
+Deno.test('code rules: 6 digits or a longer text', () => {
+	assertEquals(codeProblem('12345'), 'short');
+	assertEquals(codeProblem('123456'), null);
+	assertEquals(codeProblem('abcdef'), 'short');
+	assertEquals(codeProblem('abcdefg'), null);
+	assert(codesMatch('123456', '123456'));
+	assert(!codesMatch('123456', '1234567'));
+});
+
+Deno.test('hash is salted and never stores the code', async () => {
+	const a = await makeRecord('123456', { kdf: FAST });
+	const b = await makeRecord('123456', { kdf: FAST });
+	assertEquals(a.hash.length, 64);
+	assertNotEquals(a.salt, b.salt);
+	assertNotEquals(a.hash, b.hash);
+	assertEquals(JSON.stringify(a).includes('123456'), false);
+	const store = mem();
+	writeLock(store, a);
+	assertEquals(store.get(LOCK_KEY)?.includes('123456'), false);
+});
+
+Deno.test('wrong codes grow a wait after five, and a correct code clears it', async () => {
+	let rec = await makeRecord('123456', { kdf: FAST });
+	for (let i = 1; i < FAILS_BEFORE_WAIT; i++) {
+		const miss = await tryCode(rec, '000000', 0);
+		assertEquals(miss.ok, false);
+		if (!miss.ok) rec = miss.record;
+		assertEquals(rec.waitRemain, 0);
+	}
+	const fifth = await tryCode(rec, '000000', 0);
+	assertEquals(fifth.ok, false);
+	if (!fifth.ok) {
+		assertEquals(fifth.reason, 'wrong');
+		assertEquals(fifth.waitRemain, WAIT_START_MS);
+		rec = fifth.record;
+	}
+	const blocked = await tryCode(rec, '123456', rec.waitRemain);
+	assertEquals(blocked.ok, false);
+	if (!blocked.ok) assertEquals(blocked.reason, 'wait');
+	const opened = await tryCode({ ...rec, waitRemain: 0 }, '123456', 0);
+	assertEquals(opened.ok, true);
+	if (opened.ok) assertEquals(opened.record.fails, 0);
+});
+
+Deno.test('wait survives a restart: remaining time is stored, not a wall clock', async () => {
+	let rec = await makeRecord('654321', { kdf: FAST });
+	rec = { ...rec, fails: 5, waitRemain: WAIT_START_MS };
+	const store = mem();
+	writeLock(store, persistWait(rec, 12_000));
+	const loaded = readLock(store);
+	assert(loaded && loaded !== 'damaged');
+	if (loaded && loaded !== 'damaged') {
+		assertEquals(loaded.waitRemain, 12_000);
+		assertEquals(viewOf(loaded).state, 'wait');
+	}
+});
+
+Deno.test('damaged or missing lock: missing is off, damaged is not silently open', () => {
+	assertEquals(viewOf(cleanLock(null)).state, 'off');
+	assertEquals(viewOf(cleanLock('')).state, 'off');
+	assertEquals(viewOf(cleanLock('{')).state, 'damaged');
+	assertEquals(viewOf(cleanLock({ v: 1, on: true })).state, 'damaged');
+	assertEquals(lockHidesContent(viewOf(cleanLock('{')), false), true);
+	assertEquals(lockHidesContent({ state: 'off' }, false), false);
+});
+
+Deno.test('delay uses a monotonic clock: moving wall time does not matter', () => {
+	assertEquals(shouldLockAfterHide(0, 100, 100), true);
+	assertEquals(shouldLockAfterHide(60_000, 1_000, 30_000), false);
+	assertEquals(shouldLockAfterHide(60_000, 1_000, 61_000), true);
+	assertEquals(shouldLockAfterHide(60_000, null, 999_999), false);
+});
+
+Deno.test('waitAfter grows and caps', () => {
+	assertEquals(waitAfter(4), 0);
+	assertEquals(waitAfter(5), WAIT_START_MS);
+	assertEquals(waitAfter(6), WAIT_START_MS * 2);
+	assert(waitAfter(20) <= 15 * 60_000);
+});
+
+Deno.test('backup passphrase matches the stored automatic-backup key', async () => {
+	const salt = randomBytes(16);
+	const key = await deriveKey('correct horse battery', salt, FAST);
+	const config = { key: bytesToHex(key), salt: bytesToHex(salt), ...FAST };
+	assertEquals(await backupKeyMatches('correct horse battery', config), true);
+	assertEquals(await backupKeyMatches('wrong passphrase!!', config), false);
+	key.fill(0);
+});
+
+Deno.test('notifications stay generic while the lock is on', () => {
+	assertEquals(genericNotify(true), true);
+	assertEquals(genericNotify(false), false);
+});
+
+Deno.test('DEFAULT_KDF is the backup KDF already used by MIGA', () => {
+	assertEquals(DEFAULT_KDF.logN, 16);
+});
+
+Deno.test('eraseAll removes the lock key', async () => {
+	const { eraseAll } = await import('./storage.ts');
+	localStorage.setItem(LOCK_KEY, '{"v":1}');
+	sessionStorage.setItem('miga.lock-session', '1');
+	await eraseAll();
+	assertEquals(localStorage.getItem(LOCK_KEY), null);
+	assertEquals(sessionStorage.getItem('miga.lock-session'), null);
+});

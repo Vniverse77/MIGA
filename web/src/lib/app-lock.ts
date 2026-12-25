@@ -1,0 +1,249 @@
+// App lock (0.10.21): a screen gate on this device. It does not encrypt stored keys.
+// Pure functions: storage, clock and KDF are injected so unit tests need no browser.
+import { DEFAULT_KDF, MIN_LOG_N, MAX_KDF, deriveKey, type Kdf } from './backup.ts';
+import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils';
+
+export const LOCK_KEY = 'miga.lock';
+export const MIN_DIGITS = 6;
+export const MIN_TEXT = 7;
+export const FAILS_BEFORE_WAIT = 5;
+export const WAIT_START_MS = 30_000;
+export const WAIT_CAP_MS = 15 * 60_000;
+export const DELAYS = [0, 60_000, 5 * 60_000, 15 * 60_000] as const;
+export type LockDelay = (typeof DELAYS)[number];
+
+const SALT = 16;
+const HASH = 32;
+const hexOf = (n: number) => new RegExp(`^[0-9a-f]{${n * 2}}$`);
+
+export type LockRecord = {
+	v: 1;
+	on: true;
+	salt: string;
+	hash: string;
+	logN: number;
+	r: number;
+	p: number;
+	delay: LockDelay;
+	bio: boolean;
+	/** Marker of the enrolled biometric set when bio was turned on. Empty when bio is off. */
+	bioMark: string;
+	fails: number;
+	/** Remaining wait in ms, saved with a monotonic stamp so a restart cannot skip it. */
+	waitRemain: number;
+};
+
+export type LockView =
+	| { state: 'off' }
+	| { state: 'damaged' }
+	| { state: 'locked'; delay: LockDelay; bio: boolean; bioMark: string; fails: number; waitRemain: number }
+	| { state: 'wait'; delay: LockDelay; bio: boolean; bioMark: string; fails: number; waitRemain: number };
+
+export type Clock = { now: () => number };
+
+export const monoClock = (): Clock => ({
+	now: () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
+});
+
+export function codeProblem(code: string): 'short' | null {
+	if (typeof code !== 'string') return 'short';
+	const trimmed = code.normalize('NFKC');
+	if (/^[0-9]+$/.test(trimmed)) return trimmed.length >= MIN_DIGITS ? null : 'short';
+	return trimmed.length >= MIN_TEXT ? null : 'short';
+}
+
+export function codesMatch(a: string, b: string): boolean {
+	return a.normalize('NFKC') === b.normalize('NFKC') && codeProblem(a) === null;
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+	if (a.length !== b.length) return false;
+	let d = 0;
+	for (let i = 0; i < a.length; i++) d |= a[i]! ^ b[i]!;
+	return d === 0;
+}
+
+function asDelay(v: unknown): LockDelay | null {
+	return DELAYS.includes(v as LockDelay) ? (v as LockDelay) : null;
+}
+
+function asKdf(s: Partial<LockRecord>): Kdf | null {
+	const num = (v: unknown, lo: number, hi: number) =>
+		typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi ? v : null;
+	const logN = num(s.logN, MIN_LOG_N, MAX_KDF.logN);
+	const r = num(s.r, 1, MAX_KDF.r);
+	const p = num(s.p, 1, MAX_KDF.p);
+	if (logN === null || r === null || p === null) return null;
+	return { logN, r, p };
+}
+
+/** Untrusted storage. Null means missing. `'damaged'` means present but unusable. */
+export function cleanLock(raw: unknown): LockRecord | 'damaged' | null {
+	if (raw == null || raw === '') return null;
+	let value: unknown = raw;
+	if (typeof raw === 'string') {
+		try {
+			value = JSON.parse(raw);
+		} catch {
+			return 'damaged';
+		}
+	}
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return 'damaged';
+	const s = value as Partial<LockRecord>;
+	if (s.v !== 1) return 'damaged';
+	if (s.on !== true) return 'damaged';
+	if (typeof s.salt !== 'string' || !hexOf(SALT).test(s.salt)) return 'damaged';
+	if (typeof s.hash !== 'string' || !hexOf(HASH).test(s.hash)) return 'damaged';
+	const kdf = asKdf(s);
+	if (!kdf) return 'damaged';
+	const delay = asDelay(s.delay);
+	if (delay === null) return 'damaged';
+	const fails = typeof s.fails === 'number' && Number.isInteger(s.fails) && s.fails >= 0 && s.fails <= 10_000 ? s.fails : null;
+	if (fails === null) return 'damaged';
+	const waitRemain =
+		typeof s.waitRemain === 'number' && Number.isFinite(s.waitRemain) && s.waitRemain >= 0 && s.waitRemain <= WAIT_CAP_MS
+			? Math.floor(s.waitRemain)
+			: null;
+	if (waitRemain === null) return 'damaged';
+	const bio = s.bio === true;
+	const bioMark = typeof s.bioMark === 'string' && s.bioMark.length <= 128 ? s.bioMark : '';
+	return {
+		v: 1,
+		on: true,
+		salt: s.salt,
+		hash: s.hash,
+		logN: kdf.logN,
+		r: kdf.r,
+		p: kdf.p,
+		delay,
+		bio,
+		bioMark: bio ? bioMark : '',
+		fails,
+		waitRemain
+	};
+}
+
+export function viewOf(cleaned: LockRecord | 'damaged' | null): LockView {
+	if (cleaned === null) return { state: 'off' };
+	if (cleaned === 'damaged') return { state: 'damaged' };
+	const base = {
+		delay: cleaned.delay,
+		bio: cleaned.bio,
+		bioMark: cleaned.bioMark,
+		fails: cleaned.fails,
+		waitRemain: cleaned.waitRemain
+	};
+	return cleaned.waitRemain > 0 ? { state: 'wait', ...base } : { state: 'locked', ...base };
+}
+
+export function waitAfter(fails: number): number {
+	if (fails < FAILS_BEFORE_WAIT) return 0;
+	const extra = fails - FAILS_BEFORE_WAIT;
+	return Math.min(WAIT_CAP_MS, WAIT_START_MS * 2 ** extra);
+}
+
+export async function hashCode(code: string, salt: Uint8Array, kdf: Kdf = DEFAULT_KDF): Promise<Uint8Array> {
+	return deriveKey(code.normalize('NFKC'), salt, kdf);
+}
+
+export async function makeRecord(
+	code: string,
+	opts: { delay?: LockDelay; bio?: boolean; bioMark?: string; kdf?: Kdf } = {}
+): Promise<LockRecord> {
+	if (codeProblem(code)) throw new Error('short');
+	const kdf = opts.kdf ?? DEFAULT_KDF;
+	const salt = randomBytes(SALT);
+	const hash = await hashCode(code, salt, kdf);
+	return {
+		v: 1,
+		on: true,
+		salt: bytesToHex(salt),
+		hash: bytesToHex(hash),
+		logN: kdf.logN,
+		r: kdf.r,
+		p: kdf.p,
+		delay: opts.delay ?? 0,
+		bio: !!opts.bio,
+		bioMark: opts.bio ? (opts.bioMark ?? '') : '',
+		fails: 0,
+		waitRemain: 0
+	};
+}
+
+export async function codeMatches(record: LockRecord, code: string): Promise<boolean> {
+	const hash = await hashCode(code, hexToBytes(record.salt), { logN: record.logN, r: record.r, p: record.p });
+	try {
+		return sameBytes(hash, hexToBytes(record.hash));
+	} finally {
+		hash.fill(0);
+	}
+}
+
+export type Attempt =
+	| { ok: true; record: LockRecord }
+	| { ok: false; reason: 'wait' | 'wrong' | 'short'; record: LockRecord; waitRemain: number };
+
+export async function tryCode(record: LockRecord, code: string, remainNow: number): Promise<Attempt> {
+	if (remainNow > 0) return { ok: false, reason: 'wait', record, waitRemain: remainNow };
+	if (codeProblem(code)) return { ok: false, reason: 'short', record, waitRemain: 0 };
+	if (await codeMatches(record, code)) {
+		return { ok: true, record: { ...record, fails: 0, waitRemain: 0 } };
+	}
+	const fails = record.fails + 1;
+	const waitRemain = waitAfter(fails);
+	return { ok: false, reason: 'wrong', record: { ...record, fails, waitRemain }, waitRemain };
+}
+
+/** True when the person left long enough ago that the delay has passed. `hiddenAt` is monotonic. */
+export function shouldLockAfterHide(delay: LockDelay, hiddenAt: number | null, now: number): boolean {
+	if (hiddenAt === null) return false;
+	if (delay === 0) return now >= hiddenAt;
+	return now - hiddenAt >= delay;
+}
+
+export function persistWait(record: LockRecord, remainNow: number): LockRecord {
+	return { ...record, waitRemain: Math.max(0, Math.min(WAIT_CAP_MS, Math.floor(remainNow))) };
+}
+
+export type Store = {
+	get(key: string): string | null;
+	set(key: string, value: string): void;
+	remove(key: string): void;
+};
+
+export function readLock(store: Store): LockRecord | 'damaged' | null {
+	try {
+		return cleanLock(store.get(LOCK_KEY));
+	} catch {
+		return 'damaged';
+	}
+}
+
+export function writeLock(store: Store, record: LockRecord | null): void {
+	if (!record) store.remove(LOCK_KEY);
+	else store.set(LOCK_KEY, JSON.stringify(record));
+}
+
+/** Backup passphrase check against the automatic-backup key already on this device. */
+export async function backupKeyMatches(
+	passphrase: string,
+	config: { key: string; salt: string; logN: number; r: number; p: number }
+): Promise<boolean> {
+	if (typeof passphrase !== 'string' || passphrase.length < 1) return false;
+	const key = await deriveKey(passphrase, hexToBytes(config.salt), { logN: config.logN, r: config.r, p: config.p });
+	try {
+		return sameBytes(key, hexToBytes(config.key));
+	} finally {
+		key.fill(0);
+	}
+}
+
+export function lockHidesContent(view: LockView, unlocked: boolean): boolean {
+	if (view.state === 'off') return false;
+	if (view.state === 'damaged') return true;
+	return !unlocked;
+}
+
+export function genericNotify(lockOn: boolean): boolean {
+	return lockOn;
+}
