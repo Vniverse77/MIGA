@@ -2804,7 +2804,10 @@
 	function lookAgain(): void {
 		const step = away.back(belowCount, !farFromBottom);
 		if (step === 'end') jumpToLatest();
-		if (step !== 'line') return;
+		if (step === 'line') openAgain();
+	}
+	/** Opens the chat on screen once more, at its unread line. */
+	function openAgain(): void {
 		// Drawn here, outside an effect, so the line is in the page before it is scrolled to.
 		drawFromLine();
 		pinnedChatKey = '';
@@ -4955,7 +4958,11 @@
 		setTimeout(async () => {
 			const target = await bubbleOf(key);
 			suppressAutoScroll = false;
-			if (openKey !== address) return;
+			if (openKey !== address) {
+				// Another chat was opened meanwhile: it still has to be opened the normal way.
+				if (openKey) openAgain();
+				return;
+			}
 			positioned = true;
 			if (!target) return;
 			target.scrollIntoView({ block: 'center' });
