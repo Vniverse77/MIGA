@@ -719,6 +719,18 @@ Deno.test('sameLock treats two copies of the same record as unchanged', async ()
 	assert(sameLock('damaged', 'damaged'));
 });
 
+Deno.test('wait tracker reset forgets the previous round so a new lock can store its wait', () => {
+	const clock = fakeClock();
+	const tab = createWaitTracker(clock.now);
+	tab.load({ fails: 0, waitRemain: 0, round: 4 });
+	tab.reset();
+	tab.begin(5, WAIT_START_MS);
+	clock.advance(5000);
+	const later = tab.dueWrite({ fails: 5, waitRemain: WAIT_START_MS, round: 0 });
+	assertNotEquals(later, null);
+	assert((later ?? 0) < WAIT_START_MS - 2000);
+});
+
 Deno.test('eraseAll removes the lock key', async () => {
 	const { eraseAll } = await import('./storage.ts');
 	localStorage.setItem(LOCK_KEY, '{"v":1}');

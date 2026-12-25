@@ -312,6 +312,7 @@ export function createWaitTracker(now: () => number) {
 
 	function reset(): void {
 		knownFails = 0;
+		knownRound = 0;
 		until = 0;
 		started = true;
 	}

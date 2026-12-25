@@ -399,11 +399,11 @@ export function createLockRuntime() {
 				return 'ok';
 			}
 			if (result.reason === 'wait') {
-				wait.begin(result.record.fails, result.waitRemain);
+				wait.begin(result.record.fails, result.waitRemain, result.record.round);
 				return 'wait';
 			}
 			if (result.reason === 'short') return 'short';
-			if (result.waitRemain > 0) wait.begin(result.record.fails, result.waitRemain);
+			if (result.waitRemain > 0) wait.begin(result.record.fails, result.waitRemain, result.record.round);
 			return 'wrong';
 		});
 	}
@@ -450,7 +450,7 @@ export function createLockRuntime() {
 			if (!check.ok) {
 				if (!save(check.record)) return 'store';
 				await commitCopy(JSON.stringify(check.record));
-				if (check.waitRemain > 0) wait.begin(check.record.fails, check.waitRemain);
+				if (check.waitRemain > 0) wait.begin(check.record.fails, check.waitRemain, check.record.round);
 				return check.reason === 'wait' ? 'wait' : check.reason === 'short' ? 'short' : 'wrong';
 			}
 			if (codeProblem(next)) return 'short';
@@ -482,7 +482,7 @@ export function createLockRuntime() {
 			const check = await tryCode(record, code, remain());
 			if (!check.ok) {
 				if (!save(check.record)) return 'store';
-				if (check.waitRemain > 0) wait.begin(check.record.fails, check.waitRemain);
+				if (check.waitRemain > 0) wait.begin(check.record.fails, check.waitRemain, check.record.round);
 				return check.reason === 'wait' ? 'wait' : check.reason === 'short' ? 'short' : 'wrong';
 			}
 			const prev = record;
@@ -529,14 +529,14 @@ export function createLockRuntime() {
 			const fails = d.fails + 1;
 			const waitRemain = waitAfter(fails);
 			if (!writeWaitChecked(store, { fails, waitRemain, round: d.round })) storeFailed = true;
-			if (waitRemain > 0) wait.begin(fails, waitRemain);
+			if (waitRemain > 0) wait.begin(fails, waitRemain, d.round);
 			return;
 		}
 		const fails = record.fails + 1;
 		const waitRemain = waitAfter(fails);
 		if (!save({ ...record, fails, waitRemain })) storeFailed = true;
 		else await commitCopy(JSON.stringify({ ...record, fails, waitRemain }));
-		if (waitRemain > 0) wait.begin(fails, waitRemain);
+		if (waitRemain > 0) wait.begin(fails, waitRemain, record.round);
 	}
 
 	async function unlockWithBackup(passphrase: string, file?: Uint8Array | null): Promise<'ok' | 'wrong' | 'wait'> {
