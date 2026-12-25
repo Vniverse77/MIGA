@@ -30,6 +30,9 @@ import {
 	cleanDamagedWait,
 	delayElapsed,
 	createWaitTracker,
+	hideStamp,
+	keepHideStamp,
+	backgroundWake,
 	type HideStamp,
 	type Store,
 	type WaitSnap
@@ -118,6 +121,27 @@ Deno.test('delay uses a monotonic clock: moving wall time does not matter', () =
 	assertEquals(shouldLockAfterHide(60_000, { delay: 1_000, wall: 1_000 }, { delay: 30_000, wall: 30_000 }), false);
 	assertEquals(shouldLockAfterHide(60_000, { delay: 1_000, wall: 1_000 }, { delay: 61_000, wall: 61_000 }), true);
 	assertEquals(shouldLockAfterHide(60_000, null, { delay: 999_999, wall: 999_999 }), false);
+});
+
+Deno.test('leave delay uses separate monotonic and wall deltas', () => {
+	const hidden = hideStamp(1_000, 1_700_000_000_000);
+	const later = hideStamp(62_000, 1_700_000_000_050);
+	assertEquals(later.delay, 62_000);
+	assertEquals(shouldLockAfterHide(60_000, hidden, later), true);
+	assertEquals(shouldLockAfterHide(60_000, hidden, hideStamp(30_000, 1_700_000_000_050)), false);
+});
+
+Deno.test('repeated hide keeps the first leave stamp', () => {
+	const first = hideStamp(1_000, 10_000);
+	const again = hideStamp(20_000, 29_000);
+	assertEquals(keepHideStamp(first, again), first);
+	assertEquals(keepHideStamp(null, again), again);
+});
+
+Deno.test('synthetic visible while Android is in background is not a real return', () => {
+	assertEquals(backgroundWake('visible', true), true);
+	assertEquals(backgroundWake('visible', false), false);
+	assertEquals(backgroundWake('hidden', true), false);
 });
 
 Deno.test('sleeping phone: wall clock or native elapsed can pass the delay when monotonic stands still', () => {

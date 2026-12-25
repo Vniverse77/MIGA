@@ -57,6 +57,22 @@ export function delayElapsed(hidden: HideStamp, now: HideStamp): number {
 	return Math.max(0, now.delay - hidden.delay, now.wall - hidden.wall);
 }
 
+/** Leave-delay stamp: monotonic (or Android elapsed) and wall stay separate. */
+export function hideStamp(mono: number, wall: number, native?: number): HideStamp {
+	const delay = typeof native === 'number' && Number.isFinite(native) ? native : mono;
+	return { delay, wall };
+}
+
+/** A second hide must not restart the leave delay. */
+export function keepHideStamp(current: HideStamp | null, next: HideStamp): HideStamp {
+	return current ?? next;
+}
+
+/** Android may mark the page visible while the app is still in the background. */
+export function backgroundWake(visibility: string, backgroundFlag: boolean): boolean {
+	return visibility === 'visible' && backgroundFlag;
+}
+
 export function codeProblem(code: string): 'short' | null {
 	if (typeof code !== 'string') return 'short';
 	const trimmed = code.normalize('NFKC');
