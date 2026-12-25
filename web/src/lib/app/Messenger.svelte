@@ -6626,8 +6626,8 @@
 	<RestoreDialog replacing={!!identity} onrestore={applyRestored} onclose={() => (restoreOpen = false)} />
 {/if}
 {#if !appLock.held}<Shortcuts contacts={chatContacts} {chats} onchat={openChat} onhit={(address, message) => void openHit(address, message)} />{/if}
-{#if scanning && !appLock.held}
-	<Scanner accept={scanning} onresult={scanned} onclose={() => (scanning = null)} />
+{#if scanning}
+	<Scanner accept={scanning} held={appLock.held} onresult={scanned} onclose={() => (scanning = null)} />
 {/if}
 
 <svelte:window

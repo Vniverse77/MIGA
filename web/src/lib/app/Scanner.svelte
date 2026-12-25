@@ -5,14 +5,17 @@
 
 	let {
 		accept,
+		held = false,
 		onresult,
 		onclose
-	}: { accept: 'link' | 'to' | 'verify' | 'recovery'; onresult: (scanned: Scanned) => void; onclose: () => void } = $props();
+	}: { accept: 'link' | 'to' | 'verify' | 'recovery'; held?: boolean; onresult: (scanned: Scanned) => void; onclose: () => void } = $props();
 
 	let video = $state<HTMLVideoElement | null>(null);
+	let fileInput = $state<HTMLInputElement | null>(null);
 	let closeButton = $state<HTMLButtonElement | null>(null);
 	let notice = $state('');
 	let camera = $state(false);
+	let parked = $state<Scanned | null>(null);
 
 	let stream: MediaStream | null = null;
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -34,6 +37,10 @@
 			return false;
 		}
 		stop();
+		if (held) {
+			parked = scanned;
+			return true;
+		}
 		onresult(scanned);
 		return true;
 	}
@@ -133,10 +140,28 @@
 		void startCamera();
 		return stop;
 	});
+
+	$effect(() => {
+		if (held) {
+			stop();
+			return;
+		}
+		stopped = false;
+		if (parked) {
+			const next = parked;
+			parked = null;
+			onresult(next);
+			return;
+		}
+		if (!camera) void startCamera();
+	});
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && close()} />
+<svelte:window onkeydown={(e) => e.key === 'Escape' && !held && close()} />
 
+<input bind:this={fileInput} class="scan-file" class:held type="file" accept="image/*" onchange={fromFile} />
+
+{#if !held}
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="backdrop" onclick={(e) => e.target === e.currentTarget && close()}>
 	<div class="panel" role="dialog" aria-modal="true" aria-labelledby="scan-title">
@@ -147,13 +172,11 @@
 			<video bind:this={video} playsinline muted></video>
 		{/if}
 		{#if notice}<p class="notice" role="status">{notice}</p>{/if}
-		<label class="file">
-			<span>{t('scan_file')}</span>
-			<input type="file" accept="image/*" onchange={fromFile} />
-		</label>
+		<button type="button" class="file" onclick={() => fileInput?.click()}>{t('scan_file')}</button>
 		<button type="button" bind:this={closeButton} onclick={close}>{t('cancel')}</button>
 	</div>
 </div>
+{/if}
 
 <style>
 	.backdrop {
@@ -215,18 +238,6 @@
 	}
 	.file {
 		display: grid;
-	}
-	/* The real input stays in the page (and keyboard-reachable) but looks like the other buttons. */
-	.file input {
-		grid-area: 1 / 1;
-		width: 100%;
-		height: 100%;
-		opacity: 0;
-		cursor: pointer;
-	}
-	.file span {
-		grid-area: 1 / 1;
-		display: grid;
 		place-items: center;
 		min-height: 2.5rem;
 		padding: 0 0.9rem;
@@ -234,9 +245,14 @@
 		border-radius: var(--radius);
 		color: var(--text);
 		text-align: center;
-		pointer-events: none;
+		background: transparent;
+		cursor: pointer;
 	}
-	.file:focus-within span {
-		border-color: var(--accent);
+	.scan-file {
+		position: fixed;
+		width: 1px;
+		height: 1px;
+		opacity: 0;
+		pointer-events: none;
 	}
 </style>
