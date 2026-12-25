@@ -694,3 +694,32 @@ Deno.test('found file that is not writable or lost its grant takes the copy rout
 	assert.notEqual(copyRef2, 'tree:gone.miga');
 	assert.equal(same(e.file(copyRef2), made2.bytes), true);
 });
+
+Deno.test('restore without content keeps an existing hold and leaves the backup file untouched', async () => {
+	const messengerSrc = Deno.readTextFileSync(new URL('./app/Messenger.svelte', import.meta.url));
+	assert.ok(messengerSrc.includes('if (content && auto.engine.config) await auto.engine.restored();'));
+
+	ls.clear();
+	const d = device();
+	d.boot();
+	assert.equal(await d.auto.setup(PASS, true), true);
+	const ref = d.auto.config!.ref;
+	const before = d.file(ref)!.slice();
+	d.data = snap(0, 0);
+	d.store = 'lost';
+	d.boot();
+	await d.advance(1000);
+	assert.equal(d.auto.status().missing, true);
+	assert.equal(loadAutoBackup()?.hold, true);
+
+	// Restore by recovery code or raw key brings no content: applyRestored skips restored() and reloads.
+	const content: BackupContent | undefined = undefined;
+	if (content && d.auto.config) await d.auto.restored();
+	d.boot();
+	d.auto.touch('data', 0);
+	await d.advance(60_000);
+	assert.equal(await d.auto.run(true), false);
+	assert.equal(d.auto.status().missing, true);
+	assert.equal(loadAutoBackup()?.hold, true);
+	assert.equal(same(d.file(ref), before), true);
+});
