@@ -533,6 +533,7 @@ Deno.test('Findings 11 & 12: failed text is preserved (read-only group, editing,
 				return undefined;
 			};
 			const deleteRemote = async () => {}, saveMedia = async () => {}, randomId = () => 'm1', persist = () => {}, pumpMessages = () => {};
+			const sentHere = (peer) => { if (peer !== peerA) throw new Error('wrong send destination'); };
 			${fns}
 
 			await sendMessage({ preventDefault() {} });
@@ -777,6 +778,7 @@ Deno.test('Recheck B: preview upload keeps stored draft on flush/switchChat, ign
 			const groupSend = () => {}, saveEdit = () => {}, textFits = () => true, showNotice = () => {}, t = (k) => k;
 			const sendEpochOf = () => 0, clearDraftPreview = () => {}, clearNotice = () => {}, liveUpdate = () => {};
 			const deleteRemote = async () => {}, saveMedia = async () => {}, randomId = () => 'm1', persist = () => {}, pumpMessages = () => {};
+			const sentHere = (peer) => { if (peer !== peerA) throw new Error('wrong send destination'); };
 			let snapshot = null;
 			const previewFor = async () => {
 				${duringPreview}

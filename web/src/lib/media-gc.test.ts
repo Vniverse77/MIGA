@@ -457,15 +457,18 @@ Deno.test('Findings 8 & 9: groupDeliver succeeds if reloadTimeline throws; group
 			reloadTimeline: async () => { throw new Error('render glitch'); }
 		};
 		const stickToBottom = () => { stuck++; };
+		let sent;
+		const sentHere = (gid) => { sent = gid; };
 		const showNotice = (m) => notices.push(m);
 		const t = (k) => k;
 		${extract('groupDeliver')}
 		const ok = await groupDeliver('g1', { text: 'hi' });
-		return { ok, notices, last: gc.last };
+		return { ok, notices, sent, last: gc.last };
 	`
 	)();
 	assertEquals(deliverRes.ok, true, 'groupDeliver must return true once sendMessage succeeded');
 	assertEquals(deliverRes.notices, []);
+	assertEquals(deliverRes.sent, 'g1');
 	assertEquals(deliverRes.last.g1?.id, 'm1');
 
 	// Finding 9: deleting the only group must clear gc.last[gid] before scheduleMediaGc so collectGroupMedia returns empty set instead of null.
