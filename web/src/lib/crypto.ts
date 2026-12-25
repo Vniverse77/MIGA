@@ -95,6 +95,10 @@ export function cleanIds(value: unknown): string[] {
 }
 
 export const REPLY_PREVIEW = 120;
+const QUOTE_LINES = 3;
+/** Every kind of line break counts, empty lines go: the sender must not decide how tall a quote is. */
+const quoteLines = (text: string): string =>
+	text.split(/[\n\r\u000b\u000c\u0085\u2028\u2029]+/).filter((line) => line.trim()).slice(0, QUOTE_LINES).join('\n');
 
 /** Validates a reply from the network, storage or another device. Returns null when malformed. */
 export function cleanReply(value: unknown): Reply | null {
@@ -102,7 +106,7 @@ export function cleanReply(value: unknown): Reply | null {
 	if (typeof reply.id !== 'string' || !ID_PATTERN.test(reply.id)) return null;
 	if (typeof reply.from !== 'string' || !isAddress(reply.from)) return null;
 	if (typeof reply.text !== 'string') return null;
-	const preview = reply.text.slice(0, 2000).trim();
+	const preview = quoteLines(reply.text.slice(0, 2000)).trim();
 	const text = [...preview].slice(0, REPLY_PREVIEW).join('').trimEnd();
 	if (!text) return null;
 	return { id: reply.id, from: reply.from, text };

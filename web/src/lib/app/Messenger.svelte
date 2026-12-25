@@ -8584,6 +8584,13 @@
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
+	/* A quote in the chat: three lines, whatever its sender put in it. */
+	.quote span {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 3;
+		line-clamp: 3;
+	}
 	.replybar:not(.blocked-bar) .quote-text span {
 		max-height: 4.5em;
 		overflow-y: auto;

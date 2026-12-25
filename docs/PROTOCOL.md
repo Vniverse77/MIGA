@@ -28,7 +28,8 @@ Status: experimental. Not audited. Do not rely on it for safety-critical communi
    of 256 bytes (hides exact message length).
    `"reply"` quotes an earlier message: `{"id":"<id of the original>","from":"<address of its
    sender>","text":"<preview>"}`. `id` follows the relay's id rules, `from` is an address, and
-   `text` is a trimmed preview of up to 120 characters, including internal line breaks. It exists only
+   `text` is a trimmed preview of up to 120 characters on at most 3 lines: receivers treat every kind of
+   line break as one, drop empty lines and cut what follows the third line. It exists only
    inside the ciphertext. Receivers drop a `reply` that fails these checks and treat the message
    as a normal one; clients that do not know the field ignore it. The quote is a hint for display
    and is not verified against the original.
@@ -847,5 +848,6 @@ coarse primary pointer and on otherwise. The composer, edits and photo captions 
 choice. Erasing the device resets this setting. Shift+Enter inserts a line break. Ctrl+Enter and Cmd+Enter send. Plain Enter picks an
 open mention suggestion. Input method confirmation is left to the keyboard.
 
-Sending trims outer whitespace. Internal blank lines stay in the text, quoted preview and full
-notification body, subject to the existing preview lengths and notification privacy settings.
+Sending trims outer whitespace. Internal blank lines stay in the text and in a full 1:1 notification
+body, subject to the existing preview lengths and notification privacy settings. A quoted preview keeps
+up to 3 non-empty lines.
