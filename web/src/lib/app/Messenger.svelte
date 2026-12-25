@@ -472,9 +472,10 @@
 		const on = appLock.on;
 		if (held && !lockHeldPrev) {
 			dismissConfirm();
+			composerFocused = false;
 			untrack(() => {
 				flushDraftsNow();
-				liveUpdate(null, '');
+				stopTypingNow();
 			});
 		}
 		if (on && !lockOnPrev) {
@@ -2936,7 +2937,17 @@
 
 	// Typing indicator (sender side): a tiny `typing` frame, at most every 3 s, plus a stop frame.
 	let typingState: TypingState = TYPING_IDLE;
-	const sendable = () => composerFocused && visible && view === 'chat' && !editing && active && !activeGroup && !blocked.includes(active) && !contacts.find((c) => c.address === active)?.request;
+	let gTypingState: TypingState = TYPING_IDLE;
+	function stopTypingNow(): void {
+		liveUpdate(null, '');
+		const step = typingStep(typingState, null, false, Date.now());
+		typingState = step.state;
+		for (const f of step.frames) if (identity) relay?.sendLive(f.to, encryptTyping(identity, f.to, f.typing));
+		const gStep = typingStep(gTypingState, null, false, Date.now());
+		gTypingState = gStep.state;
+		for (const f of gStep.frames) gc?.engine.sendTyping(f.to, f.typing);
+	}
+	const sendable = () => !appLock.held && composerFocused && visible && view === 'chat' && !editing && active && !activeGroup && !blocked.includes(active) && !contacts.find((c) => c.address === active)?.request;
 	$effect(() => {
 		const peer = typingMode === 'typing' && sendable() ? active : null;
 		const has = draft.trim().length > 0;
@@ -2949,7 +2960,7 @@
 
 	$effect(() => {
 		const peer =
-			liveOn && composerFocused && visible && view === 'chat' && !editing && active && !activeGroup && !blocked.includes(active)
+			liveOn && !appLock.held && composerFocused && visible && view === 'chat' && !editing && active && !activeGroup && !blocked.includes(active)
 				? active
 				: null;
 		const text = draft.slice(0, MAX_TEXT);
@@ -2957,9 +2968,8 @@
 	});
 
 	// Groups: only the "typing" frame (never live text), sent to the members that are online.
-	let gTypingState: TypingState = TYPING_IDLE;
 	$effect(() => {
-		const gid = typingMode !== 'off' && activeGroup && canWrite(activeGroup) && composerFocused && visible && view === 'chat' && !editing ? active : null;
+		const gid = typingMode !== 'off' && !appLock.held && activeGroup && canWrite(activeGroup) && composerFocused && visible && view === 'chat' && !editing ? active : null;
 		const has = draft.trim().length > 0;
 		untrack(() => {
 			const step = typingStep(gTypingState, gid, has, Date.now());

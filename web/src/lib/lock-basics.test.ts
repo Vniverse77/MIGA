@@ -1,13 +1,15 @@
 import { assertEquals } from 'jsr:@std/assert';
+import { stripTypeScriptTypes } from 'node:module';
+import { TYPING_IDLE, typingStep } from './typing.ts';
 
 Deno.test('Lock + basics 2A: flushDraftsNow runs on lock, blocks post-erase write-back, and group pendingSession is lock-gated', async () => {
 	const msg = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
 	const viewer = await Deno.readTextFile(new URL('./app/Viewer.svelte', import.meta.url));
 
-	// Transitioning to locked must flush drafts immediately and stop live typing
+	// Transitioning to locked must flush drafts immediately and stop typing/live indicators
 	const lockEffect = msg.split('$effect.pre(() => {')[1]?.split('\n\t});\n')[0] ?? '';
 	assertEquals(lockEffect.includes('flushDraftsNow()'), true, 'Locking must flush pending drafts immediately before kill');
-	assertEquals(lockEffect.includes("liveUpdate(null, '')"), true, 'Locking must clear live typing indicator');
+	assertEquals(lockEffect.includes('stopTypingNow()'), true, 'Locking must stop typing and live indicators');
 
 	// flushDraftsNow must route through canPersistDrafts/persistDrafts so cross-tab erase does not rewrite miga.drafts on pagehide
 	const flushBlock = msg.split('function flushDraftsNow(): void {')[1]?.split('\n\t}\n')[0] ?? '';
@@ -63,15 +65,58 @@ Deno.test('Lock + basics 2B: desktop zoom and Ctrl+F do nothing behind lock scre
 		'<svelte:window onkeydown> must block shortcuts and Ctrl+F while appLock.held is true'
 	);
 
-	// LockScreen must bound height to 100dvh with vertical scroll so desktop overflow:hidden body does not clip Unlock at 200% zoom
+	// LockScreen must bound height to 100% (works under CSS zoom too) and use safe center to avoid top clipping
 	assertEquals(
-		lockScreen.includes('height: 100dvh;') && lockScreen.includes('overflow-y: auto;'),
+		lockScreen.includes('height: 100%;') && (lockScreen.includes('overflow: auto;') || lockScreen.includes('overflow-y: auto;')),
 		true,
-		'LockScreen .lock-screen must bound height to 100dvh and scroll vertically at 200% zoom in smallest desktop window'
+		'LockScreen .lock-screen must bound height to 100% and scroll vertically at 200% zoom in smallest desktop window'
 	);
 	assertEquals(
-		lockScreen.includes('(min-height: 520px)'),
+		lockScreen.includes('align-content: safe center;'),
 		true,
-		'LockScreen vertical centering must only apply when viewport is tall enough to avoid top/bottom clipping at 200% zoom'
+		'LockScreen vertical centering must use safe center to avoid top/bottom clipping'
 	);
+});
+
+Deno.test('Lock + typing: locking stops 1:1 typing, live text and group typing immediately and gates typing effects on !appLock.held', async () => {
+	const msg = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const idx = msg.search(/\n\tfunction stopTypingNow\(/);
+	assertEquals(idx >= 0, true, 'Messenger.svelte must define stopTypingNow()');
+	const end = msg.indexOf('\n\t}\n', idx);
+	const stopCode = stripTypeScriptTypes(msg.slice(idx + 1, end + 3));
+
+	const run = new Function(
+		'typingStep',
+		'TYPING_IDLE',
+		`
+		let livePeer = 'alice', liveLast = 'typing live', liveCleared = 0;
+		const liveUpdate = (p, t) => { if (p === null && t === '') { liveCleared++; livePeer = null; liveLast = ''; } };
+		const directFrames = [];
+		const groupFrames = [];
+		const identity = {};
+		const encryptTyping = (_id, _to, typing) => ({ typing });
+		const relay = { sendLive: (to, payload) => directFrames.push({ to, typing: payload.typing }) };
+		const gc = { engine: { sendTyping: (to, typing) => groupFrames.push({ to, typing }) } };
+		let typingState = typingStep(TYPING_IDLE, 'alice', true, 1000).state;
+		let gTypingState = typingStep(TYPING_IDLE, 'group1', true, 1000).state;
+		${stopCode}
+		stopTypingNow();
+		return { liveCleared, directFrames, groupFrames, typingState, gTypingState };
+	`
+	);
+	const res = run(typingStep, TYPING_IDLE);
+	assertEquals(res.liveCleared, 1);
+	assertEquals(res.directFrames, [{ to: 'alice', typing: false }]);
+	assertEquals(res.groupFrames, [{ to: 'group1', typing: false }]);
+	assertEquals(res.typingState, TYPING_IDLE);
+	assertEquals(res.gTypingState, TYPING_IDLE);
+
+	// All three typing/live effects and lock transition must check appLock.held and reset composerFocused.
+	const lockEffect = msg.split('$effect.pre(() => {')[1]?.split('\n\t});\n')[0] ?? '';
+	assertEquals(lockEffect.includes('stopTypingNow()'), true, 'lock transition must call stopTypingNow()');
+	assertEquals(lockEffect.includes('composerFocused = false'), true, 'lock transition must clear composerFocused');
+
+	const typingSection = msg.split('let typingState: TypingState = TYPING_IDLE;')[1]?.split('// A live line belongs')[0] ?? '';
+	const heldChecks = typingSection.match(/!appLock\.held/g) ?? [];
+	assertEquals(heldChecks.length >= 3, true, 'all three typing/live effects (1:1 typing, live, group typing) must gate on !appLock.held');
 });

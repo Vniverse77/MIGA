@@ -18,9 +18,9 @@ Deno.test('isChatMuted reads the group own muted flag instead of 1:1 muted list'
 
 Deno.test('regression: Messenger.svelte chatSheet uses group mute state, not 1:1 muted array alone', async () => {
 	const src = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
-	const start = src.indexOf('{#if chatSheet}');
-	const end = src.indexOf('{/if}', start);
-	const block = src.slice(start, end);
+	const match = src.match(/\{#if chatSheet\b[^}]*\}([\s\S]*?)\{\/if\}/);
+	assertEquals(Boolean(match), true, 'chatSheet block must exist in Messenger.svelte');
+	const block = match![1];
 	assertEquals(
 		block.includes('muted.includes(addr)'),
 		false,

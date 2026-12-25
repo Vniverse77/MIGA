@@ -200,22 +200,22 @@
 		box-sizing: border-box;
 		width: 100%;
 		max-width: 100%;
-		height: 100dvh;
-		max-height: 100dvh;
+		height: 100%;
+		max-height: 100%;
 		min-height: 0;
 		display: grid;
 		place-items: start center;
 		align-content: start;
 		padding: 1.25rem;
+		overflow: auto;
 		overflow-x: hidden;
-		overflow-y: auto;
 		background: var(--bg);
 		color: var(--text);
 	}
 	@media (min-width: 480px) and (min-height: 520px) {
 		.lock-screen {
-			place-items: center;
-			align-content: center;
+			place-items: safe center;
+			align-content: safe center;
 		}
 	}
 	.card {

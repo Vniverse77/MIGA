@@ -651,9 +651,11 @@ Deno.test('lock screens keep controls inside a narrow large-text viewport', asyn
 		assert(src.includes('max-width: 100%'));
 		assert(src.includes('overflow-wrap: anywhere'));
 		assert(src.includes('box-sizing: border-box'));
-		assert(src.includes('overflow: auto'));
+		assert(src.includes('overflow: auto') || src.includes('overflow-y: auto'));
 	}
 	assert(screen.includes('min-width: 0'));
+	assert(screen.includes('height: 100%'));
+	assert(screen.includes('safe center'));
 	assert(settings.includes('min-width: 0'));
 });
 
