@@ -3,6 +3,7 @@
 	import { tick } from 'svelte';
 	import { t } from '../i18n.svelte';
 	import { platform } from '../platform';
+	import { filterSwitcherChats, type SwitcherEntry } from '../chat-nav';
 	import { fold, searchAll, snippet } from '../search';
 	import type { Contact, Message } from '../storage';
 	import Icon from './Icon.svelte';
@@ -10,11 +11,13 @@
 
 	let {
 		contacts,
+		entries,
 		chats,
 		onchat,
 		onhit
 	}: {
 		contacts: readonly Contact[];
+		entries?: readonly SwitcherEntry[];
 		chats: Record<string, readonly Message[]>;
 		onchat: (address: string) => void;
 		onhit: (address: string, message: Message) => void;
@@ -24,17 +27,21 @@
 	let cursor = $state(0);
 	let field = $state<HTMLInputElement | null>(null);
 
-	type Item = { kind: 'chat'; address: string; name: string; sub: string } | { kind: 'hit'; address: string; name: string; message: Message };
+	type Item = { kind: 'chat'; address: string; name: string; sub: string; group?: boolean } | { kind: 'hit'; address: string; name: string; message: Message };
 
 	const MAX_CHATS = 8;
 	const MAX_HITS = 6;
 
 	const items = $derived.by<Item[]>(() => {
 		const q = fold(query.trim());
-		const found: Item[] = contacts
-			.filter((c) => !q || fold(c.name).includes(q) || c.address.startsWith(q))
-			.slice(0, MAX_CHATS)
-			.map((c) => ({ kind: 'chat', address: c.address, name: c.name, sub: c.address.slice(0, 8) + '…' }));
+		const source: readonly SwitcherEntry[] = entries ?? contacts.map((c) => ({ key: c.address, name: c.name, sub: c.address.slice(0, 8) + '…', group: false }));
+		const found: Item[] = filterSwitcherChats(source, query, MAX_CHATS).map((e) => ({
+			kind: 'chat',
+			address: e.key,
+			name: e.name,
+			sub: e.sub,
+			group: e.group
+		}));
 		if (q.length >= 2) {
 			const name = (a: string) => contacts.find((c) => c.address === a)?.name ?? a.slice(0, 8);
 			const hits = searchAll(chats, query).groups.flatMap((g) => g.hits.map((m) => ({ kind: 'hit' as const, address: g.chat, name: name(g.chat), message: m })));
@@ -103,7 +110,7 @@
 					{/if}
 					<li role="option" aria-selected={i === cursor}>
 						<button type="button" class="kb-item" class:on={i === cursor} tabindex="-1" onmousemove={() => (cursor = i)} onclick={() => pick(item)}>
-							<span class="kb-av" aria-hidden="true">{(item.name.trim()[0] ?? '?').toUpperCase()}</span>
+							<span class="kb-av" aria-hidden="true">{#if item.kind === 'chat' && item.group}<Icon name="users" size={14} />{:else}{(item.name.trim()[0] ?? '?').toUpperCase()}{/if}</span>
 							{#if item.kind === 'chat'}
 								<span class="kb-main"><strong>{item.name}</strong><small>{item.sub}</small></span>
 							{:else}

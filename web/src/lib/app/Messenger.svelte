@@ -31,6 +31,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { isChatMuted } from '../chat-mute';
 	import { formatAttLabel } from '../att-label';
 	import { orderChatRows, wireContact } from '../chat-order';
+	import { cleanSession, hasAnyChat, isGid, resolveSessionTarget, stepChatKey, type RestoredSession } from '../chat-nav';
 	import PhotoCrop from './PhotoCrop.svelte';
 	import { avatarUrl, groupAvatarUrl } from '../avatar';
 	import { GroupsController } from './groups.svelte';
@@ -662,8 +663,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	// Android restores the open chat and the unsent text after the app was closed in the background.
 	const SESSION_KEY = 'miga.session';
 	let erasing = false;
+	let pendingSession: RestoredSession | null = null;
 	$effect(() => {
-		if (!platform.appHistory || !ready || erasing) return;
+		if (!platform.appHistory || !ready || erasing || pendingSession) return;
 		const snapshot = JSON.stringify({ active, draft: active ? draft : '' });
 		try {
 			localStorage.setItem(SESSION_KEY, snapshot);
@@ -674,10 +676,18 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	function restoreSession(): void {
 		if (!platform.appHistory) return;
 		try {
-			const saved = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null') as { active?: string; draft?: string } | null;
-			if (saved?.active && chatContacts.some((c) => c.address === saved.active)) {
-				active = saved.active;
-				draft = saved.draft ?? '';
+			const saved = cleanSession(JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null'));
+			if (!saved) return;
+			const target = resolveSessionTarget(
+				saved,
+				chatContacts.map((c) => c.address),
+				(gc?.chats ?? []).map((g) => g.state.id)
+			);
+			if (target) {
+				active = target.active;
+				draft = target.draft;
+			} else if (isGid(saved.active)) {
+				pendingSession = saved;
 			}
 		} catch {
 			// A damaged snapshot is ignored.
@@ -1095,6 +1105,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** Chat list rows: always pinned first, then newest activity (or added time; unknown time below in original order). */
 	const chatRows = $derived(orderChatRows(contacts, chats, gc?.chats ?? [], gc?.last ?? {}, pins.c));
 	const chatContacts = $derived(chatRows.flatMap((r) => (r.c ? [r.c] : [])));
+	const switcherEntries = $derived(
+		chatRows.map((r) =>
+			r.c
+				? { key: r.key, name: r.c.name, sub: r.c.address.slice(0, 8) + '…', group: false }
+				: { key: r.key, name: r.g!.state.name, sub: t('g_members_n', { n: r.g!.state.members.length }), group: true }
+		)
+	);
+	const showNewBtn = $derived(hasAnyChat(contacts.length, gc?.chats.length ?? 0, gInvites.length));
 	const activeContact = $derived(chatContacts.find((c) => c.address === active) ?? null);
 	/** Safety number with the open contact; the same digits show on the contact's device. */
 	const activeSafety = $derived(
@@ -1362,6 +1380,21 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			invited: () => noteRequest(),
 			onGroupPhoto: (gid, att) => void takeGroupPhoto(gid, att),
 			onMediaGone: (blobs) => scheduleMediaGc(blobs)
+		});
+		void gc.ready.then(() => {
+			if (!pendingSession) return;
+			const saved = pendingSession;
+			pendingSession = null;
+			if (active) return;
+			const target = resolveSessionTarget(
+				saved,
+				chatContacts.map((c) => c.address),
+				(gc?.chats ?? []).map((g) => g.state.id)
+			);
+			if (target) {
+				active = target.active;
+				draft = target.draft;
+			}
 		});
 		const handleWakeTag = (tag: string) => {
 			if (tag === TEST_NOTIFY_TAG) {
@@ -4181,10 +4214,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		newChat: () => openNew(),
 		settings: () => toggleSettings(),
 		step(delta) {
-			if (!chatContacts.length) return;
-			const i = chatContacts.findIndex((c) => c.address === active);
-			const next = i < 0 ? (delta > 0 ? 0 : chatContacts.length - 1) : Math.min(chatContacts.length - 1, Math.max(0, i + delta));
-			openChat(chatContacts[next].address);
+			const next = stepChatKey(chatRows.map((r) => r.key), active, delta);
+			if (!next) return;
+			openChat(next);
 			void tick().then(() => document.querySelector('.contact.selected')?.scrollIntoView({ block: 'nearest' }));
 		},
 		find() {
@@ -5461,7 +5493,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				{:else}
 					{@render listSearch()}
 				{/if}
-				{#if !phoneLayout && contacts.length}
+				{#if !phoneLayout && showNewBtn}
 					<button type="button" class="ibtn" title={t('new_conversation')} aria-label={t('new_conversation')} aria-haspopup="menu" aria-expanded={newMenu} data-new onclick={toggleNewMenu}>
 						<Icon name="plus" />
 					</button>
@@ -5492,7 +5524,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					{/each}
 				</ul>
 			</div>
-			{#if phoneLayout && contacts.length}
+			{#if phoneLayout && showNewBtn}
 				<button type="button" class="fab" class:away={fabHidden} title={t('new_conversation')} aria-label={t('new_conversation')} aria-haspopup="menu" aria-expanded={newMenu} data-new onclick={toggleNewMenu}>
 					<Icon name="plus" size={26} />
 				</button>
@@ -6619,7 +6651,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 {#if restoreOpen}
 	<RestoreDialog replacing={!!identity} onrestore={applyRestored} onclose={() => (restoreOpen = false)} />
 {/if}
-<Shortcuts contacts={chatContacts} {chats} onchat={openChat} onhit={(address, message) => void openHit(address, message)} />
+<Shortcuts contacts={chatContacts} entries={switcherEntries} {chats} onchat={openChat} onhit={(address, message) => void openHit(address, message)} />
 {#if scanning}
 	<Scanner accept={scanning} onresult={scanned} onclose={() => (scanning = null)} />
 {/if}
