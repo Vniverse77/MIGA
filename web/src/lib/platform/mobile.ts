@@ -65,6 +65,10 @@ type Native = {
 	consumePendingTap?(): string;
 	/** The https link the app was opened with, or "" (MainActivity.kt keeps one, the newest). */
 	consumePendingLink?(): string;
+	setLockScreen?(on: boolean, locked: boolean): void;
+	lockBioAvailable?(): boolean;
+	lockBioMark?(): string;
+	askLockBio?(): void;
 };
 // MainActivity.kt registers this object; it is absent in a plain browser.
 const native = () => (window as unknown as { MigaNative?: Native }).MigaNative;
@@ -404,6 +408,19 @@ export const platform: Platform = {
 		else void navigator.vibrate?.(12);
 	},
 	appHistory: true,
+	setLockScreen: (on, locked) => native()?.setLockScreen?.(on, locked),
+	lockBioAvailable: () => !!native()?.lockBioAvailable?.(),
+	lockBioMark: () => native()?.lockBioMark?.() ?? '',
+	askLockBio: () =>
+		new Promise((resolve) => {
+			const n = native();
+			if (!n?.askLockBio) {
+				resolve(false);
+				return;
+			}
+			(window as unknown as { __migaBio?: (ok: boolean) => void }).__migaBio = (ok) => resolve(!!ok);
+			n.askLockBio();
+		}),
 	setBottom: (color) => native()?.setBottom(color),
 	setCanGoBack: (can) => native()?.setCanGoBack(can),
 	setChrome: (color, light) => {
