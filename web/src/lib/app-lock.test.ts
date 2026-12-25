@@ -456,6 +456,19 @@ Deno.test('damaged LOCK_WAIT uses the same fails-tied expiry', () => {
 	assertEquals(tab.remain(), 0);
 });
 
+Deno.test('Android recents hide lock content before gesture overview, including focus loss', async () => {
+	const main = await Deno.readTextFile(new URL('../../../desktop/android-patch/MainActivity.kt', import.meta.url));
+	assert(main.includes('setRecentsScreenshotEnabled'));
+	assert(main.includes('onWindowFocusChanged'));
+	assert(main.includes('onUserLeaveHint'));
+	assert(main.includes('showPrivacyCover'));
+	const focus = main.split('override fun onWindowFocusChanged')[1]?.split('override fun')[0] ?? '';
+	assert(focus.includes('protectOnLeave'));
+	const leave = main.split('private fun protectOnLeave')[1]?.split('private fun')[0] ?? main.split('private fun protectOnLeave')[1] ?? '';
+	assert(leave.includes('FLAG_SECURE'));
+	assert(leave.includes('showPrivacyCover'));
+});
+
 Deno.test('lock screens keep controls inside a narrow large-text viewport', async () => {
 	const screen = await Deno.readTextFile(new URL('./app/LockScreen.svelte', import.meta.url));
 	const settings = await Deno.readTextFile(new URL('./app/LockSettings.svelte', import.meta.url));
