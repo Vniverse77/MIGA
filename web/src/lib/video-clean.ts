@@ -67,7 +67,15 @@ function zeroTimes(b: Uint8Array, box: Box): void {
 }
 
 const CONTAINERS = new Set(['moov', 'trak', 'mdia', 'minf', 'stbl', 'edts', 'dinf', 'moof', 'traf', 'mvex', 'udta', 'meta']);
-const DROP = new Set(['udta', 'meta', 'uuid']);
+const DROP = new Set(['udta', 'meta', 'uuid', 'gps ', 'skip']);
+const KEEP = new Set([
+	'ftyp', 'moov', 'mdat', 'free', 'wide', 'moof', 'mfra', 'sidx', 'styp', 'ssix', 'prft', 'emsg',
+	'mvhd', 'trak', 'tkhd', 'mdia', 'mdhd', 'hdlr', 'minf', 'vmhd', 'smhd', 'dinf', 'dref', 'stbl',
+	'stsd', 'stts', 'stsc', 'stsz', 'stz2', 'stco', 'co64', 'stss', 'ctts', 'sdtp', 'edts', 'elst',
+	'mvex', 'trex', 'mehd', 'mfhd', 'traf', 'tfhd', 'trun', 'tfdt', 'mfro', 'tfra',
+	'avcC', 'hvcC', 'vpcC', 'av1C', 'esds', 'pasp', 'colr', 'clap', 'btrt', 'fiel', 'gama'
+]);
+const KEEP_HANDLER = new Set(['vide', 'soun']);
 
 function walkMp4(b: Uint8Array, start: number, end: number, depth: number, parent: string, state: { boxes: number; metaTraks: Box[] }): void {
 	if (depth > MAX_DEPTH) throw new CleanError();
@@ -75,17 +83,23 @@ function walkMp4(b: Uint8Array, start: number, end: number, depth: number, paren
 	while (at + 8 <= end) {
 		if (++state.boxes > MAX_BOXES) throw new CleanError();
 		const box = readBox(b, at, end);
-		if (DROP.has(box.type) && (parent === '' || parent === 'moov' || parent === 'trak')) {
+		if (box.type === 'free' || box.type === 'skip') {
+			b.fill(0, box.start + box.head, box.end);
+			at = box.end;
+			continue;
+		}
+		if ((DROP.has(box.type) || !KEEP.has(box.type)) && (parent === '' || parent === 'moov' || parent === 'trak' || parent === 'mdia' || parent === 'minf')) {
 			asFree(b, box);
 			at = box.end;
 			continue;
 		}
 		if (box.type === 'mvhd' || box.type === 'tkhd' || box.type === 'mdhd') zeroTimes(b, box);
-		if (box.type === 'hdlr') {
+		if (box.type === 'hdlr' && parent === 'mdia') {
 			const handler = box.start + box.head + 8;
 			if (handler + 4 <= box.end) {
-				const h = four(b, handler);
-				if (h === 'meta' || h === 'mett' || h === 'mdta' || h === 'gps ') state.metaTraks.push(box);
+				let h = four(b, handler);
+				if ((h === 'mhlr' || h === 'dhlr') && handler + 8 <= box.end) h = four(b, handler + 4);
+				if (!KEEP_HANDLER.has(h)) state.metaTraks.push(box);
 			}
 		}
 		if (CONTAINERS.has(box.type) && box.type !== 'udta' && box.type !== 'meta') {
@@ -119,6 +133,7 @@ function zeroTrackSamples(b: Uint8Array, trak: Box): void {
 	const stbl = findChild(b, minf.start + minf.head, minf.end, 'stbl');
 	if (!stbl) return;
 	const stsz = findChild(b, stbl.start + stbl.head, stbl.end, 'stsz');
+	const stsc = findChild(b, stbl.start + stbl.head, stbl.end, 'stsc');
 	const stco = findChild(b, stbl.start + stbl.head, stbl.end, 'stco');
 	const co64 = findChild(b, stbl.start + stbl.head, stbl.end, 'co64');
 	if (!stsz) return;
@@ -143,15 +158,29 @@ function zeroTrackSamples(b: Uint8Array, trak: Box): void {
 		if (n > 100_000 || co64.start + co64.head + 8 + n * 8 > co64.end) throw new CleanError();
 		for (let i = 0; i < n; i++) offsets.push(u64(b, co64.start + co64.head + 8 + i * 8));
 	} else return;
-	// One sample per chunk is the common metadata layout; otherwise zero each chunk's bytes by sample sizes in order.
-	let si = 0;
-	for (const off of offsets) {
-		let left = 0;
-		if (offsets.length === sizes.length) left = sizes[si++] ?? 0;
-		else {
-			while (si < sizes.length && left < 1_000_000) left += sizes[si++];
+	const runs: { first: number; per: number }[] = [];
+	if (stsc) {
+		const n = u32(b, stsc.start + stsc.head + 4);
+		if (n > 100_000 || stsc.start + stsc.head + 8 + n * 12 > stsc.end) throw new CleanError();
+		for (let i = 0; i < n; i++) {
+			const at = stsc.start + stsc.head + 8 + i * 12;
+			runs.push({ first: u32(b, at), per: u32(b, at + 4) });
 		}
+	}
+	let si = 0;
+	let wiped = 0;
+	for (let ci = 0; ci < offsets.length; ci++) {
+		let per = 1;
+		if (runs.length) {
+			per = runs[0].per;
+			for (const run of runs) if (run.first <= ci + 1) per = run.per;
+		} else if (offsets.length === sizes.length) per = 1;
+		let left = 0;
+		for (let s = 0; s < per && si < sizes.length; s++) left += sizes[si++];
+		const off = offsets[ci];
 		if (off < 0 || off + left > b.length) throw new CleanError();
+		wiped += left;
+		if (wiped > b.length) throw new CleanError();
 		b.fill(0, off, off + left);
 	}
 }
@@ -228,9 +257,12 @@ const WEB_DROP = new Set([
 	0x4461, // DateUTC
 	0x7ba9, // Title
 	0x4d80, // MuxingApp
-	0x5741 // WritingApp
+	0x5741, // WritingApp
+	0x1941a469, // Attachments
+	0x61a7 // AttachedFile
 ]);
-const WEB_MASTER = new Set([0x18538067, 0x1549a966, 0x1654ae6b, 0x1f43b675, 0x1c53bb6b, 0x1941a469, 0x1043a770, 0x1254c367]);
+const WEB_MASTER = new Set([0x18538067, 0x1549a966, 0x1654ae6b, 0x1c53bb6b, 0x1941a469, 0x1043a770, 0x1254c367]);
+const WEB_CLUSTER = 0x1f43b675;
 
 function voidElem(b: Uint8Array, start: number, end: number): void {
 	const size = end - start;
@@ -241,11 +273,18 @@ function voidElem(b: Uint8Array, start: number, end: number): void {
 		b[start + 1] = 0x80 | payload;
 		b.fill(0, start + 2, end);
 	} else {
-		// keep original size width if possible: fill with zeros after rewriting as Void with 8-byte size is unsafe.
-		b.fill(0, start + 1, end);
+		let width = 1;
+		while (width < 8 && size - 1 - width >= 1 << (7 * width)) width++;
+		if (1 + width > size) throw new CleanError();
+		const payload = size - 1 - width;
+		b.fill(0, start, end);
 		b[start] = 0xec;
-		b[start + 1] = 0x40 | (((size - 3) >> 8) & 0x3f);
-		if (size >= 3) b[start + 2] = (size - 3) & 255;
+		let v = payload;
+		for (let i = width - 1; i >= 0; i--) {
+			b[start + 1 + i] = v & 255;
+			v = Math.floor(v / 256);
+		}
+		b[start + 1] |= 1 << (8 - width);
 	}
 }
 
@@ -265,9 +304,12 @@ function walkWebm(b: Uint8Array, start: number, end: number, depth: number, stat
 			at = stop;
 			continue;
 		}
-		if (WEB_MASTER.has(id) && !sz.unknown) walkWebm(b, data, stop, depth + 1, state);
+		if (id === WEB_CLUSTER) {
+			at = stop;
+			continue;
+		}
+		if (WEB_MASTER.has(id)) walkWebm(b, data, stop, depth + 1, state);
 		at = stop;
-		if (sz.unknown) break;
 	}
 }
 
@@ -280,19 +322,31 @@ export function cleanWebm(input: Uint8Array): Uint8Array {
 
 // ── Animated GIF / PNG / WebP ───────────────────────────────────────────────────────────
 
+function joinParts(parts: Uint8Array[]): Uint8Array {
+	let n = 0;
+	for (const p of parts) n += p.length;
+	const out = new Uint8Array(n);
+	let o = 0;
+	for (const p of parts) {
+		out.set(p, o);
+		o += p.length;
+	}
+	return out;
+}
+
 export function cleanGif(input: Uint8Array): Uint8Array {
 	if (input.length < 13) throw new CleanError();
-	const out: number[] = [];
-	for (let i = 0; i < 13; i++) out.push(input[i]);
+	const parts: Uint8Array[] = [];
 	let at = 13;
 	const gct = input[10] & 0x80 ? 3 * (1 << ((input[10] & 7) + 1)) : 0;
-	for (let i = 0; i < gct; i++) out.push(input[at++]);
+	parts.push(input.subarray(0, 13 + gct));
+	at += gct;
 	let steps = 0;
 	while (at < input.length) {
-		if (++steps > MAX_BOXES) throw new CleanError();
+		if (++steps > Math.max(MAX_BOXES, input.length)) throw new CleanError();
 		const tag = input[at];
 		if (tag === 0x3b) {
-			out.push(0x3b);
+			parts.push(input.subarray(at, at + 1));
 			break;
 		}
 		if (tag === 0x2c) {
@@ -309,7 +363,7 @@ export function cleanGif(input: Uint8Array): Uint8Array {
 				if (n === 0) break;
 			}
 			if (at > input.length) throw new CleanError();
-			for (let i = start; i < at; i++) out.push(input[i]);
+			parts.push(input.subarray(start, at));
 			continue;
 		}
 		if (tag === 0x21) {
@@ -328,31 +382,30 @@ export function cleanGif(input: Uint8Array): Uint8Array {
 				const app = String.fromCharCode(...input.subarray(start + 3, start + 14));
 				if (!app.startsWith('NETSCAPE') && !app.startsWith('ANIMEXTS')) continue;
 			}
-			for (let i = start; i < at; i++) out.push(input[i]);
+			parts.push(input.subarray(start, at));
 			continue;
 		}
 		throw new CleanError();
 	}
-	return Uint8Array.from(out);
+	return joinParts(parts);
 }
 
 export function cleanPng(input: Uint8Array): Uint8Array {
 	if (input.length < 8) throw new CleanError();
 	const drop = new Set(['tEXt', 'zTXt', 'iTXt', 'eXIf', 'tIME']);
-	const out: number[] = [];
-	for (let i = 0; i < 8; i++) out.push(input[i]);
+	const parts: Uint8Array[] = [input.subarray(0, 8)];
 	let at = 8;
 	let n = 0;
 	while (at + 12 <= input.length) {
-		if (++n > MAX_BOXES) throw new CleanError();
+		if (++n > Math.max(MAX_BOXES, input.length)) throw new CleanError();
 		const len = u32(input, at);
 		if (len > input.length || at + 12 + len > input.length) throw new CleanError();
 		const type = four(input, at + 4);
-		if (!drop.has(type)) for (let i = at; i < at + 12 + len; i++) out.push(input[i]);
+		if (!drop.has(type)) parts.push(input.subarray(at, at + 12 + len));
 		at += 12 + len;
 		if (type === 'IEND') break;
 	}
-	return Uint8Array.from(out);
+	return joinParts(parts);
 }
 
 export function cleanWebp(input: Uint8Array): Uint8Array {
@@ -367,7 +420,14 @@ export function cleanWebp(input: Uint8Array): Uint8Array {
 		const len = input[at + 4] | (input[at + 5] << 8) | (input[at + 6] << 16) | (input[at + 7] << 24);
 		const pad = len & 1;
 		if (len < 0 || at + 8 + len + pad > input.length) throw new CleanError();
-		if (!drop.has(type)) chunks.push(input.subarray(at, at + 8 + len + pad));
+		if (!drop.has(type)) {
+			const chunk = input.subarray(at, at + 8 + len + pad);
+			if (type === 'VP8X' && len >= 1) {
+				const copy = chunk.slice();
+				copy[8] &= ~0x2c; // drop ICC, EXIF and XMP flags
+				chunks.push(copy);
+			} else chunks.push(chunk);
+		}
 		at += 8 + len + pad;
 	}
 	let size = 4;

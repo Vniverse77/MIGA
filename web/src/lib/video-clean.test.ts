@@ -184,3 +184,93 @@ Deno.test('PNG and WebP drop EXIF/XMP/comment chunks', () => {
 Deno.test('cleanMedia dispatches by mime', () => {
 	assertEquals(cleanMedia(new Uint8Array([1, 2, 3]), 'image/jpeg').length, 3);
 });
+
+const cat = (...a: Uint8Array[]) => {
+	const n = a.reduce((s, x) => s + x.length, 0);
+	const o = new Uint8Array(n);
+	let i = 0;
+	for (const x of a) {
+		o.set(x, i);
+		i += x.length;
+	}
+	return o;
+};
+const n4 = (n: number) => new Uint8Array([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]);
+const s = (t: string) => new TextEncoder().encode(t);
+const z = (n: number) => new Uint8Array(n);
+const trak = (h: string, sizes: number[], offs: number[], perChunk: number, constSize = 0, cnt = sizes.length) =>
+	box(
+		'trak',
+		cat(
+			box('mdia', cat(box('hdlr', cat(z(8), s(h), z(12))), box('minf', box('stbl', cat(box('stsc', cat(z(4), n4(1), n4(1), n4(perChunk), n4(1))), box('stsz', cat(z(4), n4(constSize), n4(cnt), ...(constSize ? [] : sizes.map(n4)))), box('stco', cat(z(4), n4(offs.length), ...offs.map(n4))))))))
+		)
+	);
+
+Deno.test('B2: metadata track with 2 samples per chunk keeps picture bytes and wipes later GPS', () => {
+	const f = box('ftyp', cat(s('isom'), z(4)));
+	const base = f.length + 8;
+	const V = new Uint8Array(64).fill(7);
+	const md = cat(s('GPS-0001'), s('GPS-0002'), V, s('GPS-0003'), s('GPS-0004'), V);
+	const file = cat(f, box('mdat', md), box('moov', trak('meta', [8, 8, 8, 8], [base, base + 80], 2)));
+	const o = cleanMp4(file);
+	const v1 = o.slice(base + 16, base + 80);
+	assertEquals(v1.filter((x) => x !== 7).length, 0);
+	assertEquals(hasMarker(o, 'GPS-0003'), false);
+	assertEquals(hasMarker(o, 'GPS-0001'), false);
+});
+
+Deno.test('B4: subtitle GPS, moov gps box and free box data are gone', () => {
+	const f = box('ftyp', cat(s('isom'), z(4)));
+	const base = f.length + 8;
+	const file = cat(f, box('mdat', s('GPS(39.9,32.8)')), box('free', s('freeGPS 39.9')), box('moov', cat(trak('sbtl', [14], [base], 1), box('gps ', s('TABLE-GPS')))));
+	const o = cleanMp4(file);
+	assertEquals(hasMarker(o, 'GPS(39.9'), false);
+	assertEquals(hasMarker(o, 'freeGPS'), false);
+	assertEquals(hasMarker(o, 'TABLE-GPS'), false);
+});
+
+Deno.test('N3: hostile constant sample size ends quickly', () => {
+	const f = box('ftyp', cat(s('isom'), z(4)));
+	const N = 300,
+		S = 4_000_000;
+	const file = cat(f, box('mdat', z(S)), box('moov', trak('meta', [], Array(N).fill(f.length + 8), 1, S, N)));
+	const t0 = Date.now();
+	try {
+		cleanMp4(file);
+	} catch (e) {
+		assert(e instanceof CleanError);
+	}
+	assert(Date.now() - t0 < 1000);
+});
+
+const vint4 = (n: number) => new Uint8Array([0x10 | (n >>> 24), (n >>> 16) & 255, (n >>> 8) & 255, n & 255]);
+const el4 = (id: number[], ...p: Uint8Array[]) => {
+	const d = cat(...p);
+	return cat(new Uint8Array(id), vint4(d.length), d);
+};
+const EB = el4([0x1a, 0x45, 0xdf, 0xa3], z(4));
+const SEG = [0x18, 0x53, 0x80, 0x67];
+const CL = [0x1f, 0x43, 0xb6, 0x75];
+
+Deno.test('B3 B4 N4: long WebM, live unknown size, large tags', () => {
+	for (const sec of [40, 60]) {
+		const blocks = Array.from({ length: sec * 80 }, () => el4([0xa3], z(20)));
+		const cl: Uint8Array[] = [];
+		for (let i = 0; i < blocks.length; i += 400) cl.push(el4(CL, ...blocks.slice(i, i + 400)));
+		const w = cat(EB, el4(SEG, ...cl));
+		const o = cleanWebm(w);
+		assertEquals(o.length, w.length);
+	}
+	const live = cat(EB, new Uint8Array([...SEG, 1, 255, 255, 255, 255, 255, 255, 255]), el4([0x15, 0x49, 0xa9, 0x66], el4([0x7b, 0xa9], s('HOME-ADDRESS'))));
+	assertEquals(hasMarker(cleanWebm(live), 'HOME-ADDRESS'), false);
+	const big = cat(EB, el4(SEG, el4([0x12, 0x54, 0xc3, 0x67], z(20000)), el4(CL, z(0))));
+	const cleaned = cleanWebm(big);
+	assertEquals(cleaned.length, big.length);
+	cleanWebm(cleaned);
+});
+
+Deno.test('B5: GIF and PNG join parts without a number list', () => {
+	const src = Deno.readTextFileSync(new URL('./video-clean.ts', import.meta.url));
+	assert(!/const out: number\[\]/.test(src), 'GIF/PNG must not build a number list');
+	assert(src.includes('subarray'), 'GIF/PNG must join subarray parts');
+});

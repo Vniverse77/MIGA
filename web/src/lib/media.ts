@@ -141,7 +141,7 @@ export async function prepare(file: Blob, opts: { maxEdge?: number; still?: bool
 			if (e instanceof CleanError) throw new AttachError('unclean');
 			throw e;
 		}
-		const bmp = await bitmapOf(new Blob([bytes], { type: mime }), maxEdge);
+		const bmp = await bitmapOf(new Blob([bytes as BlobPart], { type: mime }), maxEdge);
 		const out = { bytes, mime, w: bmp.width, h: bmp.height, thumb: await makeThumb(bmp, bmp.width, bmp.height) };
 		bmp.close();
 		return sealed(out);
