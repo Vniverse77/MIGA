@@ -251,3 +251,9 @@ Deno.test('an edit or deletion cannot silently replace the chosen text', async (
 	assertEquals(selectedMessages([picked], [{ ...picked, text: 'unseen edit' }]), []);
 	assertEquals(selectedMessages([picked], []), []);
 });
+
+Deno.test('opening a report preserves the member profile and group settings underneath', async () => {
+	const app = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const open = app.split('function openReport(')[1].split('async function blockReportedAddress')[0];
+	assert(!/infoFor = null|gSettingsOpen = false/.test(open));
+});
