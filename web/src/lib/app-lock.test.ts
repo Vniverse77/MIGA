@@ -470,6 +470,14 @@ Deno.test('damaged LOCK_WAIT uses the same fails-tied expiry', () => {
 	assertEquals(tab.remain(), 0);
 });
 
+Deno.test('Android session is not overwritten while the lock holds restore', async () => {
+	const app = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const effect = app.split("const SESSION_KEY = 'miga.session';")[1]?.split('function restoreSession')[0] ?? '';
+	assert(effect.includes('appLock.held'));
+	assert(effect.includes('sessionReady'));
+	assert(app.includes('sessionReady = true'));
+});
+
 Deno.test('lock marker stays on the device and is not sent as a cookie', async () => {
 	const runtime = await Deno.readTextFile(new URL('./app/lock.svelte.ts', import.meta.url));
 	const storage = await Deno.readTextFile(new URL('./storage.ts', import.meta.url));

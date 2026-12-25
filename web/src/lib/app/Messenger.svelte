@@ -679,8 +679,9 @@
 	});
 	// Android restores the open chat and the unsent text after the app was closed in the background.
 	const SESSION_KEY = 'miga.session';
+	let sessionReady = $state(false);
 	$effect(() => {
-		if (!platform.appHistory || !ready) return;
+		if (!platform.appHistory || !ready || !sessionReady || appLock.held) return;
 		const snapshot = JSON.stringify({ active, draft: active ? draft : '' });
 		try {
 			localStorage.setItem(SESSION_KEY, snapshot);
@@ -693,7 +694,10 @@
 			appLock.gate(() => restoreSession());
 			return;
 		}
-		if (!platform.appHistory) return;
+		if (!platform.appHistory) {
+			sessionReady = true;
+			return;
+		}
 		try {
 			const saved = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null') as { active?: string; draft?: string } | null;
 			if (saved?.active && chatContacts.some((c) => c.address === saved.active)) {
@@ -703,6 +707,7 @@
 		} catch {
 			// A damaged snapshot is ignored.
 		}
+		sessionReady = true;
 	}
 	/** The message the next one will quote. */
 	let replyTo = $state<Reply | null>(null);
