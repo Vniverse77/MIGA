@@ -445,6 +445,68 @@ export function pickLockRecord(
 	return { record: local, restore: false };
 }
 
+export type LockReadWhen = 'start' | 'running';
+
+export type LockReadDecision = {
+	record: LockRecord | 'damaged' | null;
+	restore: boolean;
+	write: boolean;
+	refresh: boolean;
+};
+
+/**
+ * Page start may restore from a fresh independent copy and let a higher round win.
+ * A running page never writes: a missing local record keeps the in-memory state
+ * and asks for a fresh IndexedDB read.
+ */
+export function decideLockRead(
+	when: LockReadWhen,
+	local: LockRecord | 'damaged' | null,
+	copyRaw: string | null | undefined,
+	memory: LockRecord | 'damaged' | null
+): LockReadDecision {
+	if (when === 'start') {
+		const picked = pickLockRecord(local, copyRaw);
+		return { record: picked.record, restore: picked.restore, write: picked.restore, refresh: false };
+	}
+	if (local && local !== 'damaged') return { record: local, restore: false, write: false, refresh: false };
+	if (local === 'damaged') return { record: 'damaged', restore: false, write: false, refresh: false };
+	return { record: memory, restore: false, write: false, refresh: true };
+}
+
+export type LockWriteSource =
+	| 'start-restore'
+	| 'enable'
+	| 'change'
+	| 'renew'
+	| 'update'
+	| 'tick'
+	| 'hide'
+	| 'stop'
+	| 'reread';
+
+/** Only start restore, enable, change and renew may create a missing local record. */
+export function lockWriteAllowed(source: LockWriteSource, localHasRecord: boolean): boolean {
+	if (source === 'start-restore' || source === 'enable' || source === 'change' || source === 'renew') return true;
+	if (source === 'reread') return false;
+	return localHasRecord;
+}
+
+export function nextEnableRound(seen: number): number {
+	const n = typeof seen === 'number' && Number.isInteger(seen) && seen >= 0 ? seen : 0;
+	return n + 1;
+}
+
+let lockWritesHalted = false;
+
+export function haltLockWrites(): void {
+	lockWritesHalted = true;
+}
+
+export function lockWritesAreHalted(): boolean {
+	return lockWritesHalted;
+}
+
 export function sameLock(
 	a: LockRecord | 'damaged' | null,
 	b: LockRecord | 'damaged' | null

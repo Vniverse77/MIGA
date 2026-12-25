@@ -19,6 +19,9 @@ import {
 	readDamagedWait,
 	pickLockRecord,
 	sameLock,
+	decideLockRead,
+	lockWriteAllowed,
+	nextEnableRound,
 	shouldLockAfterHide,
 	tryCode,
 	viewOf,
@@ -587,7 +590,7 @@ Deno.test('the independent store keeps a full lock copy and commits on the trans
 	assert(runtime.includes("durability: 'strict'"));
 	assert(runtime.includes('tx.oncomplete'));
 	assertEquals(runtime.includes('req.onsuccess = () => {\n\t\t\t\t\tdb.close();'), false);
-	assert(runtime.includes('pickLockRecord'));
+	assert(runtime.includes('decideLockRead'));
 	assert(runtime.includes('commitCopy'));
 	const enable = runtime.split('async function enable')[1]?.split('async function change')[0] ?? '';
 	assert(enable.includes('commitCopy'));
@@ -740,6 +743,54 @@ Deno.test('the scanner file input stays out of the tab order and forgotten-code 
 	const forgot = screen.split("mode === 'forgot'")[1]?.split("mode === 'erase1'")[0] ?? '';
 	assert(forgot.includes('lock_wait'));
 	assert(forgot.includes('waitLeft'));
+});
+
+Deno.test('a running page never writes a missing lock record back', async () => {
+	const rec = await makeRecord('123456', { kdf: FAST, round: 3 });
+	const running = decideLockRead('running', null, JSON.stringify(rec), rec);
+	assertEquals(running.write, false);
+	assertEquals(running.restore, false);
+	assertEquals(running.refresh, true);
+	assert(sameLock(running.record, rec));
+	assertEquals(lockWriteAllowed('tick', false), false);
+	assertEquals(lockWriteAllowed('hide', false), false);
+	assertEquals(lockWriteAllowed('stop', false), false);
+	assertEquals(lockWriteAllowed('reread', false), false);
+	assertEquals(lockWriteAllowed('enable', false), true);
+	assertEquals(lockWriteAllowed('start-restore', false), true);
+});
+
+Deno.test('only page start restores from a fresh independent copy', async () => {
+	const rec = await makeRecord('123456', { kdf: FAST, round: 2 });
+	const start = decideLockRead('start', null, JSON.stringify(rec), null);
+	assertEquals(start.restore, true);
+	assertEquals(start.write, true);
+	assert(start.record && start.record !== 'damaged');
+	const stale = decideLockRead('running', rec, JSON.stringify({ ...rec, round: 9, hash: rec.hash }), rec);
+	assertEquals(stale.restore, false);
+	assertEquals(stale.write, false);
+	if (stale.record && stale.record !== 'damaged') assertEquals(stale.record.round, 2);
+});
+
+Deno.test('enable starts above any round the page has seen', () => {
+	assertEquals(nextEnableRound(0), 1);
+	assertEquals(nextEnableRound(4), 5);
+	assertEquals(nextEnableRound(-1), 1);
+});
+
+Deno.test('eraseAll deletes the lock database before the local keys', async () => {
+	const storage = await Deno.readTextFile(new URL('./storage.ts', import.meta.url));
+	const erase = storage.split('export async function eraseAll')[1]?.split('export type Unread')[0] ?? '';
+	const dbAt = erase.indexOf('deleteLockDatabase');
+	const keyAt = erase.indexOf("'miga.lock'");
+	assert(dbAt >= 0 && keyAt > dbAt);
+	assert(storage.includes("deleteDatabase('miga-lock')"));
+	assert(storage.includes('haltLockWrites'));
+	assert(erase.includes('clearLockNative'));
+	const runtime = await Deno.readTextFile(new URL('./app/lock.svelte.ts', import.meta.url));
+	const reread = runtime.split('function reread')[1]?.split('function load')[0] ?? '';
+	assertEquals(reread.includes('writeLockChecked'), false);
+	assert(runtime.includes("decideLockRead('start'") || runtime.includes('decideLockRead("start"') || runtime.includes("decideLockRead('start'"));
 });
 
 Deno.test('eraseAll removes the lock key', async () => {
