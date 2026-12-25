@@ -470,6 +470,18 @@ Deno.test('damaged LOCK_WAIT uses the same fails-tied expiry', () => {
 	assertEquals(tab.remain(), 0);
 });
 
+Deno.test('scanner file input stays mounted while the lock holds the result', async () => {
+	const app = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const scanner = await Deno.readTextFile(new URL('./app/Scanner.svelte', import.meta.url));
+	assertEquals(app.includes('{#if scanning && !appLock.held}'), false);
+	assert(app.includes('{#if scanning}'));
+	assert(app.includes('held={appLock.held}'));
+	assert(scanner.includes('held'));
+	assert(scanner.includes('parked'));
+	assert(scanner.includes('type="file"'));
+	assertEquals((scanner.match(/type="file"/g) ?? []).length, 1);
+});
+
 Deno.test('Android session is not overwritten while the lock holds restore', async () => {
 	const app = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
 	const effect = app.split("const SESSION_KEY = 'miga.session';")[1]?.split('function restoreSession')[0] ?? '';
