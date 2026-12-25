@@ -92,9 +92,9 @@ export function createLockRuntime() {
 		if (!unlocked) wait.load(storedSnap());
 	}
 
-	function storedSnap(): { fails: number; waitRemain: number } {
+	function storedSnap(): { fails: number; waitRemain: number; round: number } {
 		if (record === 'damaged' || record === null) return cleanDamagedWait(store.get(LOCK_WAIT));
-		return { fails: record.fails, waitRemain: record.waitRemain };
+		return { fails: record.fails, waitRemain: record.waitRemain, round: record.round };
 	}
 
 	function view(): LockView {
@@ -139,7 +139,7 @@ export function createLockRuntime() {
 		if (left === null) return;
 		if (record === 'damaged' || record === null) {
 			try {
-				store.set(LOCK_WAIT, JSON.stringify({ fails: wait.fails, waitRemain: left }));
+				store.set(LOCK_WAIT, JSON.stringify({ fails: wait.fails, waitRemain: left, round: wait.round }));
 			} catch {
 				// ignored
 			}
@@ -173,7 +173,8 @@ export function createLockRuntime() {
 		wait.reset();
 		if (record && record !== 'damaged') {
 			const mark = platform.lockBioMark?.() ?? record.bioMark;
-			save({ ...record, fails: 0, waitRemain: 0, bioMark: record.bio ? mark || record.bioMark : '' });
+			const round = record.fails > 0 || record.waitRemain > 0 ? record.round + 1 : record.round;
+			save({ ...record, fails: 0, waitRemain: 0, round, bioMark: record.bio ? mark || record.bioMark : '' });
 		}
 		platform.setLockScreen?.(true, false);
 		const jobs = pending.splice(0);
@@ -232,7 +233,7 @@ export function createLockRuntime() {
 			}
 			if (codeProblem(next)) return 'short';
 			if (!codesMatch(next, again)) return 'mismatch';
-			const made = await makeRecord(next, { delay: record.delay, bio: record.bio, bioMark: record.bioMark });
+			const made = await makeRecord(next, { delay: record.delay, bio: record.bio, bioMark: record.bioMark, round: record.round + 1 });
 			if (!save(made)) return 'store';
 			wait.reset();
 			return 'ok';
@@ -282,7 +283,7 @@ export function createLockRuntime() {
 			const fails = d.fails + 1;
 			const waitRemain = waitAfter(fails);
 			try {
-				store.set(LOCK_WAIT, JSON.stringify({ fails, waitRemain }));
+				store.set(LOCK_WAIT, JSON.stringify({ fails, waitRemain, round: d.round }));
 			} catch {
 				// ignored
 			}
@@ -329,7 +330,8 @@ export function createLockRuntime() {
 		const delay = record && record !== 'damaged' ? record.delay : 0;
 		const bio = record && record !== 'damaged' ? record.bio : false;
 		const bioMark = platform.lockBioMark?.() ?? '';
-		if (!save(await makeRecord(code, { delay, bio, bioMark }))) return 'store';
+		const round = record && record !== 'damaged' ? record.round + 1 : 1;
+		if (!save(await makeRecord(code, { delay, bio, bioMark, round }))) return 'store';
 		afterUnlock();
 		return 'ok';
 	}
