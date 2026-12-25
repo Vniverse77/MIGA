@@ -39,12 +39,12 @@ All of this stays on this device. It is not in backups, not synced to linked dev
 | --- | --- | --- |
 | `miga.lock` | `localStorage` | Salt, scrypt hash of the code (same KDF family as backups), delay, biometric flag, enrolled-biometric marker, fail count, remaining wait. Never the code. |
 | `miga.lock-on` | `localStorage` | Older marker, still read after an upgrade. |
-| `on` | IndexedDB `miga-lock` | Independent copy of the lock record. If `miga.lock` is missing or damaged and this copy is valid, the copy is written back and the code is asked as usual. If both stores are valid but differ, the higher `round` wins. Same round keeps `localStorage`. A leftover `"1"` without a usable record is treated as damaged. The page waits for this store before it draws chats. Writes finish on the transaction commit. |
+| `on` | IndexedDB `miga-lock` | Independent copy of the lock record. Only at page start, and only from a value just read from this store, a missing or damaged `miga.lock` is restored from a valid copy. A running page never writes that copy back. If both stores are valid at start and differ, the higher `round` wins. Same round keeps `localStorage`. A leftover `"1"` without a usable record is treated as damaged. The page waits for this store before it draws chats. Writes finish on the transaction commit. |
 | `lock_on`, `lock_held`, `lock_bio_mark` | Android preferences | Native copies used for recents, notifications and biometrics. The page reads `lock_on` when the web record is missing. |
 
 Unlocked state lives only in the page memory. A reload starts locked.
 
-`eraseAll` and switching the lock off remove the web keys and the native copies. Switching off deletes the independent copy first and waits for that commit, then the native copies, then `miga.lock`. If the copy cannot be deleted, the lock stays on. A process that dies between those steps leaves either an open app or a lock the code still opens.
+`eraseAll` and switching the lock off remove the web keys and the native copies. Erase stops lock writes in this page and the other open tabs, deletes the `miga-lock` database first and waits for that, then clears the native copies, then the `localStorage` keys. Switching off deletes the independent copy first and waits for that commit, then the native copies, then `miga.lock`. If the copy cannot be deleted, the lock stays on. A process that dies between those steps leaves either an open app or a lock the code still opens. Turning the lock on again uses a round above any round this page has seen.
 
 The code is at least 6 digits, or a longer text (at least 7 characters). It is typed twice when set or changed. Changing the code or turning the lock off asks for the current code.
 

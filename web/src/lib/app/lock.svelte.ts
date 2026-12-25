@@ -13,8 +13,12 @@ import {
 	makeRecord,
 	monoClock,
 	persistWait,
-	pickLockRecord,
 	sameLock,
+	decideLockRead,
+	lockWriteAllowed,
+	nextEnableRound,
+	haltLockWrites,
+	lockWritesAreHalted,
 	readLock,
 	readLockState,
 	shouldLockAfterHide,
@@ -142,6 +146,7 @@ function independentMark(): string | null {
 }
 
 function writeIndependentMark(value: string | null): Promise<void> {
+	if (lockWritesAreHalted()) return Promise.resolve();
 	return idbMark('readwrite', value).then(
 		() => {
 			idbCached = value;
@@ -154,6 +159,7 @@ function writeIndependentMark(value: string | null): Promise<void> {
 }
 
 async function commitCopy(value: string | null): Promise<boolean> {
+	if (lockWritesAreHalted()) return false;
 	try {
 		await idbMark('readwrite', value);
 		idbCached = value;
@@ -181,7 +187,7 @@ async function settleMark(store: Store): Promise<string | null> {
 			idbFailed = false;
 		} catch {
 			idbFailed = true;
-			value = idbCached;
+			value = null;
 		}
 		if (!(value && localLockGone(store))) return value;
 		await new Promise((r) => setTimeout(r, 40));
@@ -214,20 +220,39 @@ export function createLockRuntime() {
 	let lastWritten = '';
 	let storeFailed = $state(false);
 	let markReady = $state(typeof window === 'undefined');
+	let seenRound = 0;
+	let refreshing = false;
+
+	function noteRound(value: LockRecord | 'damaged' | null): void {
+		if (value && value !== 'damaged') seenRound = Math.max(seenRound, value.round);
+	}
+
+	function localHasRecord(): boolean {
+		try {
+			return !!store.get(LOCK_KEY);
+		} catch {
+			return false;
+		}
+	}
 
 	function reread(): void {
+		if (lockWritesAreHalted()) return;
 		let local: LockRecord | 'damaged' | null;
 		try {
 			local = readLock(store);
 		} catch {
 			local = 'damaged';
 		}
-		const picked = pickLockRecord(local, independentCopy());
-		if (picked.restore && picked.record && picked.record !== 'damaged') {
-			writeLockChecked(store, picked.record);
-			lastWritten = JSON.stringify(picked.record);
+		const decided = decideLockRead('running', local, null, record);
+		if (decided.refresh && markReady && !refreshing) {
+			refreshing = true;
+			void refreshMark().finally(() => {
+				refreshing = false;
+			});
 		}
-		const next = picked.record === null ? readLockState(store, independentMark()) : picked.record;
+		const next =
+			decided.record === null && local === null ? record : decided.record === null ? readLockState(store, null) : decided.record;
+		noteRound(next);
 		if (sameLock(record, next)) return;
 		record = next;
 	}
@@ -251,15 +276,64 @@ export function createLockRuntime() {
 	async function refreshMark(): Promise<void> {
 		const first = !markReady;
 		const wasOn = markReady && viewOf(record).state !== 'off';
+		let fresh: string | null = null;
+		let freshOk = false;
 		try {
-			idbCached = await settleMark(store);
-			idbFailed = false;
+			fresh = await settleMark(store);
+			freshOk = !idbFailed;
+			if (freshOk) idbCached = fresh;
 		} catch {
 			idbFailed = true;
-			if (idbCached !== '1') idbCached = null;
+			freshOk = false;
 		}
 		markReady = true;
-		reread();
+		if (lockWritesAreHalted()) {
+			record = null;
+			unlocked = true;
+			mustRenew = false;
+			platform.setLockScreen?.(false, false);
+			return;
+		}
+		let local: LockRecord | 'damaged' | null;
+		try {
+			local = readLock(store);
+		} catch {
+			local = 'damaged';
+		}
+		if (first && freshOk) {
+			const decided = decideLockRead('start', local, fresh, record);
+			if (
+				decided.write &&
+				lockWriteAllowed('start-restore', !!local && local !== 'damaged') &&
+				decided.record &&
+				decided.record !== 'damaged'
+			) {
+				writeLockChecked(store, decided.record);
+				lastWritten = JSON.stringify(decided.record);
+			}
+			const next = decided.record === null ? readLockState(store, fresh || independentMark()) : decided.record;
+			noteRound(next);
+			if (!sameLock(record, next)) record = next;
+		} else if (!first) {
+			if (local && local !== 'damaged') {
+				noteRound(local);
+				if (!sameLock(record, local)) record = local;
+			} else if (local === 'damaged') {
+				record = 'damaged';
+			} else if (freshOk && !fresh) {
+				record = null;
+			} else if (!record) {
+				record = 'damaged';
+			}
+			// Missing local record: keep memory, write nothing.
+		} else if (!local) {
+			record = readLockState(store, platform.lockNativeOn?.() ? '1' : null);
+		} else if (local === 'damaged') {
+			record = 'damaged';
+		} else {
+			noteRound(local);
+			if (!sameLock(record, local)) record = local;
+		}
 		const view = viewOf(record);
 		if (view.state === 'off') {
 			unlocked = true;
@@ -313,6 +387,8 @@ export function createLockRuntime() {
 	}
 
 	function save(next: LockRecord | null): boolean {
+		if (lockWritesAreHalted()) return false;
+		if (next && !lockWriteAllowed('update', localHasRecord())) return false;
 		try {
 			const json = next ? JSON.stringify(next) : '';
 			if (json === lastWritten && ((next && store.get(LOCK_MARK) === '1') || (!next && !store.get(LOCK_KEY)))) {
@@ -336,8 +412,9 @@ export function createLockRuntime() {
 	}
 
 	function persistRemain(): void {
-		if (!markReady) return;
+		if (!markReady || lockWritesAreHalted()) return;
 		reread();
+		if (!lockWriteAllowed('tick', localHasRecord())) return;
 		if (unlocked && record !== 'damaged') return;
 		const stored = storedSnap();
 		const left = wait.dueWrite(stored);
@@ -411,7 +488,7 @@ export function createLockRuntime() {
 	async function enable(code: string, again: string, delay: LockDelay): Promise<'ok' | 'short' | 'mismatch' | 'store'> {
 		if (codeProblem(code)) return 'short';
 		if (!codesMatch(code, again)) return 'mismatch';
-		const next = await makeRecord(code, { delay });
+		const next = await makeRecord(code, { delay, round: nextEnableRound(seenRound) });
 		if (!(await commitCopy(JSON.stringify(next)))) {
 			storeFailed = true;
 			return 'store';
@@ -431,6 +508,7 @@ export function createLockRuntime() {
 		}
 		lastWritten = JSON.stringify(next);
 		record = next;
+		noteRound(next);
 		storeFailed = false;
 		unlocked = true;
 		platform.setLockScreen?.(true, false);
@@ -574,7 +652,7 @@ export function createLockRuntime() {
 		const delay = record && record !== 'damaged' ? record.delay : 0;
 		const bio = record && record !== 'damaged' ? record.bio : false;
 		const bioMark = platform.lockBioMark?.() ?? '';
-		const round = record && record !== 'damaged' ? record.round + 1 : 1;
+		const round = Math.max(record && record !== 'damaged' ? record.round + 1 : 1, nextEnableRound(seenRound));
 		const made = await makeRecord(code, { delay, bio, bioMark, round });
 		const prev = record && record !== 'damaged' ? record : null;
 		if (!(await commitCopy(JSON.stringify(made)))) {
@@ -647,6 +725,15 @@ export function createLockRuntime() {
 		try {
 			channel = new BroadcastChannel('miga-lock');
 			channel.onmessage = (e) => {
+				if (e.data === 'erase') {
+					haltLockWrites();
+					idbCached = null;
+					record = null;
+					unlocked = true;
+					mustRenew = false;
+					platform.setLockScreen?.(false, false);
+					return;
+				}
 				if (e.data === 'lock') lockNow(false);
 				if (e.data === 'mark') void refreshMark();
 			};

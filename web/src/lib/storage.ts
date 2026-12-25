@@ -17,6 +17,7 @@ import { deleteDb, openDb, req, tx, type MessageRecord } from './db';
 import { cleanPinState, type PinState } from './pins';
 import { resolveTypingMode, type TypingMode } from './typing';
 import { cleanHistoryJob, cleanTombs, pruneTombs, type HistoryJob, type Tomb } from './sync';
+import { haltLockWrites } from './app-lock';
 
 /** `custom` marks a name the user typed; a name the contact shares never replaces it. */
 export type Contact = {
@@ -525,13 +526,108 @@ export async function flushWritesOk(since = 0): Promise<boolean> {
 	return !failedWrites.some((n) => n > since && n <= upto);
 }
 
+const LOCK_ERASE_MS = 1500;
+
+function announceLockErase(): void {
+	haltLockWrites();
+	try {
+		const channel = new BroadcastChannel('miga-lock');
+		channel.postMessage('erase');
+		channel.close();
+	} catch {
+		// no channel
+	}
+}
+
+async function deleteLockValue(): Promise<void> {
+	await new Promise<void>((resolve) => {
+		const timer = setTimeout(resolve, LOCK_ERASE_MS);
+		const done = () => {
+			clearTimeout(timer);
+			resolve();
+		};
+		try {
+			const open = indexedDB.open('miga-lock', 1);
+			open.onupgradeneeded = () => {
+				try {
+					open.result.createObjectStore('m');
+				} catch {
+					// already there
+				}
+			};
+			open.onerror = () => done();
+			open.onblocked = () => done();
+			open.onsuccess = () => {
+				const idb = open.result;
+				try {
+					const tx = idb.transaction('m', 'readwrite');
+					tx.objectStore('m').delete('on');
+					tx.oncomplete = () => {
+						idb.close();
+						done();
+					};
+					tx.onerror = () => {
+						idb.close();
+						done();
+					};
+					tx.onabort = () => {
+						idb.close();
+						done();
+					};
+				} catch {
+					idb.close();
+					done();
+				}
+			};
+		} catch {
+			done();
+		}
+	});
+}
+
+async function deleteLockDatabase(): Promise<void> {
+	await new Promise<void>((resolve) => {
+		let blocked = false;
+		const timer = setTimeout(() => {
+			if (blocked) void deleteLockValue().then(resolve);
+			else resolve();
+		}, LOCK_ERASE_MS);
+		const done = () => {
+			clearTimeout(timer);
+			resolve();
+		};
+		try {
+			if (typeof indexedDB === 'undefined') {
+				done();
+				return;
+			}
+			const req = indexedDB.deleteDatabase('miga-lock');
+			req.onsuccess = () => done();
+			req.onerror = () => done();
+			req.onblocked = () => {
+				blocked = true;
+				void deleteLockValue().then(done);
+			};
+		} catch {
+			done();
+		}
+	});
+}
+
 /** Removes the account from this browser. The language choice is not personal and stays. */
 export async function eraseAll(): Promise<void> {
 	erased = true; // later saves become no-ops, so nothing is written back
+	announceLockErase();
 	await writeQueue.catch(() => {});
 	db?.close();
 	db = null;
 	await deleteDb();
+	await deleteLockDatabase();
+	try {
+		(window as unknown as { MigaNative?: { clearLockNative?: () => void } }).MigaNative?.clearLockNative?.();
+	} catch {
+		// web
+	}
 	try {
 		indexedDB.deleteDatabase('miga-autobackup'); // the remembered backup file handle (platform/backup-web.ts)
 	} catch {
@@ -589,17 +685,6 @@ export async function eraseAll(): Promise<void> {
 		sessionStorage.removeItem('miga.lock-session');
 	} catch {
 		// nothing stored
-	}
-	try {
-		const req = indexedDB.deleteDatabase('miga-lock');
-		req.onblocked = () => {};
-	} catch {
-		// nothing stored
-	}
-	try {
-		(window as unknown as { MigaNative?: { clearLockNative?: () => void } }).MigaNative?.clearLockNative?.();
-	} catch {
-		// web
 	}
 }
 
