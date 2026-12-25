@@ -7,6 +7,7 @@
 	import { createAway } from '../away';
 	import { createReadSync } from '../read-sync';
 	import { createSeenQueue } from '../seen-queue';
+	import { holdEnd, keepEnd } from '../keep-end';
 	import { clipboardAvailable, copyText, imagesFrom, nativeImage } from '../clipboard';
 	import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './ConfirmDialog.svelte';
 	import LockScreen from './LockScreen.svelte';
@@ -4031,10 +4032,12 @@
 	function growComposer(): void {
 		const el = composerInput;
 		if (!el) return;
-		el.style.height = 'auto';
-		const max = parseFloat(getComputedStyle(el).maxHeight) || 6 * 24;
-		el.style.height = Math.min(el.scrollHeight, max) + 'px';
-		el.style.overflowY = el.scrollHeight > max ? 'auto' : 'hidden';
+		holdEnd(scroller, () => {
+			el.style.height = 'auto';
+			const max = parseFloat(getComputedStyle(el).maxHeight) || 6 * 24;
+			el.style.height = Math.min(el.scrollHeight, max) + 'px';
+			el.style.overflowY = el.scrollHeight > max ? 'auto' : 'hidden';
+		});
 	}
 	// An emptied or replaced draft (send, edit, emoji) must shrink the box again.
 	$effect(() => {
@@ -6950,7 +6953,7 @@
 
 				{@render chatSearchBar()}
 
-				<div class="messages in-group" bind:this={scroller} onscroll={onMessagesScroll} data-group-messages>
+				<div class="messages in-group" bind:this={scroller} use:keepEnd onscroll={onMessagesScroll} data-group-messages>
 					{#each groupView.rows as message, i (message.id)}
 						{@const prev = groupView.rows[i - 1]}
 						{@const next = groupView.rows[i + 1]}
@@ -7153,7 +7156,7 @@
 
 				{@render chatSearchBar()}
 
-				<div class="messages" bind:this={scroller} onscroll={onMessagesScroll}>
+				<div class="messages" bind:this={scroller} use:keepEnd onscroll={onMessagesScroll}>
 					{#each chatView.rows as message, i (message.mine + message.id)}
 						{@const prev = chatView.rows[i - 1]}
 						{@const next = chatView.rows[i + 1]}
