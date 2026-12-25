@@ -1090,6 +1090,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			return;
 		}
 		if (parsed.kind === 'bad-address') {
+			clearPendingInvite();
 			history.replaceState(null, '', location.pathname + location.search);
 			startNotice = t('n_bad_address');
 			return;
@@ -1241,19 +1242,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		// Do not lose batched acks when the tab goes away.
 		const onHide = () => flushAcks();
 		window.addEventListener('pagehide', onHide);
-		const onHash = () => {
-			if (!location.hash) return;
-			readInvite();
-			if (identity) applyInvite();
-		};
-		window.addEventListener('hashchange', onHash);
 		return () => {
 			document.title = baseTitle;
 			platform.appLinks?.onArrive(null);
 			document.removeEventListener('visibilitychange', onVisible);
 			window.removeEventListener('focus', onWindowFocus);
 			window.removeEventListener('pagehide', onHide);
-			window.removeEventListener('hashchange', onHash);
 			clearTimeout(ackTimer);
 			closed = true;
 			relay?.close();

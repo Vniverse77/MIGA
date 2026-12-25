@@ -194,3 +194,31 @@ Deno.test('InviteSharer: native share, web share, AbortError cancel, double tap,
 		'copied'
 	);
 });
+
+Deno.test('unnamed invitations speak for the sender, named invitations describe the pair', () => {
+	const url = appUrl(O, { to: A });
+	assert(inviteBody('tr', url).includes('ikimizin'));
+	assert(inviteBody('en', url).includes('the two of us'));
+	assert(inviteBody('en', appUrl(O, { to: A, name: 'Ada' })).includes('the two of you'));
+});
+
+Deno.test('Turkish invite and notification prompts address the reader politely', async () => {
+	const strings = await Deno.readTextFile(new URL('./i18n.svelte.ts', import.meta.url));
+	for (const phrase of ['size yazabilir', 'kopyalayabilirsiniz', 'Birini davet edin', 'Bildirimleri kontrol edin', 'Test bildirimi gönderin']) {
+		assert(strings.includes(phrase), phrase);
+	}
+});
+
+Deno.test('web invite intake is confined to startup, never a live fragment change', async () => {
+	const app = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	assert(!app.includes("addEventListener('hashchange'"));
+	assertEquals(app.match(/\breadInvite\(\);/g)?.length, 1);
+});
+
+Deno.test('synced contacts, profiles and device labels keep valid names at the 40-unit edge', async () => {
+	const { cleanContact, cleanDevices, cleanProfile } = await import('./devices.ts');
+	const name = 'a'.repeat(38) + '🚀';
+	assertEquals(cleanContact({ address: A, name })?.name, name);
+	assertEquals(cleanProfile({ name }).name, name);
+	assertEquals(cleanDevices([{ address: A, label: name }])[0]?.label, name);
+});

@@ -38,13 +38,13 @@ const TEMPLATES: Record<InviteLang, { named: (name: string) => string; unnamed: 
 		named: (name) =>
 			`${name} invites you to MIGA. MIGA is a messenger where only the two of you can read the messages. Open the link and write.`,
 		unnamed:
-			'I invite you to MIGA. MIGA is a messenger where only the two of you can read the messages. Open the link and write.'
+			'I invite you to MIGA. MIGA is a messenger where only the two of us can read the messages. Open the link and write.'
 	},
 	tr: {
 		named: (name) =>
 			`${name} seni MIGA'ya davet ediyor. MIGA, mesajları yalnızca ikinizin okuyabildiği bir mesajlaşma uygulaması. Bağlantıyı açıp yazabilirsin.`,
 		unnamed:
-			"Seni MIGA'ya davet ediyorum. MIGA, mesajları yalnızca ikinizin okuyabildiği bir mesajlaşma uygulaması. Bağlantıyı açıp yazabilirsin."
+			"Seni MIGA'ya davet ediyorum. MIGA, mesajları yalnızca ikimizin okuyabildiği bir mesajlaşma uygulaması. Bağlantıyı açıp yazabilirsin."
 	},
 	tk: {
 		named: (name) =>
