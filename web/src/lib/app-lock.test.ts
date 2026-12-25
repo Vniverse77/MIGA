@@ -558,6 +558,14 @@ Deno.test('Android session is not overwritten while the lock holds restore', asy
 	assert(app.includes('sessionReady = true'));
 });
 
+Deno.test('sibling lock-off waits for the IndexedDB marker commit', async () => {
+	const runtime = await Deno.readTextFile(new URL('./app/lock.svelte.ts', import.meta.url));
+	assert(runtime.includes('await writeIndependentMark'));
+	assert(runtime.includes('settleMark'));
+	const refresh = runtime.split('async function refreshMark')[1]?.split('function storedSnap')[0] ?? '';
+	assert(refresh.includes('settleMark'));
+});
+
 Deno.test('lock marker stays on the device and is not sent as a cookie', async () => {
 	const runtime = await Deno.readTextFile(new URL('./app/lock.svelte.ts', import.meta.url));
 	const storage = await Deno.readTextFile(new URL('./storage.ts', import.meta.url));
