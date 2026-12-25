@@ -21,6 +21,8 @@
 	let busy = $state(false);
 	let pad = $state(true);
 	let fileBytes = $state<Uint8Array | null>(null);
+	let fileName = $state('');
+	let fileInput = $state<HTMLInputElement | null>(null);
 	let mode = $state<'unlock' | 'forgot' | 'renew' | 'erase1' | 'erase2'>('unlock');
 	let tick = $state(0);
 	let wasDamaged = false;
@@ -56,6 +58,7 @@
 		const file = input.files?.[0];
 		input.value = '';
 		if (!file) return;
+		fileName = file.name;
 		fileBytes = new Uint8Array(await file.arrayBuffer());
 	}
 
@@ -149,7 +152,17 @@
 			</label>
 			<label>
 				<span>{t('lock_file')}</span>
-				<input data-lock-file type="file" accept=".miga,application/octet-stream" aria-label={t('lock_file')} onchange={onFile} />
+				<input
+					bind:this={fileInput}
+					class="file-input"
+					data-lock-file
+					type="file"
+					accept=".miga,application/octet-stream"
+					aria-label={t('lock_file')}
+					onchange={onFile}
+				/>
+				<button type="button" class="file-btn" onclick={() => fileInput?.click()}>{t('rs_file')}</button>
+				{#if fileName}<p class="file-name">{fileName}</p>{/if}
 			</label>
 			{#if waitLeft > 0}<p class="notice" role="status">{t('lock_wait', { n: waitLeft })}</p>{/if}
 			<button type="submit" class="primary" disabled={busy || !pass || waitLeft > 0}>{t('lock_unlock')}</button>
@@ -186,8 +199,14 @@
 		align-content: start;
 		padding: 1.25rem;
 		overflow: auto;
-		background: var(--bg, #f4f1ea);
-		color: var(--fg, #1b1b1b);
+		background: var(--bg);
+		color: var(--text);
+	}
+	@media (min-width: 480px) {
+		.lock-screen {
+			place-items: center;
+			align-content: center;
+		}
 	}
 	.card {
 		box-sizing: border-box;
@@ -196,6 +215,10 @@
 		min-width: 0;
 		display: grid;
 		gap: 0.75rem;
+		padding: 1.1rem 1.15rem 1.25rem;
+		border-radius: var(--radius-lg);
+		background: var(--panel);
+		box-shadow: 0 0 0 1px var(--line);
 	}
 	label {
 		display: grid;
@@ -210,13 +233,93 @@
 		max-width: 100%;
 		min-width: 0;
 	}
-	input {
+	input:not(.file-input) {
+		min-height: 44px;
 		font: inherit;
-		padding: 0.7rem 0.8rem;
-		border-radius: 0.6rem;
-		border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+		padding: 0.55rem 0.75rem;
+		border-radius: var(--radius);
+		border: 1px solid var(--line-strong);
+		background: var(--bg);
+		color: var(--text);
+	}
+	input:not(.file-input):focus {
+		border-color: var(--accent-2);
+		outline: none;
+	}
+	input:not(.file-input):focus-visible {
+		outline: 2px solid var(--accent-2);
+		outline-offset: 2px;
+	}
+	.file-input {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: -1px;
+		overflow: hidden;
+		clip: rect(0, 0, 0, 0);
+		white-space: nowrap;
+		border: 0;
+	}
+	button {
+		min-height: 44px;
+		padding: 0.5rem 0.9rem;
+		border: 1px solid var(--line-strong);
+		border-radius: var(--radius);
 		background: transparent;
-		color: inherit;
+		color: var(--link);
+		font: inherit;
+		font-size: 0.9rem;
+		font-weight: 500;
+		cursor: pointer;
+	}
+	button:hover:not(:disabled) {
+		border-color: var(--accent);
+		background: var(--accent);
+		color: var(--accent-ink);
+	}
+	button.primary {
+		border-color: var(--accent);
+		background: var(--accent);
+		color: var(--accent-ink);
+	}
+	button.primary:hover:not(:disabled) {
+		border-color: var(--accent-2);
+		background: var(--accent-2);
+	}
+	button.quiet {
+		background: transparent;
+		color: var(--link);
+	}
+	button.danger,
+	button.quiet.danger {
+		border-color: var(--danger);
+		background: transparent;
+		color: var(--danger);
+	}
+	button.danger:hover:not(:disabled),
+	button.quiet.danger:hover:not(:disabled) {
+		border-color: var(--danger);
+		background: var(--danger);
+		color: var(--bg);
+	}
+	button:disabled {
+		opacity: 0.45;
+		cursor: default;
+	}
+	button:focus-visible {
+		outline: 2px solid var(--accent-2);
+		outline-offset: 2px;
+	}
+	.file-name,
+	.hint,
+	.notice {
+		margin: 0;
+		color: var(--muted);
+		font-size: var(--fs-small);
+	}
+	.notice {
+		color: var(--text);
 	}
 	h1,
 	p,
@@ -227,6 +330,7 @@
 	}
 	h1 {
 		margin: 0;
+		color: var(--heading);
 		font-size: 1.35rem;
 	}
 </style>

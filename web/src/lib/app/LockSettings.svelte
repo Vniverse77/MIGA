@@ -139,7 +139,13 @@
 		width: 100%;
 		max-width: 100%;
 		min-width: 0;
+		display: grid;
+		gap: 0.75rem;
+		padding: 1rem 1.1rem 1.15rem;
 		overflow: auto;
+		border-radius: var(--radius-lg);
+		background: var(--panel);
+		color: var(--text);
 	}
 	label,
 	.seg,
@@ -153,17 +159,114 @@
 		min-width: 0;
 		overflow-wrap: anywhere;
 	}
-	input,
+	label {
+		display: grid;
+		gap: 0.35rem;
+	}
+	input:not([type='checkbox']) {
+		width: 100%;
+		min-height: 44px;
+		padding: 0.55rem 0.75rem;
+		border: 1px solid var(--line-strong);
+		border-radius: var(--radius);
+		background: var(--bg);
+		color: var(--text);
+		font: inherit;
+	}
+	input:not([type='checkbox']):focus {
+		border-color: var(--accent-2);
+		outline: none;
+	}
+	input:not([type='checkbox']):focus-visible {
+		outline: 2px solid var(--accent-2);
+		outline-offset: 2px;
+	}
 	button {
 		width: 100%;
+		min-height: 44px;
+		padding: 0.5rem 0.9rem;
+		border: 1px solid var(--line-strong);
+		border-radius: var(--radius);
+		background: transparent;
+		color: var(--link);
+		font: inherit;
+		font-size: 0.9rem;
+		font-weight: 500;
+		cursor: pointer;
+	}
+	button:hover:not(:disabled) {
+		border-color: var(--accent);
+		background: var(--accent);
+		color: var(--accent-ink);
+	}
+	button.primary {
+		border-color: var(--accent);
+		background: var(--accent);
+		color: var(--accent-ink);
+	}
+	button.primary:hover:not(:disabled) {
+		border-color: var(--accent-2);
+		background: var(--accent-2);
+	}
+	button.quiet {
+		background: transparent;
+		color: var(--link);
+	}
+	button.danger {
+		border-color: var(--danger);
+		color: var(--danger);
+	}
+	button.danger:hover:not(:disabled) {
+		border-color: var(--danger);
+		background: var(--danger);
+		color: var(--bg);
+	}
+	button:disabled {
+		opacity: 0.45;
+		cursor: default;
+	}
+	button:focus-visible {
+		outline: 2px solid var(--accent-2);
+		outline-offset: 2px;
 	}
 	.seg {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.4rem;
+		gap: 0.5rem;
 	}
 	.seg button {
 		width: auto;
 		flex: 1 1 8rem;
+	}
+	.seg button[aria-pressed='true'] {
+		border-color: var(--accent);
+		background: var(--accent);
+		color: var(--accent-ink);
+		font-weight: 700;
+	}
+	.check {
+		display: flex;
+		align-items: center;
+		gap: 0.55rem;
+		min-height: 44px;
+	}
+	.check input {
+		width: 1.15rem;
+		height: 1.15rem;
+		accent-color: var(--accent);
+	}
+	.hint,
+	.notice {
+		margin: 0;
+		color: var(--muted);
+		font-size: var(--fs-small);
+	}
+	.notice {
+		color: var(--text);
+	}
+	h2 {
+		margin: 0;
+		color: var(--heading);
+		font-size: 1.05rem;
 	}
 </style>
