@@ -3,6 +3,12 @@ export function cleanActivityTs(value: unknown): number {
 	return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
 }
 
+/** Strips device-local fields (such as `added`) before sending a contact over device sync or writing it into a backup. */
+export function wireContact<T extends { added?: number }>(contact: T): Omit<T, 'added'> {
+	const { added: _added, ...wire } = contact;
+	return wire;
+}
+
 export type ChatOrderContact = { address: string; request?: boolean; added?: number };
 export type ChatOrderGroup = { state: { id: string }; since?: number };
 export type ChatOrderRow<C extends ChatOrderContact, G extends ChatOrderGroup> = {

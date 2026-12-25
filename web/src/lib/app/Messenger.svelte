@@ -30,7 +30,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { collectGroupMedia, extractMessageMedia, runMediaGc } from '../media-gc';
 	import { isChatMuted } from '../chat-mute';
 	import { formatAttLabel } from '../att-label';
-	import { orderChatRows } from '../chat-order';
+	import { orderChatRows, wireContact } from '../chat-order';
 	import PhotoCrop from './PhotoCrop.svelte';
 	import { avatarUrl, groupAvatarUrl } from '../avatar';
 	import { GroupsController } from './groups.svelte';
@@ -1980,7 +1980,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			void loadPeerPhoto(c.address).then((p) => p?.att && syncSend(to, { k: 'photo', peer: c.address, att: p.att }));
 		}
 		for (let i = 0; i < all.length; i += 50) {
-			syncSend(to, { k: 'state', contacts: all.slice(i, i + 50) });
+			syncSend(to, { k: 'state', contacts: all.slice(i, i + 50).map(wireContact) });
 		}
 		// Groups: records first, then their messages (the sync kinds are idempotent).
 		void gc?.snapshot().then((items) => items.forEach((m) => syncSend(to, m)));
@@ -3021,7 +3021,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (contact.hidePhoto) delete contact.hidePhoto;
 		else contact.hidePhoto = true;
 		persist();
-		syncAll({ k: 'state', contacts: [$state.snapshot(contact)] });
+		syncAll({ k: 'state', contacts: [wireContact($state.snapshot(contact))] });
 	}
 
 	function ensureContact(address: string, name?: string, request?: { unverified?: boolean }): void {
@@ -3698,7 +3698,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		reviveContact(address, now);
 		contacts.push(contact);
 		persist();
-		syncAll({ k: 'state', contacts: [{ address, name, custom }] });
+		syncAll({ k: 'state', contacts: [wireContact(contact)] });
 	}
 
 	/**
@@ -3883,7 +3883,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			photo,
 			pins: $state.snapshot(pins),
 			profile: $state.snapshot(profile),
-			contacts: $state.snapshot(contacts),
+			contacts: $state.snapshot(contacts).map(wireContact),
 			blocked: $state.snapshot(blocked),
 			muted: $state.snapshot(muted),
 			chats: $state.snapshot(chats),
@@ -3989,7 +3989,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		else delete contact.verified;
 		delete contact.keyChanged;
 		saveContacts($state.snapshot(contacts));
-		syncAll({ k: 'state', contacts: [$state.snapshot(contact)] });
+		syncAll({ k: 'state', contacts: [wireContact($state.snapshot(contact))] });
 	}
 
 	function dismissChanged(address: string): void {
@@ -4587,8 +4587,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		flushAcks();
 		persist();
 		syncAll({ k: 'accept', peer: address });
-		const { added: _added, ...wireContact } = $state.snapshot(contact);
-		syncAll({ k: 'state', contacts: [wireContact] });
+		syncAll({ k: 'state', contacts: [wireContact($state.snapshot(contact))] });
 		if (open) openChat(address);
 	}
 

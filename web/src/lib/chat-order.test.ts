@@ -93,3 +93,48 @@ Deno.test('regression: Messenger.svelte chatRows does not return early without g
 		'chatContacts must share chatRows order (for keyboard steps and quick switcher), not unsorted orderWithPins'
 	);
 });
+
+Deno.test('wireContact strips device-local added while keeping wire fields, and Messenger.svelte uses it everywhere', async () => {
+	const mod = (await import('./chat-order.ts')) as Record<string, unknown>;
+	assertEquals(typeof mod.wireContact, 'function', 'chat-order.ts must export wireContact');
+	const wireContact = mod.wireContact as <T extends { added?: number }>(c: T) => Omit<T, 'added'>;
+	const full = { address: 'a'.repeat(64), name: 'Ada', custom: true, hidePhoto: true, verified: '123', added: 1700000000000 };
+	const wire = wireContact(full);
+	assertEquals('added' in wire, false, 'wireContact must drop added');
+	assertEquals(wire, { address: 'a'.repeat(64), name: 'Ada', custom: true, hidePhoto: true, verified: '123' });
+
+	const src = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const contactSendLines = src.split('\n').filter((l) => /\bcontacts:\s*/.test(l) && !l.trim().startsWith('//'));
+	assertEquals(contactSendLines.length >= 6, true, 'expected all contact sync and backup snapshot sites');
+	for (const line of contactSendLines) {
+		assertEquals(
+			line.includes('wireContact'),
+			true,
+			`contact sync/backup line does not strip local-only fields via wireContact: ${line.trim()}`
+		);
+	}
+});
+
+Deno.test('contact added timestamp survives saveContacts + reload through storage', async () => {
+	const { loadData, saveContacts } = await import('./storage.ts');
+	const origLocal = globalThis.localStorage;
+	const map = new Map<string, string>();
+	const ls = {
+		get length() { return map.size; },
+		clear: () => map.clear(),
+		getItem: (k: string) => map.get(k) ?? null,
+		key: (i: number) => [...map.keys()][i] ?? null,
+		removeItem: (k: string) => { map.delete(k); },
+		setItem: (k: string, v: string) => { map.set(k, String(v)); }
+	};
+	Object.defineProperty(globalThis, 'localStorage', { value: ls, configurable: true, writable: true });
+	try {
+		const addr = 'b'.repeat(64);
+		saveContacts([{ address: addr, name: 'Bora', added: 1700000123456 }]);
+		const reloaded = await loadData();
+		assertEquals(reloaded.contacts.length, 1);
+		assertEquals(reloaded.contacts[0].added, 1700000123456);
+	} finally {
+		Object.defineProperty(globalThis, 'localStorage', { value: origLocal, configurable: true, writable: true });
+	}
+});
