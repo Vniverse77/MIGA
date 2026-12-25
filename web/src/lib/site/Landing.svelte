@@ -3,10 +3,15 @@
 	import { VERSION_LABEL } from '../version';
 	import SiteHeader from './SiteHeader.svelte';
 	import CopyButton from './CopyButton.svelte';
-	import { t } from '../i18n.svelte';
+	import { t, translate, type Lang } from '../i18n.svelte';
 	import { RELEASE_VERSION, URLS, YAY, FLATPAK_CMD } from './release';
 	import type { MessageKey } from '../i18n.svelte';
 	import type { SceneHandle } from './landing-scene';
+
+	// /tr/ and /tk/ pass lang so prerender does not depend on the module-level current language.
+	let { lang }: { lang?: Lang } = $props();
+	const tt = (key: MessageKey, vars?: Record<string, string | number>) =>
+		lang ? translate(lang, key, vars) : t(key, vars);
 
 	type Os = 'android' | 'linux' | 'web' | 'windows';
 
@@ -30,7 +35,7 @@
 
 	// "Title|Body" strings from the dictionary.
 	const pair = (key: MessageKey): [string, string] => {
-		const s = t(key);
+		const s = tt(key);
 		const i = s.indexOf('|');
 		return i < 0 ? [s, ''] : [s.slice(0, i), s.slice(i + 1)];
 	};
@@ -44,7 +49,7 @@
 	// so the box also offers Gmail's web compose page and the address to copy.
 	const TESTER_MAIL = 'support@vniverse77.com';
 	let testerQuery = $derived(
-		`subject=${encodeURIComponent(t('lp_test_subject'))}&body=${encodeURIComponent(t('lp_test_body'))}`
+		`subject=${encodeURIComponent(tt('lp_test_subject'))}&body=${encodeURIComponent(tt('lp_test_body'))}`
 	);
 	let testerMail = $derived(`mailto:${TESTER_MAIL}?${testerQuery}`);
 	let testerGmail = $derived(
@@ -72,7 +77,7 @@
 	];
 
 	const phoneShots = ['list', 'address', 'address', 'chat', 'chat', 'requests'];
-	const shotAlt = $derived(t('lp_shot_alt'));
+	const shotAlt = $derived(tt('lp_shot_alt'));
 
 	onMount(() => {
 		const ua = navigator.userAgent;
@@ -166,7 +171,7 @@
 	/>
 </svelte:head>
 
-<SiteHeader />
+<SiteHeader {lang} landingLang />
 
 <canvas bind:this={canvas} class="stage" class:on={glReady} aria-hidden="true"></canvas>
 
@@ -177,14 +182,14 @@
 			<div class="pitch">
 				<p class="badge">
 					<img class="badge-mascot" src="/santa-v77.webp" alt="Santa V77 seasonal mascot" width="22" height="22" />
-					<span>{t('badge')}</span>
+					<span>{tt('badge')}</span>
 				</p>
 				<h1>MIGA</h1>
 				<p class="sub">Make Internet Great Again</p>
-				<p class="lead">{t('lead')}</p>
+				<p class="lead">{tt('lead')}</p>
 				<div class="cta">
-					<a class="btn primary" href="/download/">{t('dp_nav')}<kbd aria-hidden="true">D</kbd></a>
-					<a class="btn outline" href="/app/">{t('lp_open_web')}</a>
+					<a class="btn primary" href="/download/">{tt('dp_nav')}<kbd aria-hidden="true">D</kbd></a>
+					<a class="btn outline" href="/app/">{tt('lp_open_web')}</a>
 					<a
 						class="btn ghost-star"
 						href="https://github.com/Vniverse77/MIGA"
@@ -197,24 +202,24 @@
 					</a>
 				</div>
 				<ul class="chips">
-					<li>{t('lp_chip_1')}</li>
-					<li>{t('lp_chip_2')}</li>
-					<li>{t('lp_chip_3')}</li>
-					<li>{t('lp_chip_4')}</li>
+					<li>{tt('lp_chip_1')}</li>
+					<li>{tt('lp_chip_2')}</li>
+					<li>{tt('lp_chip_3')}</li>
+					<li>{tt('lp_chip_4')}</li>
 					<li class="ver">{VERSION_LABEL}</li>
 				</ul>
 			</div>
 			<div class="slot" aria-hidden={glReady}>
-				<img class="fallback" src="/android-chrome-512x512.png" alt={t('lp_alt_icon')} width="512" height="512" fetchpriority="high" />
+				<img class="fallback" src="/android-chrome-512x512.png" alt={tt('lp_alt_icon')} width="512" height="512" fetchpriority="high" />
 			</div>
-			<a class="scroll" href="#why" aria-label={t('lp_scroll')}><span>{t('lp_scroll')}</span><i></i></a>
+			<a class="scroll" href="#why" aria-label={tt('lp_scroll')}><span>{tt('lp_scroll')}</span><i></i></a>
 		</section>
 
 		<!-- WHY -->
 		<section id="why" class="lane left wrap" data-stage>
 			<div class="col">
-				<h2 data-reveal>{t('lp_why_title')}</h2>
-				<p class="section-lead" data-reveal>{t('lp_why_lead')}</p>
+				<h2 data-reveal>{tt('lp_why_title')}</h2>
+				<p class="section-lead" data-reveal>{tt('lp_why_lead')}</p>
 				<div class="stack">
 					{#each why as [title, body], i (i)}
 						<article class="card" data-reveal style="--d:{i * 70}ms">
@@ -225,8 +230,8 @@
 					{/each}
 				</div>
 				<aside class="note" data-reveal>
-					<h3>{t('lp_limits_title')}</h3>
-					<p>{t('lp_limits_text')}</p>
+					<h3>{tt('lp_limits_title')}</h3>
+					<p>{tt('lp_limits_text')}</p>
 				</aside>
 			</div>
 		</section>
@@ -234,8 +239,8 @@
 		<!-- DOWNLOAD AND INSTALL -->
 		<section id="install" class="lane right wrap" data-stage>
 			<div class="col">
-				<h2 data-reveal>{t('lp_inst_title')} <span class="tag">{VERSION_LABEL}</span></h2>
-				<p class="section-lead" data-reveal>{t('lp_inst_lead')}</p>
+				<h2 data-reveal>{tt('lp_inst_title')} <span class="tag">{VERSION_LABEL}</span></h2>
+				<p class="section-lead" data-reveal>{tt('lp_inst_lead')}</p>
 
 				<div class="tabs" role="tablist" data-reveal>
 					{#each ['android', 'linux', 'web', 'windows'] as o (o)}
@@ -253,60 +258,60 @@
 									<h3>{title}</h3>
 									<p>{body}</p>
 									{#if i === 2}
-										<div class="cmd"><code>{SHA_APK}</code><CopyButton text={SHA_APK} /></div>
+										<div class="cmd"><code>{SHA_APK}</code><CopyButton {lang} text={SHA_APK} /></div>
 									{/if}
 								</li>
 							{/each}
 						</ol>
 						<div class="actions">
-							<a class="btn primary" href={URLS.apk} download>{t('dl_android_btn')}</a>
-							<a class="btn outline" href="/download/">{t('lp_inst_files')}</a>
+							<a class="btn primary" href={URLS.apk} download>{tt('dl_android_btn')}</a>
+							<a class="btn outline" href="/download/">{tt('lp_inst_files')}</a>
 						</div>
 						<div class="tester" id="tester">
-							<h3>{t('lp_test_title')}</h3>
-							<p>{t('lp_test_lead')}</p>
+							<h3>{tt('lp_test_title')}</h3>
+							<p>{tt('lp_test_lead')}</p>
 							<div class="actions">
-								<a class="btn outline" href={testerMail}>{t('lp_test_btn')}</a>
-								<a class="btn outline" href={testerGmail} target="_blank" rel="noopener noreferrer">{t('lp_test_gmail')}</a>
+								<a class="btn outline" href={testerMail}>{tt('lp_test_btn')}</a>
+								<a class="btn outline" href={testerGmail} target="_blank" rel="noopener noreferrer">{tt('lp_test_gmail')}</a>
 							</div>
-							<div class="cmd"><code>{TESTER_MAIL}</code><CopyButton text={TESTER_MAIL} /></div>
-							<p class="fine">{t('lp_test_note')}</p>
+							<div class="cmd"><code>{TESTER_MAIL}</code><CopyButton {lang} text={TESTER_MAIL} /></div>
+							<p class="fine">{tt('lp_test_note')}</p>
 						</div>
 					{:else if os === 'linux'}
-						<p class="intro">{t('lp_l_intro')}</p>
+						<p class="intro">{tt('lp_l_intro')}</p>
 						<div class="way">
-							<h3>{t('lp_l_deb')}</h3>
-							<div class="cmd"><code>{DEB_CMD}</code><CopyButton text={DEB_CMD} /></div>
-							<a class="txt" href={URLS.deb}>{t('dp_deb')} →</a>
+							<h3>{tt('lp_l_deb')}</h3>
+							<div class="cmd"><code>{DEB_CMD}</code><CopyButton {lang} text={DEB_CMD} /></div>
+							<a class="txt" href={URLS.deb}>{tt('dp_deb')} →</a>
 						</div>
 						<div class="way">
-							<h3>{t('lp_l_flatpak')}</h3>
-							<div class="cmd"><code>{FLATPAK_CMD}</code><CopyButton text={FLATPAK_CMD} /></div>
-							<p class="hint">{t('lp_l_flatpak_run')}</p>
-							<div class="cmd"><code>{FLATPAK_RUN}</code><CopyButton text={FLATPAK_RUN} /></div>
-							<a class="txt" href={URLS.flatpak}>{t('dp_flatpak')} →</a>
+							<h3>{tt('lp_l_flatpak')}</h3>
+							<div class="cmd"><code>{FLATPAK_CMD}</code><CopyButton {lang} text={FLATPAK_CMD} /></div>
+							<p class="hint">{tt('lp_l_flatpak_run')}</p>
+							<div class="cmd"><code>{FLATPAK_RUN}</code><CopyButton {lang} text={FLATPAK_RUN} /></div>
+							<a class="txt" href={URLS.flatpak}>{tt('dp_flatpak')} →</a>
 						</div>
 						<div class="way">
-							<h3>{t('lp_l_aur')}</h3>
-							<div class="cmd"><code>{YAY}</code><CopyButton text={YAY} /></div>
-							<a class="txt" href={URLS.aur}>{t('dl_aur_link')} →</a>
+							<h3>{tt('lp_l_aur')}</h3>
+							<div class="cmd"><code>{YAY}</code><CopyButton {lang} text={YAY} /></div>
+							<a class="txt" href={URLS.aur}>{tt('dl_aur_link')} →</a>
 						</div>
 						<div class="way">
-							<h3>{t('lp_l_verify')}</h3>
-							<div class="cmd"><code>{SHA_LINUX}</code><CopyButton text={SHA_LINUX} /></div>
-							<a class="txt" href={URLS.sha}>{t('dp_sha')} →</a>
+							<h3>{tt('lp_l_verify')}</h3>
+							<div class="cmd"><code>{SHA_LINUX}</code><CopyButton {lang} text={SHA_LINUX} /></div>
+							<a class="txt" href={URLS.sha}>{tt('dp_sha')} →</a>
 						</div>
-						<div class="actions"><a class="btn outline" href="/download/">{t('lp_inst_files')}</a></div>
+						<div class="actions"><a class="btn outline" href="/download/">{tt('lp_inst_files')}</a></div>
 					{:else if os === 'web'}
 						<ol class="steps">
 							{#each webSteps as [title, body], i (i)}
 								<li><h3>{title}</h3><p>{body}</p></li>
 							{/each}
 						</ol>
-						<div class="actions"><a class="btn primary" href="/app/">{t('dl_web_btn')}</a></div>
+						<div class="actions"><a class="btn primary" href="/app/">{tt('dl_web_btn')}</a></div>
 					{:else}
-						<p class="intro">{t('lp_win_soon')}</p>
-						<div class="actions"><a class="btn primary" href="/app/">{t('dl_web_btn')}</a></div>
+						<p class="intro">{tt('lp_win_soon')}</p>
+						<div class="actions"><a class="btn primary" href="/app/">{tt('dl_web_btn')}</a></div>
 					{/if}
 				</div>
 			</div>
@@ -315,8 +320,8 @@
 		<!-- GETTING STARTED -->
 		<section id="start" class="lane left wrap" data-stage>
 			<div class="col">
-				<h2 data-reveal>{t('lp_start_title')}</h2>
-				<p class="section-lead" data-reveal>{t('lp_start_lead')}</p>
+				<h2 data-reveal>{tt('lp_start_title')}</h2>
+				<p class="section-lead" data-reveal>{tt('lp_start_lead')}</p>
 				<ol class="timeline">
 					{#each startSteps as [title, body], i (i)}
 						<li data-step={i} class:active={activeStep === i} data-reveal>
@@ -345,8 +350,8 @@
 
 		<!-- FEATURES -->
 		<section id="features" class="wrap" data-stage>
-			<h2 data-reveal>{t('lp_feat_title')}</h2>
-			<p class="section-lead" data-reveal>{t('lp_feat_lead')}</p>
+			<h2 data-reveal>{tt('lp_feat_title')}</h2>
+			<p class="section-lead" data-reveal>{tt('lp_feat_lead')}</p>
 			<div class="grid">
 				{#each features as [title, body], i (i)}
 					<article class="card feat" data-reveal style="--d:{(i % 3) * 70}ms">
@@ -362,8 +367,8 @@
 		<section id="how" class="how" data-stage data-how>
 			<div class="pin">
 				<div class="wrap head">
-					<h2>{t('lp_how_title')}</h2>
-					<p class="section-lead"><span class="lead-scroll">{t('lp_how_lead')}</span><span class="lead-steps">{t('lp_how_lead_short')}</span></p>
+					<h2>{tt('lp_how_title')}</h2>
+					<p class="section-lead"><span class="lead-scroll">{tt('lp_how_lead')}</span><span class="lead-steps">{tt('lp_how_lead_short')}</span></p>
 				</div>
 				<div class="wrap caps">
 					{#each howSteps as [title, body], i (i)}
@@ -379,27 +384,27 @@
 
 		<section class="wrap see" data-reveal>
 			<div class="card good">
-				<h3>{t('lp_blind_title')}</h3>
+				<h3>{tt('lp_blind_title')}</h3>
 				<ul>
-					<li>{t('lp_blind1')}</li>
-					<li>{t('lp_blind2')}</li>
-					<li>{t('lp_blind3')}</li>
+					<li>{tt('lp_blind1')}</li>
+					<li>{tt('lp_blind2')}</li>
+					<li>{tt('lp_blind3')}</li>
 				</ul>
 			</div>
 			<div class="card warn">
-				<h3>{t('lp_see_title')}</h3>
+				<h3>{tt('lp_see_title')}</h3>
 				<ul>
-					<li>{t('lp_see1')}</li>
-					<li>{t('lp_see2')}</li>
-					<li>{t('lp_see3')}</li>
+					<li>{tt('lp_see1')}</li>
+					<li>{tt('lp_see2')}</li>
+					<li>{tt('lp_see3')}</li>
 				</ul>
 			</div>
 		</section>
 
 		{#if VIDEO_SRC}
 			<section class="wrap video" data-reveal>
-				<h2>{t('lp_video_title')}</h2>
-				<p class="section-lead">{t('lp_video_lead')}</p>
+				<h2>{tt('lp_video_title')}</h2>
+				<p class="section-lead">{tt('lp_video_lead')}</p>
 				<!-- svelte-ignore a11y_media_has_caption -->
 				<video controls preload="none" poster={VIDEO_POSTER} src={VIDEO_SRC}></video>
 			</section>
@@ -408,7 +413,7 @@
 		<!-- FAQ -->
 		<section id="faq" class="lane right wrap" data-stage>
 			<div class="col">
-				<h2 data-reveal>{t('lp_faq_title')}</h2>
+				<h2 data-reveal>{tt('lp_faq_title')}</h2>
 				<div class="faq">
 					{#each faq as [q, a], i (i)}
 						<details data-reveal style="--d:{(i % 4) * 50}ms">
@@ -423,11 +428,11 @@
 		<!-- END -->
 		<section class="lane left wrap endcta" data-stage>
 			<div class="col">
-				<h2 data-reveal>{t('lp_end_title')}</h2>
-				<p class="section-lead" data-reveal>{t('lp_end_lead')}</p>
+				<h2 data-reveal>{tt('lp_end_title')}</h2>
+				<p class="section-lead" data-reveal>{tt('lp_end_lead')}</p>
 				<div class="cta" data-reveal>
-					<a class="btn primary" href="/download/">{t('dp_nav')}<kbd aria-hidden="true">D</kbd></a>
-					<a class="btn outline" href="/app/">{t('lp_open_web')}</a>
+					<a class="btn primary" href="/download/">{tt('dp_nav')}<kbd aria-hidden="true">D</kbd></a>
+					<a class="btn outline" href="/app/">{tt('lp_open_web')}</a>
 				</div>
 			</div>
 		</section>
@@ -435,14 +440,14 @@
 
 	<footer>
 		<div class="wrap foot">
-			<p class="warning">{t('warning')}</p>
+			<p class="warning">{tt('warning')}</p>
 			<nav aria-label="Footer">
-				<a href="/privacy/">{t('legal_privacy')}</a>
-				<a href="/terms/">{t('legal_terms')}</a>
-				<a href="/kvkk/">{t('legal_kvkk')}</a>
-				<a href="/data-deletion/">{t('legal_deletion')}</a>
-				<a href="/child-safety/">{t('legal_child')}</a>
-				<a href="https://github.com/Vniverse77/MIGA">{t('nav_source')}</a>
+				<a href="/privacy/">{tt('legal_privacy')}</a>
+				<a href="/terms/">{tt('legal_terms')}</a>
+				<a href="/kvkk/">{tt('legal_kvkk')}</a>
+				<a href="/data-deletion/">{tt('legal_deletion')}</a>
+				<a href="/child-safety/">{tt('legal_child')}</a>
+				<a href="https://github.com/Vniverse77/MIGA">{tt('nav_source')}</a>
 				<a href="https://forum.vniverse77.com/">Forum</a>
 				<a href="https://vniverse77.com/">Vniverse77</a>
 			</nav>

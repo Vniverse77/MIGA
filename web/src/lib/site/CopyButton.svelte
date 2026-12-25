@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { t } from '../i18n.svelte';
+	import { t, translate, type Lang } from '../i18n.svelte';
 	import { clipboardAvailable, copyText } from '../clipboard';
 
-	let { text }: { text: string } = $props();
+	let { text, lang }: { text: string; lang?: Lang } = $props();
+	const tt = (key: Parameters<typeof t>[0]) => (lang ? translate(lang, key) : t(key));
 	let done = $state(false);
 	let failed = $state(false);
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -21,7 +22,7 @@
 			timer = setTimeout(() => (failed = false), 4000);
 		}
 	}
-	const label = $derived(done ? t('dl_copied') : failed ? (clipboardAvailable() ? t('n_copy_failed') : t('n_copy_insecure')) : t('dl_copy'));
+	const label = $derived(done ? tt('dl_copied') : failed ? (clipboardAvailable() ? tt('n_copy_failed') : tt('n_copy_insecure')) : tt('dl_copy'));
 </script>
 
 <button type="button" class="copy-btn" class:done class:failed aria-live="polite" aria-label={label} title={label} onclick={copy}>

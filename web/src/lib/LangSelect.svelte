@@ -1,8 +1,10 @@
 <script lang="ts">
-	import { getLanguage, languages, setLanguage, t, type Lang } from './i18n.svelte';
+	import { getLanguage, languages, setLanguage, t, translate, type Lang } from './i18n.svelte';
 	import { layers } from './app/shortcuts.svelte';
 
 	// One styled dropdown on every platform, right under its button. In the app itself the choice is a page in Settings.
+	// On the landing page, hrefs turn each language into a link so /tr/ and /tk/ are real URLs.
+	let { lang, hrefs }: { lang?: Lang; hrefs?: Record<Lang, string> } = $props();
 	let open = $state(false);
 	// The back key closes the list first.
 	$effect(() => {
@@ -18,17 +20,23 @@
 	let root: HTMLDivElement | undefined = $state();
 	let button: HTMLButtonElement | undefined = $state();
 
-	const currentName = $derived(languages.find((l) => l.code === getLanguage())?.name ?? '');
+	const shown = $derived(lang ?? getLanguage());
+	const currentName = $derived(languages.find((l) => l.code === shown)?.name ?? '');
+	const label = $derived(lang ? translate(lang, 'language') : t('language'));
 
 	function show() {
 		index = Math.max(
 			0,
-			languages.findIndex((l) => l.code === getLanguage())
+			languages.findIndex((l) => l.code === shown)
 		);
 		open = true;
 	}
 
 	function choose(code: Lang) {
+		if (hrefs) {
+			location.assign(hrefs[code]);
+			return;
+		}
 		setLanguage(code);
 		open = false;
 		button?.focus();
@@ -63,7 +71,7 @@
 		bind:this={button}
 		type="button"
 		class="trigger"
-		aria-label={t('language')}
+		aria-label={label}
 		aria-haspopup="listbox"
 		aria-expanded={open}
 		onclick={() => (open ? (open = false) : show())}
@@ -74,13 +82,29 @@
 			<path d="M2 4.5 6 8.5 10 4.5" fill="none" stroke="currentColor" stroke-width="1.5" />
 		</svg>
 	</button>
-	{#if open}
-		<ul class="pop" role="listbox" aria-label={t('language')}>
+	{#if hrefs}
+		<!-- Always in the HTML so a crawler, and a visitor with scripts off, can follow the language URLs. -->
+		<ul class="pop" class:shut={!open} role="listbox" aria-label={label} hidden={!open}>
+			{#each languages as language, i (language.code)}
+				<li role="none" class:sel={language.code === shown} class:hot={i === index}>
+					<a
+						role="option"
+						href={hrefs[language.code]}
+						aria-selected={language.code === shown}
+						onpointerenter={() => (index = i)}
+					>
+						{language.name}
+					</a>
+				</li>
+			{/each}
+		</ul>
+	{:else if open}
+		<ul class="pop" role="listbox" aria-label={label}>
 			{#each languages as language, i (language.code)}
 				<li
 					role="option"
-					aria-selected={language.code === getLanguage()}
-					class:sel={language.code === getLanguage()}
+					aria-selected={language.code === shown}
+					class:sel={language.code === shown}
 					class:hot={i === index}
 					onpointerenter={() => (index = i)}
 					onclick={() => choose(language.code)}
@@ -140,6 +164,14 @@
 		white-space: nowrap;
 		cursor: pointer;
 		transition: background-color 0.11s ease;
+	}
+	.pop a {
+		display: block;
+		color: inherit;
+		text-decoration: none;
+	}
+	.pop.shut {
+		display: none;
 	}
 	@media (hover: none) {
 		.pop {

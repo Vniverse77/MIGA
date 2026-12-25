@@ -4,13 +4,19 @@
 	import '@fontsource-variable/jetbrains-mono/wght.css';
 	import { onMount } from 'svelte';
 	import { afterNavigate, goto } from '$app/navigation';
-	import { initLanguage, t } from '../lib/i18n.svelte';
+	import { page } from '$app/state';
+	import { applyPathLanguage, initLanguage, t } from '../lib/i18n.svelte';
+	import { pathLanguage } from '../lib/site/locale';
 	import { applyLook, initTheme } from '../lib/theme.svelte';
 	import { platform } from '../lib/platform';
 	import { markUpdateSeen, newerBuildOnServer } from '../lib/version';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
+
+	// Prerender runs pages one after another in one process. Reset the module language from the URL
+	// before children render, so /tr/ cannot leave Turkish behind for the next page.
+	applyPathLanguage(page.url.pathname);
 
 	// A cached copy keeps the app opening when the site cannot be reached; this tells the user when
 	// the server has a newer build than the one running.
@@ -65,12 +71,15 @@
 
 	let themed = false;
 	afterNavigate(() => {
+		applyPathLanguage(page.url.pathname);
 		if (themed) applyLook();
 	});
 
 	onMount(() => {
 		platform.setupWindow();
-		initLanguage();
+		// /tr/ and /tk/ keep the URL language and do not store it as the visitor's choice.
+		if (pathLanguage(location.pathname)) applyPathLanguage(location.pathname);
+		else initLanguage();
 		initTheme();
 		themed = true;
 		newerBuildOnServer().then((id) => id && showUpdate(id));

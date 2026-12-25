@@ -2,18 +2,24 @@
 	import { VERSION_LABEL, VERSION_TITLE } from '../version';
 	import Logo from '../Logo.svelte';
 	import LangSelect from '../LangSelect.svelte';
-	import { t } from '../i18n.svelte';
+	import { landingHref, t, translate, type Lang } from '../i18n.svelte';
 	import { isLight, shownPalette, toggleTheme } from '../theme.svelte';
 
 	// Shared top bar of the public pages. The D key opens /download (see +layout.svelte).
-	let { current = '' }: { current?: 'download' | '' } = $props();
+	let {
+		current = '',
+		lang,
+		landingLang = false
+	}: { current?: 'download' | ''; lang?: Lang; landingLang?: boolean } = $props();
+	const tt = (key: Parameters<typeof t>[0]) => (lang ? translate(lang, key) : t(key));
+	const home = $derived(lang ? landingHref[lang] : '/');
 
 	const light = $derived(isLight(shownPalette()));
 </script>
 
 <header class="top">
 	<div class="wrap bar">
-		<a class="brand" href="/">
+		<a class="brand" href={home}>
 			<Logo size={30} />
 			<span>MIGA</span>
 			<span class="ver" title={VERSION_TITLE}>{VERSION_LABEL}</span>
@@ -24,8 +30,8 @@
 				<span>Vniverse77 ↗</span>
 			</a>
 			<a class="link" href="https://forum.vniverse77.com/">Forum</a>
-			<a class="link" href="https://github.com/Vniverse77/MIGA">{t('nav_source')}</a>
-			<LangSelect />
+			<a class="link" href="https://github.com/Vniverse77/MIGA">{tt('nav_source')}</a>
+			<LangSelect {lang} hrefs={landingLang ? landingHref : undefined} />
 			<button
 				type="button"
 				class="theme-pill"
@@ -42,9 +48,9 @@
 				aria-keyshortcuts="D"
 				aria-current={current === 'download' ? 'page' : undefined}
 			>
-				<span>{t('dp_nav')}</span><kbd aria-hidden="true">D</kbd>
+				<span>{tt('dp_nav')}</span><kbd aria-hidden="true">D</kbd>
 			</a>
-			<a class="btn primary small" href="/app/">{t('nav_app')}</a>
+			<a class="btn primary small" href="/app/">{tt('nav_app')}</a>
 		</nav>
 	</div>
 </header>

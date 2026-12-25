@@ -2,6 +2,7 @@
 // The choice is stored in this browser only and never sent anywhere.
 
 import { landingEn, landingTr, landingTk } from './site/landing-copy';
+import { pathLanguage } from './site/locale';
 
 const en = {
 	...landingEn,
@@ -1860,11 +1861,30 @@ export const languages: { code: Lang; name: string }[] = [
 	{ code: 'tr', name: 'Türkçe' }
 ];
 
+/** Landing URLs. `/` stays the English (and saved-choice) page; `/tr/` and `/tk/` are fixed by the path. */
+export const landingHref: Record<Lang, string> = { en: '/', tr: '/tr/', tk: '/tk/' };
+
 const KEY_LANG = 'miga.lang';
 const isLang = (value: unknown): value is Lang =>
 	typeof value === 'string' && Object.hasOwn(dictionaries, value);
 
 let current = $state<Lang>('en');
+
+export { pathLanguage } from './site/locale';
+
+/**
+ * Sets the module language for this prerender or navigation.
+ * URL-locked pages never write localStorage. Unlocked pages prerender as English, matching today's HTML.
+ */
+export function applyPathLanguage(pathname: string): void {
+	const locked = pathLanguage(pathname);
+	if (locked) {
+		current = locked;
+		if (typeof document !== 'undefined') document.documentElement.lang = locked;
+		return;
+	}
+	if (typeof window === 'undefined') current = 'en';
+}
 
 /** Reads the saved choice, or falls back to the browser's preferred languages. Browser only. */
 export function initLanguage(): void {
@@ -1895,11 +1915,16 @@ export function setLanguage(lang: Lang): void {
 	}
 }
 
-/** Translates a key. Reading it inside a template keeps the text in step with the language. */
-export function t(key: MessageKey, vars?: Record<string, string | number>): string {
-	let text: string = dictionaries[current][key];
+/** Translates a key in a chosen language, without reading or writing the module-level current language. */
+export function translate(lang: Lang, key: MessageKey, vars?: Record<string, string | number>): string {
+	let text: string = dictionaries[lang][key];
 	if (vars) {
 		for (const [name, value] of Object.entries(vars)) text = text.replaceAll(`{${name}}`, String(value));
 	}
 	return text;
+}
+
+/** Translates a key. Reading it inside a template keeps the text in step with the language. */
+export function t(key: MessageKey, vars?: Record<string, string | number>): string {
+	return translate(current, key, vars);
 }
