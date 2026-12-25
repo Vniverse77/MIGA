@@ -80,14 +80,25 @@ class MigaWatchService : Service() {
       ACTION_TEST_NOTIFY -> return scheduleTest(intent)
       ACTION_CLEAR -> {
         testOnly = true
-        testRunnable?.let { handler.removeCallbacks(it) }
+        handler.removeCallbacksAndMessages(null)
         testRunnable = null
         closeSocket()
+        handledIds.clear()
+        notifiedIds.clear()
         watchPrefs().edit().clear().commit()
         MigaService.clearBackgroundRun(this)
+        NotificationManagerCompat.from(this).cancel(WAKE_TAG, WAKE_NOTE_ID)
+        NotificationManagerCompat.from(this).cancel(TEST_TAG, TEST_NOTE_ID)
         stopSelf()
         return START_NOT_STICKY
       }
+    }
+
+    if (loadWatchConfig() == null) {
+      testOnly = true
+      closeSocket()
+      stopSelf()
+      return START_NOT_STICKY
     }
 
     testOnly = false
@@ -138,13 +149,15 @@ class MigaWatchService : Service() {
   }
 
   private fun configure(intent: Intent) {
-    val edit = watchPrefs().edit()
-    intent.getStringExtra(EXTRA_QUIET)?.let { edit.putString("quiet", it) }
+    val existing = loadWatchConfig()
     val url = intent.getStringExtra(EXTRA_URL) ?: ""
     val address = intent.getStringExtra(EXTRA_ADDRESS) ?: ""
     val token = intent.getStringExtra(EXTRA_TOKEN) ?: ""
     val next = WatchConfig(url, address, token)
-    val changed = next.valid() && next != loadWatchConfig()
+    if (!next.valid() && existing == null) return
+    val edit = watchPrefs().edit()
+    intent.getStringExtra(EXTRA_QUIET)?.let { edit.putString("quiet", it) }
+    val changed = next.valid() && next != existing
     if (changed) edit.putString("url", url).putString("address", address).putString("token", token)
     edit.apply()
     if (changed) closeSocket()
@@ -335,6 +348,7 @@ class MigaWatchService : Service() {
   }
 
   private fun postWakeNotification(id: String, from: String, ts: Long) {
+    if (testOnly || loadWatchConfig() == null) return
     addCapped(notifiedIds, id)
     val last = watchPrefs().getLong("lastTs", 0L)
     if (ts > last) watchPrefs().edit().putLong("lastTs", ts).apply()

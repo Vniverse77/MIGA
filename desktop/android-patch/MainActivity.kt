@@ -898,6 +898,8 @@ class MainActivity : TauriActivity() {
       watchAddress = ""
       watchToken = ""
       watchQuiet = null
+      pendingTapTag = null
+      pendingLink = null
       tellWatcher(MigaWatchService.ACTION_CLEAR)
     }
 
@@ -908,6 +910,7 @@ class MainActivity : TauriActivity() {
 
     @JavascriptInterface
     fun setWatchQuiet(addresses: String) {
+      if (watchToken.isEmpty()) return
       watchQuiet = addresses
       tellWatcher(MigaWatchService.ACTION_CONFIGURE)
     }

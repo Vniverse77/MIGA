@@ -527,7 +527,7 @@ export async function flushWritesOk(since = 0): Promise<boolean> {
 	return !failedWrites.some((n) => n > since && n <= upto);
 }
 
-/** Removes the account from this browser. The language choice is not personal and stays. */
+/** Removes the account from this browser. Non-personal UI preferences (language, theme, text size, accent) stay. */
 export async function eraseAll(): Promise<void> {
 	erased = true; // later saves become no-ops, so nothing is written back
 	await writeQueue.catch(() => {});
@@ -539,16 +539,8 @@ export async function eraseAll(): Promise<void> {
 	} catch {
 		// nothing stored
 	}
-	try {
-		localStorage.removeItem('miga.gunread');
-		sessionStorage.removeItem(KEY_NOTIFY_TEST);
-		sessionStorage.removeItem('miga.pendingInvite');
-		sessionStorage.removeItem('miga.heldInvite');
-	} catch {
-		// nothing stored
-	}
 	eraseWireState();
-	for (const key of [
+	const keys = [
 		KEY_IDENTITY,
 		KEY_CONTACTS,
 		KEY_CHATS,
@@ -564,6 +556,7 @@ export async function eraseAll(): Promise<void> {
 		KEY_VOICE_SPEED,
 		KEY_VOICE_HEARD,
 		KEY_FILTERED,
+		KEY_STRICT,
 		KEY_UNREAD,
 		KEY_MUTED,
 		KEY_LIVE,
@@ -580,9 +573,39 @@ export async function eraseAll(): Promise<void> {
 		KEY_AUTOBACKUP,
 		KEY_AUTOBACKUP_SKIP,
 		KEY_STORE,
-		RECENT_EMOJI_KEY
+		RECENT_EMOJI_KEY,
+		'miga.gunread',
+		'miga.pendingInvite',
+		'miga.heldInvite',
+		'miga.session',
+		'miga.gifs-hidden',
+		'miga.picker',
+		'miga.watchToken',
+		'miga.invite-lang',
+		'miga.update-seen'
+	];
+	for (const store of [
+		typeof localStorage !== 'undefined' ? localStorage : null,
+		typeof sessionStorage !== 'undefined' ? sessionStorage : null
 	]) {
-		localStorage.removeItem(key);
+		if (!store) continue;
+		for (const key of keys) {
+			try {
+				store.removeItem(key);
+			} catch {
+				// storage may be unavailable
+			}
+		}
+		try {
+			const prefixed: string[] = [];
+			for (let i = 0; i < store.length; i++) {
+				const k = store.key(i);
+				if (k && (k.startsWith('miga.wire.') || k.startsWith('miga.wiredev.'))) prefixed.push(k);
+			}
+			for (const k of prefixed) store.removeItem(k);
+		} catch {
+			// storage may be unavailable
+		}
 	}
 }
 

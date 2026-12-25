@@ -661,8 +661,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	});
 	// Android restores the open chat and the unsent text after the app was closed in the background.
 	const SESSION_KEY = 'miga.session';
+	let erasing = false;
 	$effect(() => {
-		if (!platform.appHistory || !ready) return;
+		if (!platform.appHistory || !ready || erasing) return;
 		const snapshot = JSON.stringify({ active, draft: active ? draft : '' });
 		try {
 			localStorage.setItem(SESSION_KEY, snapshot);
@@ -1651,7 +1652,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				notice = t('n_relay_rejected', { code });
 			},
 			onWatchOk: () => {
-				if (!watchToken) return;
+				if (erasing || !watchToken) return;
 				platform.watch?.configure({ url: relayUrl(), address: me.address, token: watchToken });
 			}
 		});
@@ -1934,9 +1935,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			}
 			case 'bye': {
 				if (message.address === device.address) {
+					erasing = true;
 					relay?.setWatchToken(null);
 					platform.watch?.clear();
-					try { localStorage.removeItem('miga.watchToken'); } catch {}
+					try {
+						localStorage.removeItem('miga.watchToken');
+						localStorage.removeItem(SESSION_KEY);
+					} catch {}
 					// Another device removed this one: leave no trace here. The short delay lets the
 					// acknowledgement reach the relay, so the notice is not kept there.
 					setTimeout(() => {
@@ -2115,12 +2120,16 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				deviceRelay?.send(other.address, randomId(), body);
 			}
 		}
+		erasing = true;
 		reportStore.clearPending();
 		syncPendingReports();
 		await auto.engine.disable().catch(() => {}); // lets go of the remembered file location
 		relay?.setWatchToken(null);
 		platform.watch?.clear();
-		try { localStorage.removeItem('miga.watchToken'); } catch {}
+		try {
+			localStorage.removeItem('miga.watchToken');
+			localStorage.removeItem(SESSION_KEY);
+		} catch {}
 		// Give the goodbye a moment to leave before the keys are gone.
 		setTimeout(() => void eraseAll().then(() => location.reload()), 400);
 	}
@@ -2570,7 +2579,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	// The closed-app watcher cannot read messages, so it gets the list of people it must not announce.
 	$effect(() => {
-		if (identity) platform.watch?.setQuiet([...new Set([...muted, ...blocked])]);
+		if (identity && !erasing) platform.watch?.setQuiet([...new Set([...muted, ...blocked])]);
 	});
 
 	/** A new incoming text message: count it unless the chat is being read, and notify unless muted. */
