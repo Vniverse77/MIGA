@@ -239,6 +239,20 @@ export interface Platform {
 	clearSaveCache?(): void;
 	/** Android only: in-app screens take part in the system history, so the Back gesture steps back inside the app. */
 	readonly appHistory?: boolean;
+	/** Android: hide recents content while the lock is on; `locked` is the current screen gate. */
+	setLockScreen?(on: boolean, locked: boolean): void;
+	/** Android BiometricPrompt. Absent where the platform does not offer it. */
+	lockBioAvailable?(): boolean;
+	askLockBio?(): Promise<boolean>;
+	/** Opaque marker of the enrolled biometric set; a change asks for the code once. */
+	lockBioMark?(): string;
+	/** Android: milliseconds since boot, including sleep. */
+	lockElapsed?(): number | undefined;
+	/** Android: native marker that the lock is on, even if the web record is missing. */
+	lockNativeOn?(): boolean;
+	/** Clears native lock prefs and the biometric key. */
+	clearLockNative?(): void;
+	setLockLang?(): void;
 }
 
 /** The public relay, used by builds that are not served by a relay themselves. */

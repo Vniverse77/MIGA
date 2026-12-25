@@ -255,6 +255,80 @@ class MainActivity : TauriActivity() {
 
   private fun prefs() = getSharedPreferences("miga", Context.MODE_PRIVATE)
 
+  private var privacyCover: android.view.View? = null
+  private var awaitingResume = false
+
+  private fun applyLockSecure() {
+    val on = prefs().getBoolean("lock_on", false)
+    val held = prefs().getBoolean("lock_held", false)
+    if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!on)
+    if (on && (held || !front || !hasWindowFocus())) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+  }
+
+  private fun showPrivacyCover() {
+    if (!prefs().getBoolean("lock_on", false) || privacyCover != null) return
+    val cover = android.view.View(this)
+    cover.setBackgroundColor(android.graphics.Color.BLACK)
+    addContentView(
+      cover,
+      android.view.ViewGroup.LayoutParams(
+        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+        android.view.ViewGroup.LayoutParams.MATCH_PARENT
+      )
+    )
+    privacyCover = cover
+  }
+
+  private fun hidePrivacyCover() {
+    privacyCover?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+    privacyCover = null
+  }
+
+  private fun protectOnLeave() {
+    if (!prefs().getBoolean("lock_on", false)) return
+    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    showPrivacyCover()
+  }
+
+  private fun ensureBioKey() {
+    if (Build.VERSION.SDK_INT < 24) throw IllegalStateException("bio")
+    val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    val alias = "miga_lock_bio"
+    if (!ks.containsAlias(alias)) {
+      val gen = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+      val spec = android.security.keystore.KeyGenParameterSpec.Builder(
+        alias,
+        android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+      )
+        .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+        .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+        .setUserAuthenticationRequired(true)
+        .apply {
+          if (Build.VERSION.SDK_INT >= 24) setInvalidatedByBiometricEnrollment(true)
+          if (Build.VERSION.SDK_INT >= 30) {
+            setUserAuthenticationParameters(0, android.security.keystore.KeyProperties.AUTH_BIOMETRIC_STRONG)
+          }
+        }
+        .build()
+      gen.init(spec)
+      gen.generateKey()
+      prefs().edit().putString("lock_bio_mark", java.util.UUID.randomUUID().toString()).apply()
+    } else {
+      try {
+        val key = ks.getKey(alias, null) as javax.crypto.SecretKey
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+      } catch (_: android.security.keystore.KeyPermanentlyInvalidatedException) {
+        ks.deleteEntry(alias)
+        prefs().edit().putString("lock_bio_mark", "changed").apply()
+        throw IllegalStateException("changed")
+      } catch (_: android.security.keystore.UserNotAuthenticatedException) {
+        // The key is still valid; the person has not authenticated in this call.
+      }
+    }
+  }
+
   // "Background connection" setting (default on): the foreground service in MigaService.kt.
   private fun applyBackground() {
     val intent = Intent(this, MigaService::class.java)
@@ -318,6 +392,7 @@ class MainActivity : TauriActivity() {
       this, wakePage, android.content.IntentFilter(MigaWatchService.ACTION_WAKE_PAGE), ContextCompat.RECEIVER_NOT_EXPORTED
     )
     if (savedInstanceState == null || intent?.action != Intent.ACTION_VIEW) routeIntent(intent)
+    applyLockSecure()
     applyBackground()
     watchMicrophone(true)
     window.setBackgroundDrawable(backdrop)
@@ -358,9 +433,30 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (!hasFocus) protectOnLeave()
+    else {
+      applyLockSecure()
+      if (front && !awaitingResume) hidePrivacyCover()
+    }
+  }
+
+  override fun onUserLeaveHint() {
+    protectOnLeave()
+    super.onUserLeaveHint()
+  }
+
   override fun onResume() {
     super.onResume()
     front = true
+    awaitingResume = true
+    if (prefs().getBoolean("lock_on", false)) {
+      window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+      showPrivacyCover()
+    } else {
+      applyLockSecure()
+    }
     main.removeCallbacks(sleepAgain)
     if (shareLeft) {
       shareLeft = false
@@ -374,6 +470,11 @@ class MainActivity : TauriActivity() {
 
   override fun onPause() {
     front = false
+    awaitingResume = true
+    protectOnLeave()
+    if (prefs().getBoolean("lock_on", false)) {
+      window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    }
     if (shareBusy.get()) shareLeft = true
     pausedAt = android.os.SystemClock.elapsedRealtime()
     web?.evaluateJavascript("window.__migaBackground=true;dispatchEvent(new Event('miga-pause'))", null)
@@ -498,7 +599,117 @@ class MainActivity : TauriActivity() {
     fun notifyQuiet(tag: String, title: String, body: String) = post(tag, title, body, true)
 
     private fun post(tag: String, title: String, body: String, quiet: Boolean) {
-      MigaService.postMessageNote(this@MainActivity, tag, 2, title, body, quiet, tag)
+      val locked = prefs().getBoolean("lock_on", false)
+      val shownTitle = if (locked) "MIGA" else title
+      val shownBody = if (locked) getString(R.string.miga_new_message) else body
+      MigaService.postMessageNote(this@MainActivity, tag, 2, shownTitle, shownBody, quiet, tag)
+    }
+
+    @JavascriptInterface
+    fun setLockScreen(on: Boolean, locked: Boolean) {
+      prefs().edit().putBoolean("lock_on", on).putBoolean("lock_held", locked).apply()
+      runOnUiThread {
+        applyLockSecure()
+        awaitingResume = false
+        hidePrivacyCover()
+      }
+    }
+
+    @JavascriptInterface
+    fun lockElapsed(): Long = android.os.SystemClock.elapsedRealtime()
+
+    @JavascriptInterface
+    fun lockNativeOn(): Boolean = prefs().getBoolean("lock_on", false)
+
+    @JavascriptInterface
+    fun setLockLang(lang: String) {
+      prefs().edit().putString("lock_lang", lang.take(8)).apply()
+    }
+
+    private fun lockStr(id: Int): String {
+      val lang = prefs().getString("lock_lang", "en") ?: "en"
+      val conf = android.content.res.Configuration(resources.configuration)
+      conf.setLocale(java.util.Locale.forLanguageTag(if (lang == "tk") "tk" else if (lang == "tr") "tr" else "en"))
+      return createConfigurationContext(conf).getString(id)
+    }
+
+    @JavascriptInterface
+    fun clearLockNative() {
+      prefs().edit().remove("lock_on").remove("lock_held").remove("lock_bio_mark").apply()
+      try {
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (ks.containsAlias("miga_lock_bio")) ks.deleteEntry("miga_lock_bio")
+      } catch (_: Exception) {
+      }
+      runOnUiThread { applyLockSecure() }
+    }
+
+    @JavascriptInterface
+    fun lockBioAvailable(): Boolean {
+      if (Build.VERSION.SDK_INT < 30) return false
+      val mgr = getSystemService(android.hardware.biometrics.BiometricManager::class.java) ?: return false
+      return mgr.canAuthenticate(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
+        android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS
+    }
+
+    @JavascriptInterface
+    fun lockBioMark(): String {
+      return try {
+        ensureBioKey()
+        prefs().getString("lock_bio_mark", "") ?: ""
+      } catch (_: Exception) {
+        "changed"
+      }
+    }
+
+    @JavascriptInterface
+    fun askLockBio() {
+      runOnUiThread {
+        if (Build.VERSION.SDK_INT < 30 || !lockBioAvailable()) {
+          web?.evaluateJavascript("window.__migaBio && window.__migaBio(false)", null)
+          return@runOnUiThread
+        }
+        val cipher = try {
+          ensureBioKey()
+          val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+          val key = ks.getKey("miga_lock_bio", null) as javax.crypto.SecretKey
+          javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply {
+            try {
+              init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+            } catch (_: android.security.keystore.UserNotAuthenticatedException) {
+              // Expected: the prompt authorises this cipher.
+            }
+          }
+        } catch (_: Exception) {
+          web?.evaluateJavascript("window.__migaBio && window.__migaBio(false)", null)
+          return@runOnUiThread
+        }
+        val prompt = android.hardware.biometrics.BiometricPrompt.Builder(this@MainActivity)
+          .setTitle(lockStr(R.string.miga_lock_bio_title))
+          .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+          .setNegativeButton(lockStr(R.string.miga_lock_bio_code), mainExecutor) { _, _ ->
+            web?.evaluateJavascript("window.__migaBio && window.__migaBio(false)", null)
+          }
+          .build()
+        prompt.authenticate(
+          android.hardware.biometrics.BiometricPrompt.CryptoObject(cipher),
+          android.os.CancellationSignal(),
+          mainExecutor,
+          object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) {
+              val ok = try {
+                result?.cryptoObject?.cipher?.doFinal(byteArrayOf(1, 2, 3, 4)) != null
+              } catch (_: Exception) {
+                false
+              }
+              web?.evaluateJavascript("window.__migaBio && window.__migaBio($ok)", null)
+            }
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+              web?.evaluateJavascript("window.__migaBio && window.__migaBio(false)", null)
+            }
+          }
+        )
+      }
     }
 
     // Real system notification and background diagnostics for Settings > Notifications > Check notifications.

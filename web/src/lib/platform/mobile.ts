@@ -71,9 +71,17 @@ type Native = {
 	consumePendingTap?(): string;
 	/** The https link the app was opened with, or "" (MainActivity.kt keeps one, the newest). */
 	consumePendingLink?(): string;
+	setLockScreen?(on: boolean, locked: boolean): void;
+	lockBioAvailable?(): boolean;
+	lockBioMark?(): string;
+	askLockBio?(): void;
+	lockElapsed?(): number;
+	lockNativeOn?(): boolean;
+	clearLockNative?(): void;
+	setLockLang?(lang: string): void;
 };
 // MainActivity.kt registers this object; it is absent in a plain browser.
-const native = () => (window as unknown as { MigaNative?: Native }).MigaNative;
+const native = () => (typeof window === 'undefined' ? undefined : (window as unknown as { MigaNative?: Native }).MigaNative);
 
 let saving: { resolve: (r: 'saved' | 'cancelled') => void; reject: (e: Error) => void } | null = null;
 let sharing: ((r: 'done' | 'unavailable') => void) | null = null;
@@ -425,6 +433,29 @@ export const platform: Platform = {
 		else void navigator.vibrate?.(12);
 	},
 	appHistory: true,
+	setLockScreen: (on, locked) => native()?.setLockScreen?.(on, locked),
+	lockBioAvailable: () => !!native()?.lockBioAvailable?.(),
+	lockBioMark: () => native()?.lockBioMark?.() ?? '',
+	askLockBio: () =>
+		new Promise((resolve) => {
+			const n = native();
+			if (!n?.askLockBio) {
+				resolve(false);
+				return;
+			}
+			(window as unknown as { __migaBio?: (ok: boolean) => void }).__migaBio = (ok) => resolve(!!ok);
+			n.askLockBio();
+		}),
+	lockElapsed: () => {
+		const n = native()?.lockElapsed?.();
+		return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
+	},
+	lockNativeOn: () => !!native()?.lockNativeOn?.(),
+	clearLockNative: () => native()?.clearLockNative?.(),
+	setLockLang: () => {
+		const lang = document.documentElement.lang || 'en';
+		native()?.setLockLang?.(lang);
+	},
 	setBottom: (color) => native()?.setBottom(color),
 	setCanGoBack: (can) => native()?.setCanGoBack(can),
 	setChrome: (color, light) => {

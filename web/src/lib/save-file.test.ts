@@ -143,7 +143,7 @@ Deno.test('Item 1: stale miga-save-*.tmp files are swept in onCreate off main th
 		true,
 		'bye erase path must clear native save cache'
 	);
-	const eraseBlock = app.match(/async function eraseThisDevice\(\): Promise<void> \{[\s\S]*?\n\t\}/);
+	const eraseBlock = app.match(/async function eraseThisDevice\([^)]*\): Promise<void> \{[\s\S]*?\n\t\}/);
 	assertEquals(Boolean(eraseBlock), true, 'Messenger.svelte must have eraseThisDevice');
 	assertEquals(
 		eraseBlock![0].includes('platform.clearSaveCache?.()'),
