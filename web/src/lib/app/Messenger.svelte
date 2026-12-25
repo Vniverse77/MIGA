@@ -758,15 +758,31 @@
 			}
 		}
 	}
+	function canKeepDraftFor(peer: string): boolean {
+		if (!peer || erasing || replacingAccount || !identity || blocked.includes(peer)) return false;
+		if (gc?.get(peer)) return true;
+		return contacts.some((c) => c.address === peer && !c.request);
+	}
 	function restoreFailedDraft(peer: string, text: string, reply?: Reply): void {
-		if (!canDeliverTo(peer) || erasing || replacingAccount || (!text.trim() && !reply)) return;
-		if (active === peer && !editing && !draft.trim() && !replyTo) {
-			draft = text;
-			replyTo = reply ? { ...reply } : null;
-			drafts = setDraft(drafts, peer, draft, replyTo);
+		if (!canKeepDraftFor(peer) || (!text.trim() && !reply)) return;
+		if (active === peer) {
+			if (!draft.trim()) {
+				draft = text;
+			} else if (text.trim() && !draft.includes(text)) {
+				draft = `${text}\n${draft}`.slice(0, MAX_TEXT);
+			}
+			if (!replyTo && reply) replyTo = { ...reply };
+			drafts = setDraft(drafts, peer, draft, replyTo ? $state.snapshot(replyTo) : null);
 			persistDraftFor(peer);
-		} else if (active !== peer && !drafts[peer]?.text.trim() && !drafts[peer]?.reply) {
-			drafts = setDraft(drafts, peer, text, reply ?? null);
+		} else {
+			const prev = drafts[peer];
+			const nextText = !prev?.text.trim()
+				? text
+				: text.trim() && !prev.text.includes(text)
+					? `${text}\n${prev.text}`.slice(0, MAX_TEXT)
+					: prev.text;
+			const nextReply = prev?.reply ?? reply ?? null;
+			drafts = setDraft(drafts, peer, nextText, nextReply);
 			persistDraftFor(peer);
 		}
 	}
@@ -830,6 +846,7 @@
 		const text = draft;
 		const rep = replyTo;
 		if (!ready || erasing || !peer) return;
+		if (previewSendingPeers.has(peer) && !text && !rep) return;
 		untrack(() => {
 			const cur = drafts[peer];
 			const sameText = (cur?.text ?? '') === text;
@@ -3906,7 +3923,16 @@
 		const previewSnap = draftPreview && draftPreview.peer === peer ? draftPreview : null;
 		const epoch = sendEpochOf(peer);
 		const stillAllowed = () => canDeliverTo(peer) && sendEpochOf(peer) === epoch;
-		clearDraftFor(peer);
+		// Keep the stored draft on disk while previewFor uploads; only clear the composer UI now.
+		if (active === peer) {
+			draft = '';
+			replyTo = null;
+		}
+		if (draftDirtyPeer === peer) {
+			clearTimeout(draftSaveTimer);
+			draftSaveTimer = undefined;
+			draftDirtyPeer = null;
+		}
 		clearDraftPreview();
 		previewSendingPeers.add(peer);
 		let stored = false;
@@ -3914,6 +3940,7 @@
 			const res = await previewFor(peer, text, previewSnap, stillAllowed);
 			if (!stillAllowed()) {
 				if (res?.preview.img) void deleteRemote(res.preview.img);
+				clearDraftFor(peer);
 				return;
 			}
 			const preview = res?.preview;
@@ -3937,6 +3964,7 @@
 			});
 			persist();
 			stored = true;
+			if ((active !== peer || (!draft.trim() && !replyTo)) && draftDirtyPeer !== peer) clearDraftFor(peer);
 			// When offline it stays "pending"; pumpRetries and the next connection send it.
 			pumpMessages(peer);
 		} finally {

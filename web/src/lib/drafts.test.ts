@@ -184,7 +184,9 @@ Deno.test('Messenger draft guards: restore different account and cross-tab erase
 	const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
 	const hasPersist = src.includes('function persistDraftFor(');
 	const hasCanPersist = src.includes('function canPersistDrafts(');
+	const hasCanKeep = src.includes('function canKeepDraftFor(');
 	const fns = [
+		...(hasCanKeep ? [extractMessengerFn(src, 'canKeepDraftFor')] : []),
 		...(hasCanPersist ? [extractMessengerFn(src, 'canPersistDrafts')] : []),
 		...(hasPersist ? [extractMessengerFn(src, 'persistDraftFor')] : []),
 		extractMessengerFn(src, 'syncCurrentDraftToMap'),
@@ -212,6 +214,7 @@ Deno.test('Messenger draft guards: restore different account and cross-tab erase
 			let active = peerA, draft = 'secret A', replyTo = null, picked = { peer: peerA }, pickedCaption = 'cap A';
 			let editing = null, editText = '', emojiOpen = false, gifOpen = false, previewTried = '';
 			let drafts = loadDrafts(ls);
+			let contacts = [{ address: peerA }, { address: peerB }], gc = null, MAX_TEXT = 9999;
 			let blocked = [], uploads = [], uploadData = new Map(), uploadLine = Promise.resolve();
 			const VOICE_MIME = 'audio/ogg';
 			const randomId = () => 'id1';
@@ -417,6 +420,133 @@ Deno.test('Finding 6: two tabs do not overwrite each other drafts and sync via s
 		});
 		assertEquals(res.afterAdd, { draft: 'tab 1 live draft', mapA: 'tab 1 live draft' });
 		assertEquals(res.afterClear, { draft: '', mapA: null });
+	} finally {
+		Object.defineProperty(globalThis, 'localStorage', { value: origLocal, configurable: true, writable: true });
+	}
+});
+
+Deno.test('Findings 11 & 12: failed text is preserved (read-only group, editing, typed text) and stored draft survives until message is persisted', async () => {
+	const src = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const { loadDrafts, saveDrafts, saveDraftEntry, setDraft, deleteDraft, DRAFTS_KEY } = await import('./drafts.ts');
+	const storageMod = await import('./storage.ts');
+	const idA = newIdentity();
+	const peerA = 'a'.repeat(64);
+	const gid1 = '0123456789abcdef0123456789abcdef';
+	const ls = makeStorage();
+	const origLocal = globalThis.localStorage;
+	Object.defineProperty(globalThis, 'localStorage', { value: ls, configurable: true, writable: true });
+	const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+
+	try {
+		ls.setItem('miga.identity', bytesToHex(idA.secret));
+		const hasCanKeep = src.includes('function canKeepDraftFor(');
+		const fns = [
+			...(hasCanKeep ? [extractMessengerFn(src, 'canKeepDraftFor')] : []),
+			extractMessengerFn(src, 'canPersistDrafts'),
+			extractMessengerFn(src, 'persistDraftFor'),
+			extractMessengerFn(src, 'clearDraftFor'),
+			extractMessengerFn(src, 'restoreFailedDraft'),
+			extractMessengerFn(src, 'sendMessage')
+		].join('\n');
+
+		// Finding 11: read-only group, editing, and non-empty composer all preserve failed text; deleted/blocked do not.
+		const res11 = await new AsyncFn(
+			'deps',
+			`
+			const { loadDrafts, saveDraftEntry, setDraft, deleteDraft, hasStoredIdentity, bytesToHex, idA, peerA, gid1, MAX_TEXT } = deps;
+			let ready = true, erasing = false, replacingAccount = false, identity = idA;
+			let contacts = [{ address: peerA }], blocked = [];
+			let gc = { get: (id) => (id === gid1 ? { state: { id: gid1 }, status: 'left' } : undefined) };
+			const canDeliverTo = (p) => p === peerA; // gid1 just became read-only
+			let active = gid1, draft = '', replyTo = null, picked = null, pickedCaption = '', editing = null, editText = '';
+			let drafts = {}, draftSaveTimer, draftDirtyPeer = null;
+			const $state = { snapshot: (x) => x };
+			let activeGroup = null, draftPreview = null, chats = {};
+			const previewSendingPeers = new Set(), pendingMediaBlobs = new Set();
+			const groupSend = () => {}, saveEdit = () => {}, textFits = () => true, showNotice = () => {}, t = (k) => k;
+			const sendEpochOf = () => 0, clearDraftPreview = () => {}, previewFor = async () => undefined;
+			const deleteRemote = async () => {}, saveMedia = async () => {}, randomId = () => 'm1', persist = () => {}, pumpMessages = () => {};
+			${fns}
+
+			// 11a: read-only group preserves failed text
+			restoreFailedDraft(gid1, 'lost in read-only group');
+			const readOnlyDraft = draft;
+
+			// 11b: active chat while editing preserves failed text in draft
+			active = peerA; draft = ''; editing = { id: 'e1' }; editText = 'editing another';
+			restoreFailedDraft(peerA, 'failed while editing');
+			const whileEditing = draft;
+
+			// 11c: active chat where user already typed new text merges instead of dropping
+			editing = null; draft = 'new typed text';
+			restoreFailedDraft(peerA, 'earlier failed text');
+			const mergedTyped = draft;
+
+			// 11d: blocked contact must NOT restore
+			blocked = [peerA]; draft = ''; drafts = {};
+			restoreFailedDraft(peerA, 'must not restore blocked');
+			const blockedDraft = draft;
+
+			return { readOnlyDraft, whileEditing, mergedTyped, blockedDraft };
+		`
+		)({ loadDrafts, saveDraftEntry, setDraft, deleteDraft, hasStoredIdentity: storageMod.hasStoredIdentity, bytesToHex, idA, peerA, gid1, MAX_TEXT });
+
+		assertEquals(res11.readOnlyDraft, 'lost in read-only group');
+		assertEquals(res11.whileEditing, 'failed while editing');
+		assertEquals(res11.mergedTyped.includes('earlier failed text') && res11.mergedTyped.includes('new typed text'), true);
+		assertEquals(res11.blockedDraft, '');
+
+		// Finding 12: during previewFor upload, miga.drafts must still keep the unsent text until persist() runs.
+		ls.clear();
+		ls.setItem('miga.identity', bytesToHex(idA.secret));
+		saveDrafts(setDraft({}, peerA, 'hello https://example.com', null, 1000), ls);
+		const res12 = await new AsyncFn(
+			'deps',
+			`
+			const { loadDrafts, saveDraftEntry, setDraft, deleteDraft, hasStoredIdentity, bytesToHex, idA, peerA, MAX_TEXT, DRAFTS_KEY, ls } = deps;
+			let ready = true, erasing = false, replacingAccount = false, identity = idA;
+			let contacts = [{ address: peerA }], blocked = [];
+			let gc = null;
+			const canDeliverTo = () => true;
+			let active = peerA, draft = 'hello https://example.com', replyTo = null, picked = null, pickedCaption = '', editing = null, editText = '';
+			let drafts = loadDrafts(ls), draftSaveTimer, draftDirtyPeer = null;
+			const $state = { snapshot: (x) => x };
+			let activeGroup = null, draftPreview = null, chats = {};
+			const previewSendingPeers = new Set(), pendingMediaBlobs = new Set();
+			let storedDuringPreview = null;
+			const groupSend = () => {}, saveEdit = () => {}, textFits = () => true, showNotice = () => {}, t = (k) => k;
+			const sendEpochOf = () => 0, clearDraftPreview = () => {};
+			const previewFor = async () => {
+				storedDuringPreview = ls.getItem(DRAFTS_KEY);
+				return undefined;
+			};
+			const deleteRemote = async () => {}, saveMedia = async () => {}, randomId = () => 'm1', persist = () => {}, pumpMessages = () => {};
+			${fns}
+
+			await sendMessage({ preventDefault() {} });
+			const storedAfterPersist = ls.getItem(DRAFTS_KEY);
+			return { storedDuringPreview, storedAfterPersist };
+		`
+		)({
+			loadDrafts,
+			saveDraftEntry,
+			setDraft,
+			deleteDraft,
+			hasStoredIdentity: storageMod.hasStoredIdentity,
+			bytesToHex,
+			idA,
+			peerA,
+			MAX_TEXT,
+			DRAFTS_KEY,
+			ls
+		});
+
+		assertEquals(
+			res12.storedDuringPreview?.includes('hello https://example.com') ?? false,
+			true,
+			'stored draft must stay in localStorage while previewFor is still in flight'
+		);
+		assertEquals(res12.storedAfterPersist, null, 'stored draft must be removed once the message is saved');
 	} finally {
 		Object.defineProperty(globalThis, 'localStorage', { value: origLocal, configurable: true, writable: true });
 	}

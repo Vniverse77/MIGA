@@ -125,7 +125,11 @@ Deno.test('Item 4: Messenger.svelte guards late preview and photo sends on delet
 
 	// restoreFailedDraft must never bring back a draft for a deleted/blocked/erased peer
 	const restoreBlock = src.split('function restoreFailedDraft(')[1]?.split('\n\t}\n')[0] ?? '';
-	assertEquals(restoreBlock.includes('canDeliverTo(peer)'), true, 'restoreFailedDraft must check canDeliverTo(peer)');
+	assertEquals(
+		restoreBlock.includes('canKeepDraftFor(peer)'),
+		true,
+		'restoreFailedDraft must check canKeepDraftFor(peer) (blocks deleted, blocked, erasing while allowing read-only groups)'
+	);
 
 	// deleteContact, toggleBlock, eraseThisDevice, bye, applyRemoteTombs must cancel in-flight uploads
 	const delBlock = src.split('async function deleteContact(')[1]?.split('\n\t}\n')[0] ?? '';
