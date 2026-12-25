@@ -24,7 +24,7 @@ fi
 # merge with tools:node="remove"; drop that line so the loop below adds the permission. Play needs no declaration for it.
 sed -i '/android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove"/d' "$manifest"
 # Background connection: permissions and the foreground service declaration (see docs/NOTIFICATIONS.md).
-for p in ACCESS_NETWORK_STATE POST_NOTIFICATIONS FOREGROUND_SERVICE FOREGROUND_SERVICE_REMOTE_MESSAGING WAKE_LOCK RECEIVE_BOOT_COMPLETED; do
+for p in ACCESS_NETWORK_STATE POST_NOTIFICATIONS FOREGROUND_SERVICE FOREGROUND_SERVICE_REMOTE_MESSAGING WAKE_LOCK RECEIVE_BOOT_COMPLETED USE_BIOMETRIC USE_FINGERPRINT; do
   if ! grep -q "android.permission.$p\"" "$manifest"; then
     sed -i "0,\\|<uses-permission|s||    <uses-permission android:name=\"android.permission.$p\" />\n    <uses-permission|" "$manifest"
   fi

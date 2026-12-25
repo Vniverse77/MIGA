@@ -172,6 +172,48 @@ class MainActivity : TauriActivity() {
 
   private fun prefs() = getSharedPreferences("miga", Context.MODE_PRIVATE)
 
+  private fun applyLockSecure() {
+    val on = prefs().getBoolean("lock_on", false)
+    val held = prefs().getBoolean("lock_held", false)
+    if (on && (held || !front)) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+  }
+
+  private fun ensureBioKey() {
+    if (Build.VERSION.SDK_INT < 24) throw IllegalStateException("bio")
+    val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    val alias = "miga_lock_bio"
+    if (!ks.containsAlias(alias)) {
+      val gen = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+      val spec = android.security.keystore.KeyGenParameterSpec.Builder(
+        alias,
+        android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+      )
+        .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+        .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+        .setUserAuthenticationRequired(true)
+        .apply {
+          if (Build.VERSION.SDK_INT >= 24) setInvalidatedByBiometricEnrollment(true)
+        }
+        .build()
+      gen.init(spec)
+      gen.generateKey()
+      prefs().edit().putString("lock_bio_mark", java.util.UUID.randomUUID().toString()).apply()
+    } else {
+      try {
+        val key = ks.getKey(alias, null) as javax.crypto.SecretKey
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+      } catch (_: android.security.keystore.KeyPermanentlyInvalidatedException) {
+        ks.deleteEntry(alias)
+        prefs().edit().putString("lock_bio_mark", "changed").apply()
+        throw IllegalStateException("changed")
+      } catch (_: android.security.keystore.UserNotAuthenticatedException) {
+        // The key is still valid; the person has not authenticated in this call.
+      }
+    }
+  }
+
   // "Background connection" setting (default on): the foreground service in MigaService.kt.
   private fun applyBackground() {
     val intent = Intent(this, MigaService::class.java)
@@ -277,6 +319,7 @@ class MainActivity : TauriActivity() {
   override fun onResume() {
     super.onResume()
     front = true
+    applyLockSecure()
     main.removeCallbacks(sleepAgain)
     if (shareLeft) {
       shareLeft = false
@@ -290,6 +333,9 @@ class MainActivity : TauriActivity() {
 
   override fun onPause() {
     front = false
+    if (prefs().getBoolean("lock_on", false)) {
+      window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    }
     if (shareBusy.get()) shareLeft = true
     pausedAt = android.os.SystemClock.elapsedRealtime()
     web?.evaluateJavascript("window.__migaBackground=true;dispatchEvent(new Event('miga-pause'))", null)
@@ -412,7 +458,67 @@ class MainActivity : TauriActivity() {
     fun notifyQuiet(tag: String, title: String, body: String) = post(tag, title, body, true)
 
     private fun post(tag: String, title: String, body: String, quiet: Boolean) {
-      MigaService.postMessageNote(this@MainActivity, tag, 2, title, body, quiet, tag)
+      val locked = prefs().getBoolean("lock_on", false)
+      val shownTitle = if (locked) "MIGA" else title
+      val shownBody = if (locked) getString(R.string.miga_new_message) else body
+      MigaService.postMessageNote(this@MainActivity, tag, 2, shownTitle, shownBody, quiet, tag)
+    }
+
+    @JavascriptInterface
+    fun setLockScreen(on: Boolean, locked: Boolean) {
+      prefs().edit().putBoolean("lock_on", on).putBoolean("lock_held", locked).apply()
+      runOnUiThread { applyLockSecure() }
+    }
+
+    @JavascriptInterface
+    fun lockBioAvailable(): Boolean {
+      if (Build.VERSION.SDK_INT < 28) return false
+      val mgr = getSystemService(android.hardware.biometrics.BiometricManager::class.java) ?: return false
+      return mgr.canAuthenticate() == android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS
+    }
+
+    @JavascriptInterface
+    fun lockBioMark(): String {
+      return try {
+        ensureBioKey()
+        prefs().getString("lock_bio_mark", "") ?: ""
+      } catch (_: Exception) {
+        "changed"
+      }
+    }
+
+    @JavascriptInterface
+    fun askLockBio() {
+      runOnUiThread {
+        if (Build.VERSION.SDK_INT < 28 || !lockBioAvailable()) {
+          web?.evaluateJavascript("window.__migaBio && window.__migaBio(false)", null)
+          return@runOnUiThread
+        }
+        try {
+          ensureBioKey()
+        } catch (_: Exception) {
+          web?.evaluateJavascript("window.__migaBio && window.__migaBio(false)", null)
+          return@runOnUiThread
+        }
+        val prompt = android.hardware.biometrics.BiometricPrompt.Builder(this@MainActivity)
+          .setTitle(getString(R.string.miga_lock_bio_title))
+          .setNegativeButton(getString(R.string.miga_lock_bio_code), mainExecutor) { _, _ ->
+            web?.evaluateJavascript("window.__migaBio && window.__migaBio(false)", null)
+          }
+          .build()
+        prompt.authenticate(
+          android.os.CancellationSignal(),
+          mainExecutor,
+          object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) {
+              web?.evaluateJavascript("window.__migaBio && window.__migaBio(true)", null)
+            }
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+              web?.evaluateJavascript("window.__migaBio && window.__migaBio(false)", null)
+            }
+          }
+        )
+      }
     }
 
     // Real system notification and background diagnostics for Settings > Notifications > Check notifications.
