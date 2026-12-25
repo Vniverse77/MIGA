@@ -22,6 +22,13 @@ function addMsgBlobs(target: Set<string>, m: WithOptionalPreview | undefined): v
 	if (typeof m.preview?.img?.blob === 'string' && m.preview.img.blob) target.add(m.preview.img.blob);
 }
 
+/** Extracts unique local media blob ids (attachment + link preview image) from deleted message(s). */
+export function extractMessageMedia(messages: Iterable<WithOptionalPreview | undefined>): string[] {
+	const out = new Set<string>();
+	for (const m of messages) addMsgBlobs(out, m);
+	return [...out];
+}
+
 /** Collects all local media blob ids referenced by 1:1 chat messages (attachments and link preview images). */
 export function collectChatMedia(chats: Record<string, Message[]>): Set<string> {
 	const used = new Set<string>();
@@ -86,6 +93,10 @@ export type MediaGcDeps = {
 	getChats: () => Record<string, Message[]>;
 	getPendingBlobs: () => Iterable<string>;
 	getLiveGroupBlobs?: () => Iterable<string>;
+	/** Blob ids of messages explicitly deleted just now: eligible immediately if nothing else references them. */
+	immediateIds?: Iterable<string>;
+	/** Called with the remaining wait (ms) when unused young files were skipped so a single follow-up pass can clean them. */
+	onNextCheck?: (delayMs: number) => void;
 	readMedia: () => Promise<MediaEntry[] | null>;
 	readGroupMedia: () => Promise<Set<string> | null>;
 	deleteMedia: (ids: string[]) => Promise<void>;
@@ -93,7 +104,7 @@ export type MediaGcDeps = {
 
 /**
  * Runs one fail-safe media GC pass and returns the deleted blob ids.
- * Deletes nothing when backups hold media, groups are not loaded, any store read fails, or media is < 10 min old.
+ * Deletes nothing when backups hold media, groups are not loaded, any store read fails, or non-deleted media is < 10 min old.
  */
 export async function runMediaGc(deps: MediaGcDeps): Promise<string[]> {
 	if (!deps.canCleanMedia() || !deps.groupsLoaded()) return [];
@@ -102,13 +113,36 @@ export async function runMediaGc(deps: MediaGcDeps): Promise<string[]> {
 	const entries = await deps.readMedia();
 	if (!entries || entries.length === 0) return [];
 
-	// Step 1: check age (>= 10 min), 1:1 chats, and pending/in-flight blobs BEFORE reading the group store.
+	// Step 1: check 1:1 chats, pending blobs, explicit deletes, and age (>= 10 min) BEFORE reading the group store.
 	const usedFast = collectChatMedia(deps.getChats());
 	for (const id of deps.getPendingBlobs()) if (id) usedFast.add(id);
+	const immediate = new Set<string>();
+	if (deps.immediateIds) {
+		for (const id of deps.immediateIds) if (id) immediate.add(id);
+	}
 
-	const candidates = entries
-		.filter((e) => e && typeof e.id === 'string' && e.id && typeof e.ts === 'number' && Number.isFinite(e.ts) && e.ts > 0 && now - e.ts >= MIN_MEDIA_AGE_MS && !usedFast.has(e.id))
-		.map((e) => e.id);
+	const candidates: string[] = [];
+	let earliestYoungWait = Infinity;
+	for (const e of entries) {
+		if (!e || typeof e.id !== 'string' || !e.id || usedFast.has(e.id)) continue;
+		const validTs = typeof e.ts === 'number' && Number.isFinite(e.ts) && e.ts > 0;
+		if (immediate.has(e.id)) {
+			candidates.push(e.id);
+			continue;
+		}
+		if (!validTs) continue;
+		const age = now - e.ts;
+		if (age >= MIN_MEDIA_AGE_MS) {
+			candidates.push(e.id);
+		} else {
+			const wait = Math.max(1000, MIN_MEDIA_AGE_MS - Math.max(0, age));
+			if (wait < earliestYoungWait) earliestYoungWait = wait;
+		}
+	}
+
+	if (earliestYoungWait < Infinity) {
+		deps.onNextCheck?.(earliestYoungWait);
+	}
 
 	if (candidates.length === 0) return [];
 

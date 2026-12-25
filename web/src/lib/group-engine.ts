@@ -45,7 +45,7 @@ export type GroupEvent =
 	| { type: 'request'; gid: string }
 	| { type: 'filtered'; gid: string }
 	| { type: 'message'; gid: string; message: GroupMessage; notify: Notify }
-	| { type: 'edited' | 'deleted'; gid: string; ids: string[] }
+	| { type: 'edited' | 'deleted'; gid: string; ids: string[]; blobs?: string[] }
 	| { type: 'photo'; gid: string; att: Att | null; by?: string }
 	| { type: 'typing'; gid: string; from: string; on: boolean }
 	| { type: 'live'; gid: string; from: string; text: string };
@@ -694,10 +694,12 @@ export class GroupEngine {
 			await this.applyEdit(gid, g.eid, from, g.text.trim(), ts, true);
 		} else if (g.t === 'del') {
 			const gone: string[] = [];
+			const blobs: string[] = [];
 			for (const id of cleanMsgIds(g.ids)) {
 				const m = await this.d.store.getMessage(gid, id);
 				// Delete for everyone is author-only: the sender must be the author of that very message.
 				if (m && !m.mine && m.from === from) {
+					if (m.att?.blob) blobs.push(m.att.blob);
 					await this.d.store.deleteMessage(gid, id);
 					gone.push(id);
 				} else if (!m) {
@@ -707,7 +709,7 @@ export class GroupEngine {
 			await this.remember(gid, gone);
 			if (gone.length) {
 				this.d.transport.syncAll({ k: 'gdel', gid, ids: gone });
-				this.onEvent({ type: 'deleted', gid, ids: gone });
+				this.onEvent({ type: 'deleted', gid, ids: gone, ...(blobs.length ? { blobs } : {}) });
 			}
 		} else if (g.t === 'photo') {
 			const off = g.off === true;
@@ -809,9 +811,14 @@ export class GroupEngine {
 			} else if (m.k === 'gdel') {
 				if (!isGid(m.gid)) return;
 				const ids = cleanMsgIds(m.ids);
-				for (const id of ids) await this.d.store.deleteMessage(m.gid, id);
+				const blobs: string[] = [];
+				for (const id of ids) {
+					const have = await this.d.store.getMessage(m.gid, id);
+					if (have?.att?.blob) blobs.push(have.att.blob);
+					await this.d.store.deleteMessage(m.gid, id);
+				}
 				await this.remember(m.gid, ids);
-				if (ids.length) this.onEvent({ type: 'deleted', gid: m.gid, ids });
+				if (ids.length) this.onEvent({ type: 'deleted', gid: m.gid, ids, ...(blobs.length ? { blobs } : {}) });
 			} else if (m.k === 'gedit') {
 				if (!isGid(m.gid) || !isMsgId(m.id) || typeof m.text !== 'string') return;
 				const have = await this.d.store.getMessage(m.gid, m.id);

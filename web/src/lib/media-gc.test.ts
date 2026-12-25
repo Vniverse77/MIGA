@@ -36,7 +36,7 @@ function makeGroupMsg(gid: string, id: string, extra: Partial<GroupMessage> = {}
 
 Deno.test('regression: Messenger.svelte scheduleMediaGc must not collect only 1:1 chats', async () => {
 	const src = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
-	const fn = src.split('function scheduleMediaGc(): void {')[1].split('const attLabel')[0];
+	const fn = src.split('function scheduleMediaGc(')[1].split('const attLabel')[0];
 	assert(fn.includes('runMediaGc'), 'scheduleMediaGc still runs the old 1:1-only loop and deletes group media');
 });
 
@@ -274,4 +274,42 @@ Deno.test('media-gc: handles 5000 group messages quickly without deleting used b
 	assertEquals(removed, ['orphan-5000']);
 	assertEquals(deleted, ['orphan-5000']);
 	assert(ms < 5000, `5000 group messages took too long: ${ms}ms`);
+});
+
+Deno.test('media-gc (a): explicitly deleted young media is removed at once if unused, and skipped young media triggers onNextCheck', async () => {
+	const { collectGroupMedia, MIN_MEDIA_AGE_MS, runMediaGc } = await import('./media-gc.ts');
+	const now = 5_000_000;
+	const store = new MemoryGroupStore();
+	await store.putGroup(makeGroupRecord('g1'));
+	await store.putMessage(makeGroupMsg('g1', 'gm1', { att: { blob: 'young-shared', key: 'k', size: 1, mime: 'image/jpeg', w: 1, h: 1, hash: 'h', thumb: '' } as GroupMessage['att'] }));
+
+	const deleted: string[] = [];
+	const followups: number[] = [];
+	const removed = await runMediaGc({
+		now: () => now,
+		canCleanMedia: () => true,
+		groupsLoaded: () => true,
+		getChats: () => ({}),
+		getPendingBlobs: () => new Set(),
+		immediateIds: ['young-deleted', 'young-shared'],
+		onNextCheck: (ms: number) => followups.push(ms),
+		readMedia: async () => [
+			{ id: 'young-deleted', ts: now - 5_000 },
+			{ id: 'young-shared', ts: now - 5_000 },
+			{ id: 'young-orphan', ts: now - 2 * 60_000 }
+		],
+		readGroupMedia: () => collectGroupMedia(store, 1, true),
+		deleteMedia: async (ids: string[]) => void deleted.push(...ids)
+	} as Parameters<typeof runMediaGc>[0]);
+
+	assertEquals(removed, ['young-deleted']);
+	assertEquals(deleted, ['young-deleted']);
+	assertEquals(followups, [MIN_MEDIA_AGE_MS - 2 * 60_000]);
+});
+
+Deno.test('regression (a): Messenger.svelte passes deleted media blobs for immediate cleanup and schedules follow-up + startup GC', async () => {
+	const src = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	assertEquals(src.includes('extractMessageMedia('), true, 'Messenger.svelte must extract blobs from deleted messages');
+	assertEquals(src.includes('gcFollowupTimer'), true, 'Messenger.svelte must schedule a follow-up timer for skipped young files');
+	assertEquals(src.includes('immediateIds'), true, 'Messenger.svelte must pass immediateIds into runMediaGc');
 });

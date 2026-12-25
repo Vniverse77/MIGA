@@ -27,7 +27,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import VoiceBar from './VoiceBar.svelte';
 	import VoiceSending from './VoiceSending.svelte';
 	import { AttachError, deleteMedia, deleteRemote, fetchMedia, inflightMediaIds, keepShown, mediaEntries, prepare, saveMedia, upload, type Prepared } from '../media';
-	import { collectGroupMedia, runMediaGc } from '../media-gc';
+	import { collectGroupMedia, extractMessageMedia, runMediaGc } from '../media-gc';
 	import { isChatMuted } from '../chat-mute';
 	import { formatAttLabel } from '../att-label';
 	import { orderChatRows } from '../chat-order';
@@ -1361,7 +1361,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			announce: (rec, m, notify) => announceGroup(rec, m, notify),
 			invited: () => noteRequest(),
 			onGroupPhoto: (gid, att) => void takeGroupPhoto(gid, att),
-			onMediaGone: () => scheduleMediaGc()
+			onMediaGone: (blobs) => scheduleMediaGc(blobs)
 		});
 		const handleWakeTag = (tag: string) => {
 			if (tag === TEST_NOTIFY_TAG) {
@@ -1498,7 +1498,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					admitted = isContact;
 					const items = plain.del.map((id) => ({ id, mine: false }));
 					const list = chats[m.from];
-					if (list && removeMessages(list, items)) persist();
+					const goneMedia = list ? extractMessageMedia(list.filter((msg) => !msg.mine && plain.del!.includes(msg.id))) : [];
+					if (list && removeMessages(list, items)) persist(goneMedia);
 					dropPins(m.from, items);
 					const now = Date.now();
 					rememberDeletes(items.map((i) => ({ c: m.from, s: 'm' as const, id: i.id, mine: false, ts: now })));
@@ -2038,10 +2039,20 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				savePins($state.snapshot(pins));
 			}
 		}
+		const beforeBlobs = new Set<string>();
+		for (const t of added) {
+			const list = chats[t.c];
+			if (!list) continue;
+			if (t.s === 'm' && t.id) {
+				for (const id of extractMessageMedia(list.filter((m) => m.id === t.id && m.mine === (t.mine === true)))) beforeBlobs.add(id);
+			} else {
+				for (const id of extractMessageMedia(list)) beforeBlobs.add(id);
+			}
+		}
 		const result = applyTombs(added, chats, contacts);
 		for (const t of added) if (t.s !== 'm') clearUnread(t.c);
 		if (active && result.goneContacts.includes(active)) active = null;
-		persist();
+		persist(beforeBlobs);
 	}
 
 	/** A contact that was deleted comes back when it is added again or writes after the delete. */
@@ -2696,28 +2707,42 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		syncAll({ k: 'state', muted: $state.snapshot(muted) });
 	}
 
-	function persist(): void {
+	function persist(immediateMedia?: Iterable<string>): void {
 		saveContacts($state.snapshot(contacts));
 		saveChats($state.snapshot(chats));
-		scheduleMediaGc();
+		scheduleMediaGc(immediateMedia);
 	}
 
 	/** Blobs saved locally while a preview upload or group delivery is still in flight (protected from GC). */
 	const pendingMediaBlobs = new Set<string>();
+	/** Blobs of messages explicitly deleted just now: eligible immediately if nothing else references them. */
+	const pendingImmediateMedia = new Set<string>();
 	/** Local media of messages that are gone (deleted, chat or group erased) is removed shortly after. */
 	let gcTimer: ReturnType<typeof setTimeout> | undefined;
-	function scheduleMediaGc(): void {
+	let gcFollowupTimer: ReturnType<typeof setTimeout> | undefined;
+	function scheduleMediaGc(immediate?: Iterable<string>): void {
+		if (immediate) {
+			for (const id of immediate) if (id) pendingImmediateMedia.add(id);
+		}
 		clearTimeout(gcTimer);
+		clearTimeout(gcFollowupTimer);
 		// Messages that are missing by accident still need their photos.
 		if (!auto.engine.canCleanMedia) return;
 		gcTimer = setTimeout(() => {
 			const groups = gc;
+			const immediateIds = [...pendingImmediateMedia];
+			pendingImmediateMedia.clear();
 			void runMediaGc({
 				canCleanMedia: () => auto.engine.canCleanMedia,
 				groupsLoaded: () => !!groups?.loaded,
 				getChats: () => chats,
 				getPendingBlobs: () => [...pendingMediaBlobs, ...inflightMediaIds()],
 				getLiveGroupBlobs: () => groups?.liveBlobs() ?? [],
+				immediateIds,
+				onNextCheck: (delayMs) => {
+					clearTimeout(gcFollowupTimer);
+					gcFollowupTimer = setTimeout(() => scheduleMediaGc(), delayMs);
+				},
 				readMedia: () => mediaEntries(),
 				readGroupMedia: () =>
 					groups
@@ -4365,10 +4390,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const gid = active;
 		const list = await askDelete(message, albumOf(groupView.albums, message), 'q_delete_me');
 		if (!list.length) return;
+		const goneMedia = extractMessageMedia(list);
 		await gc.engine.deleteForMe(gid, list.map((m) => m.id));
 		dropPins(gid, list.map((m) => ({ id: m.id, mine: m.mine })));
 		await gc.reloadTimeline();
-		scheduleMediaGc();
+		scheduleMediaGc(goneMedia);
 	}
 
 	async function groupDeleteAll(message: GroupMessage): Promise<void> {
@@ -4378,10 +4404,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const list = await askDelete(message, albumOf(groupView.albums, message), 'g_q_delete_all');
 		if (!list.length) return;
 		const gone = await gc.engine.sendDelete(gid, list.map((m) => m.id));
+		const goneMedia = extractMessageMedia(gone);
 		for (const m of gone) if (m.att) void deleteRemote($state.snapshot(m.att));
 		dropPins(gid, list.map((m) => ({ id: m.id, mine: true })));
 		await gc.reloadTimeline();
-		scheduleMediaGc();
+		scheduleMediaGc(goneMedia);
 	}
 
 	function openGroupMenu(x: number, y: number, message: GroupMessage, kind: 'sheet' | 'menu' = 'menu'): void {
@@ -4532,10 +4559,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		active = null;
 		setGroupPhotoUrl(gid, null);
 		await clearGroupPhoto(gid);
+		const msgs = await gc.store.listMessages(gid).catch(() => []);
+		const goneMedia = extractMessageMedia(msgs);
 		await gc.engine.deleteLocal(gid);
 		gc.records = gc.engine.list();
 		gc.clearUnread(gid);
-		scheduleMediaGc();
+		scheduleMediaGc(goneMedia);
 	}
 
 	// ── Message requests ────────────────────────────────────────────────────────────────
@@ -4565,11 +4594,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** Delete: the request and its messages are removed here and on my other devices. Writing again makes a new request. */
 	function denyRequest(address: string): void {
 		if (!contacts.find((c) => c.address === address)?.request) return;
+		const goneMedia = extractMessageMedia(chats[address] ?? []);
 		contacts = contacts.filter((c) => c.address !== address);
 		delete chats[address];
 		clearUnread(address);
 		rememberDeletes([{ c: address, s: 'k', ts: Date.now() }]);
-		persist();
+		persist(goneMedia);
 	}
 
 	/** Block: asks first, then the address is blocked everywhere and its request disappears. */
@@ -4666,6 +4696,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			danger: true
 		});
 		if (!ok) return;
+		const goneMedia = extractMessageMedia(chats[address] ?? []);
 		delete chats[address];
 		if (pins.m[address]) {
 			delete pins.m[address];
@@ -4673,7 +4704,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		}
 		clearUnread(address);
 		rememberDeletes([{ c: address, s: 'c', ts: Date.now() }]);
-		persist();
+		persist(goneMedia);
 	}
 
 	function clearUnread(address: string): void {
@@ -4748,11 +4779,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			danger: true
 		});
 		if (!ok) return;
+		const goneMedia = extractMessageMedia(chats[address] ?? []);
 		contacts = contacts.filter((c) => c.address !== address);
 		delete chats[address];
 		clearUnread(address);
 		rememberDeletes([{ c: address, s: 'k', ts: Date.now() }]);
-		persist();
+		persist(goneMedia);
 		if (active === address) active = null;
 	}
 
@@ -4779,9 +4811,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		msgMenu = null;
 		if (!active) return;
 		const peer = active;
-		const items = (await askDelete(message, albumOf(chatView.albums, message), 'q_delete_me')).map((m) => ({ id: m.id, mine: m.mine }));
+		const list = await askDelete(message, albumOf(chatView.albums, message), 'q_delete_me');
+		const items = list.map((m) => ({ id: m.id, mine: m.mine }));
 		if (!items.length) return;
-		if (chats[peer] && removeMessages(chats[peer], items)) persist();
+		const goneMedia = extractMessageMedia(list);
+		if (chats[peer] && removeMessages(chats[peer], items)) persist(goneMedia);
 		dropPins(peer, items);
 		rememberDeletes(items.map((i) => ({ c: peer, s: 'm' as const, id: i.id, mine: i.mine, ts: Date.now() })));
 	}
@@ -4804,8 +4838,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			if (m.att) void deleteRemote(m.att);
 			if (m.preview?.img) void deleteRemote(m.preview.img);
 		}
+		const goneMedia = extractMessageMedia(list);
 		const items = list.map((m) => ({ id: m.id, mine: true }));
-		if (chats[peer] && removeMessages(chats[peer], items)) persist();
+		if (chats[peer] && removeMessages(chats[peer], items)) persist(goneMedia);
 		dropPins(peer, items);
 		rememberDeletes(items.map((i) => ({ c: peer, s: 'm' as const, id: i.id, mine: i.mine, ts: Date.now() })));
 	}

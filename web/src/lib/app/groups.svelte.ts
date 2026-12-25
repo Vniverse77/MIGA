@@ -34,7 +34,7 @@ export type GroupHost = {
 	/** Group photo added, changed or removed. */
 	onGroupPhoto?(gid: string, att: Att | null): void;
 	/** Group messages or a group were removed locally, so media cleanup can run. */
-	onMediaGone?(): void;
+	onMediaGone?(blobs?: string[]): void;
 };
 
 const readUnread = (): Record<string, GroupUnread> => {
@@ -91,6 +91,7 @@ export class GroupsController {
 			if (this.open) await this.reloadTimeline();
 			await this.reloadLast();
 			this.loaded = true;
+			this.h.onMediaGone?.();
 		});
 	}
 
@@ -211,7 +212,7 @@ export class GroupsController {
 		if (e.type === 'edited' || e.type === 'deleted') await this.reloadLast();
 		if (e.type === 'deleted') {
 			this.seenBlobs.clear();
-			this.h.onMediaGone?.();
+			this.h.onMediaGone?.(e.blobs);
 		}
 	}
 
@@ -229,11 +230,13 @@ export class GroupsController {
 	tidy(gid: string, tries = 40): void {
 		setTimeout(async () => {
 			if (this.engine.pendingCount() > 0 && tries > 0) return this.tidy(gid, tries - 1);
+			const msgs = await this.store.listMessages(gid).catch(() => []);
+			const blobs = msgs.flatMap((m) => (m.att?.blob ? [m.att.blob] : []));
 			await this.engine.deleteLocal(gid);
 			this.records = this.engine.list();
 			this.clearUnread(gid);
 			await this.reloadLast();
-			this.h.onMediaGone?.();
+			this.h.onMediaGone?.(blobs);
 		}, 500);
 	}
 
