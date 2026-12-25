@@ -1875,6 +1875,7 @@ export { pathLanguage } from './site/locale';
 /**
  * Sets the module language for this prerender or navigation.
  * URL-locked pages never write localStorage. Unlocked pages prerender as English, matching today's HTML.
+ * In the browser, leaving a language URL restores the saved or browser language.
  */
 export function applyPathLanguage(pathname: string): void {
 	const locked = pathLanguage(pathname);
@@ -1883,7 +1884,11 @@ export function applyPathLanguage(pathname: string): void {
 		if (typeof document !== 'undefined') document.documentElement.lang = locked;
 		return;
 	}
-	if (typeof window === 'undefined') current = 'en';
+	if (typeof window === 'undefined') {
+		current = 'en';
+		return;
+	}
+	initLanguage();
 }
 
 /** Reads the saved choice, or falls back to the browser's preferred languages. Browser only. */

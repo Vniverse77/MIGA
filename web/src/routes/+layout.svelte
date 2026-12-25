@@ -5,8 +5,7 @@
 	import { onMount } from 'svelte';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { applyPathLanguage, initLanguage, t } from '../lib/i18n.svelte';
-	import { pathLanguage } from '../lib/site/locale';
+	import { applyPathLanguage, t } from '../lib/i18n.svelte';
 	import { applyLook, initTheme } from '../lib/theme.svelte';
 	import { platform } from '../lib/platform';
 	import { markUpdateSeen, newerBuildOnServer } from '../lib/version';
@@ -78,8 +77,7 @@
 	onMount(() => {
 		platform.setupWindow();
 		// /tr/ and /tk/ keep the URL language and do not store it as the visitor's choice.
-		if (pathLanguage(location.pathname)) applyPathLanguage(location.pathname);
-		else initLanguage();
+		applyPathLanguage(location.pathname);
 		initTheme();
 		themed = true;
 		newerBuildOnServer().then((id) => id && showUpdate(id));

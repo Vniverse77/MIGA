@@ -32,8 +32,14 @@
 		open = true;
 	}
 
+	function rememberEnglish(code: Lang) {
+		// English on `/` follows the saved or browser language. Picking English is the visitor's own choice.
+		if (code === 'en') setLanguage('en');
+	}
+
 	function choose(code: Lang) {
 		if (hrefs) {
+			rememberEnglish(code);
 			location.assign(hrefs[code]);
 			return;
 		}
@@ -92,6 +98,7 @@
 						href={hrefs[language.code]}
 						aria-selected={language.code === shown}
 						onpointerenter={() => (index = i)}
+						onclick={() => rememberEnglish(language.code)}
 					>
 						{language.name}
 					</a>
