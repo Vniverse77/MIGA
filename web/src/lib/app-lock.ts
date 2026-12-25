@@ -493,6 +493,11 @@ export function lockWriteAllowed(source: LockWriteSource, localHasRecord: boolea
 	return localHasRecord;
 }
 
+/** Damaged tick may update LOCK_WAIT when that key already exists. Never after erase. */
+export function damagedWaitTickAllowed(waitExists: boolean, halted: boolean): boolean {
+	return waitExists && !halted;
+}
+
 export function nextEnableRound(seen: number): number {
 	const n = typeof seen === 'number' && Number.isInteger(seen) && seen >= 0 ? seen : 0;
 	return n + 1;

@@ -16,6 +16,7 @@ import {
 	sameLock,
 	decideLockRead,
 	lockWriteAllowed,
+	damagedWaitTickAllowed,
 	nextEnableRound,
 	haltLockWrites,
 	lockWritesAreHalted,
@@ -236,6 +237,14 @@ export function createLockRuntime() {
 		}
 	}
 
+	function waitKeyExists(): boolean {
+		try {
+			return store.get(LOCK_WAIT) != null;
+		} catch {
+			return false;
+		}
+	}
+
 	function reread(): void {
 		if (lockWritesAreHalted()) return;
 		let local: LockRecord | 'damaged' | null;
@@ -411,15 +420,20 @@ export function createLockRuntime() {
 		if (!markReady || lockWritesAreHalted()) return;
 		if (record === null) return;
 		reread();
-		if (!lockWriteAllowed('tick', localHasRecord())) return;
-		if (unlocked && record !== 'damaged') return;
-		const stored = storedSnap();
-		const left = wait.dueWrite(stored);
-		if (left === null) return;
-		if (record === 'damaged' || record === null) {
+		if (record === 'damaged') {
+			if (!damagedWaitTickAllowed(waitKeyExists(), lockWritesAreHalted())) return;
+			const stored = storedSnap();
+			const left = wait.dueWrite(stored);
+			if (left === null) return;
 			if (!writeWaitChecked(store, { fails: wait.fails, waitRemain: left, round: wait.round })) storeFailed = true;
 			return;
 		}
+		if (!lockWriteAllowed('tick', localHasRecord())) return;
+		if (unlocked) return;
+		const stored = storedSnap();
+		const left = wait.dueWrite(stored);
+		if (left === null) return;
+		if (record === null) return;
 		if (!record) return;
 		save(persistWait(record, left));
 	}

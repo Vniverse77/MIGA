@@ -158,10 +158,17 @@
 					data-lock-file
 					type="file"
 					accept=".miga,application/octet-stream"
+					tabindex="-1"
+					aria-hidden="true"
 					aria-label={t('lock_file')}
 					onchange={onFile}
 				/>
-				<button type="button" class="file-btn" onclick={() => fileInput?.click()}>{t('rs_file')}</button>
+				<button
+					type="button"
+					class="file-btn"
+					aria-label={fileName ? `${t('rs_file')} ${fileName}` : t('rs_file')}
+					onclick={() => fileInput?.click()}
+				>{fileName ? `${t('rs_file')} ${fileName}` : t('rs_file')}</button>
 				{#if fileName}<p class="file-name">{fileName}</p>{/if}
 			</label>
 			{#if waitLeft > 0}<p class="notice" role="status">{t('lock_wait', { n: waitLeft })}</p>{/if}
