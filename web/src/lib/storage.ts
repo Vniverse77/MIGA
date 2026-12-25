@@ -703,6 +703,7 @@ export async function eraseAll(): Promise<void> {
 		KEY_STORE,
 		RECENT_EMOJI_KEY,
 		'miga.gunread',
+		'miga.enter-sends',
 		'miga.pendingInvite',
 		'miga.heldInvite',
 		'miga.session',

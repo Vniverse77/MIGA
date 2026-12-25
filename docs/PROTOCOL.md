@@ -844,7 +844,7 @@ sides. For attachments: the size and upload time of an opaque blob, and the IP t
 
 Settings → Privacy → Enter sends the message is local to this device. It defaults to off for a
 coarse primary pointer and on otherwise. The composer, edits and photo captions use the same
-choice. Shift+Enter inserts a line break. Ctrl+Enter and Cmd+Enter send. Plain Enter picks an
+choice. Erasing the device resets this setting. Shift+Enter inserts a line break. Ctrl+Enter and Cmd+Enter send. Plain Enter picks an
 open mention suggestion. Input method confirmation is left to the keyboard.
 
 Sending trims outer whitespace. Internal blank lines stay in the text, quoted preview and full
