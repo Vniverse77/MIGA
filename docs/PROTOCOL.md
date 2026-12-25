@@ -598,9 +598,10 @@ the encrypted JSON (and in the group `msg` and the own-device sync), so the rela
 
 Photos are decoded, scaled and re-encoded (WebP, else JPEG) through a canvas: the longest edge is at most 1280 px, or with
 "HD" in the preview 2560 px and at most 500 KB (in low-data mode "HD" is the 1280 px size). Nothing is ever enlarged.
-This **removes EXIF, GPS and other metadata**. Animated GIF, animated WebP, animated PNG, MP4 and WebM
-are sent byte for byte so the animation survives. GIFs carry no EXIF; **MP4 and WebM can carry metadata
-(creation time, GPS, device) and it is not stripped.** Received files are stored decrypted in the IndexedDB
+This **removes EXIF, GPS and other metadata**. Animated GIF, animated WebP and animated PNG keep the
+animation and loop; comments, EXIF and XMP are removed. MP4 and WebM keep the picture, rotation, codec
+data, edit lists and colour boxes. Location, device, title, comment and timed-metadata tracks are wiped
+in place so sample offsets stay valid. If the file cannot be read, it is not sent. Received files are stored decrypted in the IndexedDB
 `media` store, keyed by blob id, and removed when their message is deleted. There is no GIF search: it would
 send IP addresses and search words to a third party.
 

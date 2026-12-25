@@ -3,11 +3,12 @@ import { MAX_ATTACHMENT, cipherSize, cleanAtt, decryptFile, isAnimated, sniffMim
 import { encodePhoto, makeThumb, PHOTO, seal, type Prepared, type Quality } from './encode';
 import type { Done, Job } from './encode.worker';
 import { platform } from './platform';
+import { CleanError, cleanMedia } from './video-clean';
 import { openDb, req, tx } from './db';
 import { download, Gate, HttpError, Lane, newPart, NoStream, uploadPaced, uploadPiped, type Part } from './transfer';
 
 export class AttachError extends Error {
-	constructor(public code: 'too_big' | 'unsupported' | 'decode' | 'upload' | 'quota' | 'rate' | 'network' | 'gone' | 'corrupt' | 'cancelled') {
+	constructor(public code: 'too_big' | 'unsupported' | 'decode' | 'upload' | 'quota' | 'rate' | 'network' | 'gone' | 'corrupt' | 'cancelled' | 'unclean') {
 		super(code);
 	}
 }
@@ -103,8 +104,9 @@ async function videoInfo(file: Blob): Promise<{ w: number; h: number; thumb: str
 /**
  * Turns a picked file into what gets encrypted.
  * Photos are decoded and redrawn on a canvas (`quality`: see PHOTO), which drops all
- * metadata (EXIF, GPS, camera). Animated GIF/WebP/PNG and MP4/WebM go out unchanged, so the animation
- * survives; those files can carry metadata (MP4 and WebM especially), which is NOT removed.
+ * metadata (EXIF, GPS, camera). MP4/WebM keep the picture, rotation and codec data; location,
+ * device, title and comment boxes are wiped in place. Animated GIF/WebP/PNG keep the animation
+ * and loop; comments, EXIF and XMP are removed. If a video cannot be read, it is not sent.
  * `maxEdge` and `still` are for link preview pictures.
  */
 export async function prepare(file: Blob, opts: { maxEdge?: number; still?: boolean; quality?: Quality } = {}): Promise<Prepared> {
@@ -119,12 +121,26 @@ export async function prepare(file: Blob, opts: { maxEdge?: number; still?: bool
 	// `still` (link preview pictures): only a still photo is accepted, always redrawn so nothing animated or hidden survives.
 	if (opts.still && !/^image\/(jpeg|png|webp|gif)$/.test(mime)) throw new AttachError('unsupported');
 	if (mime === 'video/mp4' || mime === 'video/webm') {
-		const info = await videoInfo(file);
-		return sealed({ bytes: new Uint8Array(await file.arrayBuffer()), mime, ...info });
+		let bytes: Uint8Array;
+		try {
+			bytes = cleanMedia(new Uint8Array(await file.arrayBuffer()), mime);
+		} catch (e) {
+			if (e instanceof CleanError) throw new AttachError('unclean');
+			throw e;
+		}
+		const cleaned = new Blob([bytes as BlobPart], { type: mime });
+		const info = await videoInfo(cleaned);
+		return sealed({ bytes, mime, ...info });
 	}
-	// Animated pictures are sent as they are.
+	// Animated pictures keep the animation; comments, EXIF and XMP are removed.
 	if (!opts.still && isAnimated(head, mime)) {
-		const bytes = new Uint8Array(await file.arrayBuffer());
+		let bytes: Uint8Array;
+		try {
+			bytes = cleanMedia(new Uint8Array(await file.arrayBuffer()), mime);
+		} catch (e) {
+			if (e instanceof CleanError) throw new AttachError('unclean');
+			throw e;
+		}
 		const bmp = await bitmapOf(new Blob([bytes], { type: mime }), maxEdge);
 		const out = { bytes, mime, w: bmp.width, h: bmp.height, thumb: await makeThumb(bmp, bmp.width, bmp.height) };
 		bmp.close();

@@ -4106,7 +4106,7 @@
 	// ── Attachments ─────────────────────────────────────────────────────────────────────
 
 	function showAttError(code: string): void {
-		const known = ['too_big', 'unsupported', 'decode', 'quota', 'rate', 'network'];
+		const known = ['too_big', 'unsupported', 'decode', 'quota', 'rate', 'network', 'unclean'];
 		attError = t(known.includes(code) ? (`att_${code}` as 'att_network') : 'att_failed');
 		clearTimeout(attErrorTimer);
 		attErrorTimer = setTimeout(() => (attError = ''), 9000);
