@@ -1116,7 +1116,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	const REOPEN_MS = 30_000;
 	let reopenTimer: ReturnType<typeof setInterval> | undefined;
 	async function reopen(): Promise<void> {
-		if (!draft && !uploadData.size && (await storeReadable())) location.reload();
+		if (!restoreOpen && !backupOpen && !auto.engine.busy && !draft && !uploadData.size && (await storeReadable())) location.reload();
 	}
 
 	function begin(): void {
@@ -2451,7 +2451,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	function scheduleMediaGc(): void {
 		clearTimeout(gcTimer);
 		// Messages that are missing by accident still need their photos.
-		if (auto.status.missing || storeState() === 'failed') return;
+		if (!auto.engine.canCleanMedia) return;
 		gcTimer = setTimeout(async () => {
 			const used = new Set<string>();
 			for (const list of Object.values(chats)) for (const m of list) {
@@ -2459,7 +2459,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				if (m.preview?.img) used.add(m.preview.img.blob);
 			}
 			const stale = (await mediaIds()).filter((id) => !used.has(id));
-			if (stale.length) await deleteMedia(stale);
+			if (stale.length && auto.engine.canCleanMedia) await deleteMedia(stale);
 		}, 800);
 	}
 
@@ -3488,7 +3488,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
 			photo = { type: ownPhoto.blob.type || 'image/webp', data: btoa(bin) };
 		}
-		const groups = await gc?.forBackup();
+		const groups = storeState() === 'failed' ? undefined : await gc?.forBackup();
 		const groupPhotos: NonNullable<Snapshot['groupPhotos']> = {};
 		for (const gr of groups?.groups ?? []) {
 			if (gr.status !== 'active' && gr.status !== 'invited') continue;

@@ -200,14 +200,14 @@ const nativeBackupTarget: BackupTarget = {
 	async auto(name) {
 		// Nothing is created yet: the file is made by the first write, together with its content (see write below).
 		const folder = native()?.writeNewInBackupFolder && native()?.backupFolder?.();
-		return folder ? { place: `${folder}/${name}`, ref: NEW_IN_FOLDER + name } : null;
+		return folder ? { place: `${folder}/${name}`, ref: NEW_IN_FOLDER + name, created: true } : null;
 	},
 	pick(name) {
 		const n = native();
 		if (!n?.pickBackupFile) return Promise.resolve(null);
 		(window as unknown as { __migaBackupPicked?: (json: string) => void }).__migaBackupPicked = answerPick;
 		return new Promise((resolve) => {
-			picking = resolve;
+			picking = (place) => resolve(place && { ...place, created: true });
 			n.pickBackupFile!(name);
 		});
 	},

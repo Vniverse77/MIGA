@@ -50,8 +50,11 @@ function device() {
 			const target = {
 				kind: 'native' as const,
 				silent: true,
-				auto: async (name: string) => (d.folder ? { place: name, ref: 'new:' + name } : null),
-				pick: async () => ({ place: d.pickRef, ref: d.pickRef }),
+				auto: async (name: string) => (d.folder ? { place: name, ref: 'new:' + name, created: true } : null),
+				pick: async () => {
+					if (!files.has(d.pickRef)) files.set(d.pickRef, new Uint8Array());
+					return { place: d.pickRef, ref: d.pickRef };
+				},
 				async write(ref: string, _n: string, bytes: Uint8Array) {
 					if (d.failWith) throw new BackupWriteError(d.failWith);
 					d.writes++;
@@ -242,9 +245,16 @@ Deno.test('ordinary deletes give no warning: messages, a chat, a contact with it
 	assert.deepEqual(d.cfg().counts, { contacts: 3, groups: 0, messages: 15 });
 
 	const e = await working();
-	(e.auto as unknown as { deps: { settled: () => Promise<void> } }).deps.settled = async () => e.auto.removed({ contacts: 1 });
+	const deps = (e.auto as unknown as { deps: { settled?: () => Promise<void> } }).deps;
+	deps.settled = async () => {
+		delete deps.settled;
+		e.auto.removed({ contacts: 1 });
+	};
 	e.data.contacts.pop();
 	assert.equal(await e.auto.run(false), true);
+	assert.equal(loadAutoBackup()?.counts?.contacts, 3);
+	e.data.contacts.pop();
+	assert.equal(await e.auto.run(false), false);
 });
 
 Deno.test('a delete during a write counts for the next one', async () => {
@@ -418,7 +428,7 @@ Deno.test('"Go on" with the picker never writes over a file, and a failed or can
 	assert.deepEqual(d.file().slice(0, 2), before);
 });
 
-Deno.test('"Go on" while the database never opens: the new file follows, and the old rule is back when it opens', async () => {
+Deno.test('"Go on" while the database never opens: the new file waits until the database opens', async () => {
 	const d = await working();
 	const old = d.file()[0];
 	d.data = snap(1, 3);
@@ -426,7 +436,7 @@ Deno.test('"Go on" while the database never opens: the new file follows, and the
 	d.boot();
 	assert.equal(await d.auto.startOver(), true);
 	d.boot();
-	assert.equal(await d.auto.run(false), true);
+	assert.equal(await d.auto.run(false), false);
 	assert.equal(d.file()[0], old);
 	d.data = snap();
 	d.store = 'ok';

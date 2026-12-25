@@ -94,27 +94,29 @@ export class IdbGroupStore implements GroupStore {
 		return rows.map(({ gid: _gid, ...rec }) => rec as GroupRecord);
 	}
 	/** The group is about to leave the backup (a group that was left is not in it any more). */
-	private async leaving(db: IDBDatabase, gid: string): Promise<void> {
+	private async leaving(db: IDBDatabase, gid: string) {
 		const [rec, rows] = await tx(db, ['groups', 'gmessages'], 'readonly', (t) =>
 			Promise.all([req(t.objectStore('groups').get(gid)), req(t.objectStore('gmessages').getAll(IDBKeyRange.bound([gid, ''], [gid, '\uffff'])))])
 		);
-		if (rec && rec.status !== 'left') this.removed({ groups: 1, messages: (rows as GroupMessage[]).filter(inBackup).length });
+		if (rec && rec.status !== 'left') return { groups: 1, messages: (rows as GroupMessage[]).filter(inBackup).length };
 	}
 	async putGroup(rec: GroupRecord) {
 		const db = await this.db();
-		if (rec.status === 'left') await this.leaving(db, rec.state.id);
+		const removed = rec.status === 'left' && await this.leaving(db, rec.state.id);
 		await tx(db, ['groups'], 'readwrite', (t) => void t.objectStore('groups').put({ ...rec, gid: rec.state.id }));
+		if (removed) this.removed(removed);
 		this.saved('data');
 	}
 	async deleteGroup(gid: string) {
 		const db = await this.db();
-		await this.leaving(db, gid);
+		const removed = await this.leaving(db, gid);
 		await tx(db, ['groups', 'gmessages', 'gout'], 'readwrite', async (t) => {
 			t.objectStore('groups').delete(gid);
 			t.objectStore('gmessages').delete(IDBKeyRange.bound([gid, ''], [gid, '￿']));
 			const out = (await req(t.objectStore('gout').getAll())) as OutItem[];
 			for (const o of out) if (o.gid === gid) t.objectStore('gout').delete(o.wid);
 		});
+		if (removed) this.removed(removed);
 		this.saved('data');
 	}
 	async getMessage(gid: string, id: string) {
@@ -144,8 +146,11 @@ export class IdbGroupStore implements GroupStore {
 	async deleteMessage(gid: string, id: string) {
 		const db = await this.db();
 		const old = await this.getMessage(gid, id);
-		if (old && inBackup(old)) this.removed({ messages: 1 });
-		await tx(db, ['gmessages'], 'readwrite', (t) => void t.objectStore('gmessages').delete([gid, id]));
+		const group = await tx(db, ['groups', 'gmessages'], 'readwrite', (t) => {
+			t.objectStore('gmessages').delete([gid, id]);
+			return req(t.objectStore('groups').get(gid));
+		});
+		if (group && group.status !== 'left' && old && inBackup(old)) this.removed({ messages: 1 });
 		this.saved('chats');
 	}
 	async loadOut() {

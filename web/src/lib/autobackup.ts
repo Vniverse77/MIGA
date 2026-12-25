@@ -137,6 +137,16 @@ export class AutoBackup {
 	private gone = none();
 	/** A restore is in place and the page is about to reload: what is in memory is no longer what this device holds. */
 	private frozen = false;
+	private checked = false;
+
+	get canCleanMedia(): boolean {
+		const store = this.deps.store?.state();
+		return this.checked && this.current() && !this.held && store !== 'failed' && store !== 'lost';
+	}
+
+	get busy(): boolean {
+		return !!this.running;
+	}
 	private readonly now: () => number;
 	private readonly timers: Timers;
 
@@ -197,28 +207,45 @@ export class AutoBackup {
 	}
 
 	/** A configuration from before 0.10.17 has no numbers: they are taken once from the file, without what was deleted since. */
-	private baseline(content: BackupContent): void {
+	private baseline(content: BackupContent, data: Snapshot): void {
 		if (!this.cfg || this.cfg.counts) return;
 		applyTombs(this.deps.tombs?.() ?? [], content.chats ?? {}, content.contacts ?? []);
-		this.update({ counts: less(countContent(content), this.gone) });
+		for (const rec of data.groups ?? []) {
+			const gid = rec.state.id;
+			if (rec.status === 'left') {
+				content.groups = content.groups?.filter((g) => g.state.id !== gid);
+				if (content.groupChats) delete content.groupChats[gid];
+			} else if (rec.gone?.length && content.groupChats?.[gid]) {
+				const deleted = new Set(rec.gone);
+				content.groupChats[gid] = content.groupChats[gid].filter((m) => !deleted.has(m.id));
+			}
+		}
+		this.update({ counts: countContent(content) });
 	}
 
 	/** True when `data` may replace the file. False: more is missing than was deleted, and the file is left alone from now on. */
 	private async guard(data: Snapshot, identity: Identity): Promise<boolean> {
 		if (!this.current() || this.held) return false;
 		const c = this.cfg;
-		if (!c || c.solo) return true;
+		if (this.deps.store?.state() === 'failed') return false;
+		if (!c) return true;
 		if (!c.counts && c.lastOk) {
 			const bytes = await this.deps.target.read(c.ref).catch(() => null);
 			const content = bytes && (await verifyFile(bytes, identity, c).catch(() => null));
-			if (content) this.baseline(content);
+			if (content) this.baseline(content, data);
 		}
 		const have = countContent(buildBackup(identity, data, { extras: true, history: c.chats }));
 		const short = (): boolean => {
 			const was = this.cfg?.counts;
 			return !!was && (have.contacts < was.contacts || have.groups < was.groups || (c.chats && have.messages < was.messages - MISSING_MAX));
 		};
-		if (short()) await this.deps.settled?.();
+		if (short()) {
+			// Some deletes were already in this snapshot but their transactions had not committed.
+			// Accept the smaller count once, not again after verification.
+			const deficit = less(this.cfg!.counts!, have);
+			await this.deps.settled?.();
+			this.gone = less(this.gone, deficit);
+		}
 		if (!this.current() || this.held) return false;
 		if (!short()) return true;
 		this.update({ hold: true, dirty: true });
@@ -230,6 +257,7 @@ export class AutoBackup {
 	async restored(): Promise<void> {
 		if (!this.cfg || !this.current()) return;
 		this.stop();
+		await this.running?.catch(() => {});
 		await this.deps.store?.adopt();
 		// Whether the restored data is complete is checked against the numbers of the last file before the next write.
 		this.update({ hold: undefined, dirty: true });
@@ -238,13 +266,12 @@ export class AutoBackup {
 
 	/** "Go on without them", from a tap: a new file with the same passphrase. The old one stays as it is, under its name. */
 	async startOver(): Promise<boolean> {
-		if (!this.current() || !this.held) return false;
+		if (!this.current() || !this.held || this.running) return false;
 		const at = new Date(this.now());
 		const time = String(at.getHours()).padStart(2, '0') + String(at.getMinutes()).padStart(2, '0');
 		const name = backupFileName(at).replace(/\.miga$/, `-${time}.miga`);
-		const place = (await this.deps.target.auto?.(name)) ?? (await this.deps.target.pick(name));
-		if (!place) return false;
-		while (this.running) await this.running.catch(() => {});
+		const place = (await this.deps.target.auto?.(name)) ?? (await this.deps.target.pick(name, true));
+		if (!place || this.running || !this.held) return false;
 		const job = this.exclusive(() => this.doStartOver(place, name));
 		this.running = job.finally(() => {
 			this.running = null;
@@ -259,7 +286,11 @@ export class AutoBackup {
 		let ref = place.ref;
 		try {
 			// Never over a file that is already there, whatever the dialog allowed.
-			if ((ref && ref === c.ref) || (await this.deps.target.read(ref).catch(() => null))?.length) throw new BackupWriteError('io');
+			if (ref && ref === c.ref) throw new BackupWriteError('io');
+			if (!place.created && this.deps.target.silent) {
+				const existing = await this.deps.target.read(ref);
+				if (!existing || existing.length) throw new BackupWriteError('io');
+			}
 			this.dirty = false;
 			this.gone = none();
 			const next: AutoBackupConfig = { ...c, place: place.place, ref, mode: this.deps.target.silent ? 'silent' : 'download' };
@@ -389,8 +420,9 @@ export class AutoBackup {
 		const c = this.cfg;
 		const identity = this.deps.identity();
 		if (!c || !identity || this.held || !this.current()) return false;
+		if (this.running || !(await this.guard(await this.deps.snapshot(), identity))) return false;
 		const place = await this.deps.target.pick(backupFileName(new Date(this.now())));
-		if (!place || !(await this.guard(await this.deps.snapshot(), identity))) return false;
+		if (!place || !this.current() || this.held) return false;
 		const old = c.ref;
 		this.update({ place: place.place || c.place, ref: place.ref, mode: this.deps.target.silent ? 'silent' : 'download', error: undefined });
 		if (old && old !== place.ref) void this.deps.target.forget(old).catch(() => {});
@@ -422,8 +454,11 @@ export class AutoBackup {
 	start(): void {
 		this.started = true;
 		const store = this.deps.store?.state();
-		if (store === 'lost' && this.cfg && !this.cfg.hold) this.update({ hold: true, dirty: true });
-		if (store === 'ok' && this.cfg?.solo) this.update({ solo: undefined });
+		if (store === 'lost' && this.cfg && !this.cfg.hold && !this.cfg.solo) this.update({ hold: true, dirty: true });
+		if (store !== 'failed' && this.cfg?.solo) {
+			if (store === 'lost') void this.deps.store?.adopt();
+			this.update({ solo: undefined });
+		}
 		if (!this.cfg) void this.deps.store?.adopt(); // no file that could be in danger
 		this.emit();
 		this.arm();
@@ -446,10 +481,12 @@ export class AutoBackup {
 		this.tick = this.timers.set(loop, TICK_MS);
 		// An overdue backup is made a little after start, not in the middle of loading.
 		if (this.cfg && (this.overdue() || this.cfg.dirty)) this.touch('data', 10_000);
+		this.checked = false;
 		void this.verifyStored().then((fine) => {
+			this.checked = fine;
 			// An install from before 0.10.17 gets its store id only when the file does not say that chats are missing.
 			if (fine && !this.held && this.deps.store?.state() === 'new') void this.deps.store.adopt();
-		});
+		}).catch(() => { this.checked = false; });
 	}
 
 	/**
@@ -461,7 +498,9 @@ export class AutoBackup {
 		const c = this.cfg;
 		const identity = this.deps.identity();
 		if (!this.current() || this.held) return false;
-		if (!c || !identity || c.mode === 'download' || !c.lastOk) return true;
+		if (!c || !identity || !c.lastOk) return true;
+		if (c.counts && !(await this.guard(await this.deps.snapshot(), identity))) return false;
+		if (c.mode === 'download') return true;
 		if (this.running) return false;
 		const seq = this.writeSeq;
 		const state = await this.deps.target.check(c.ref).catch(() => 'ok' as const);
@@ -489,8 +528,10 @@ export class AutoBackup {
 			return true;
 		}
 		if (!this.current() || this.running || seq !== this.writeSeq) return false;
-		this.baseline(content);
-		return this.guard(await this.deps.snapshot(), identity);
+		if (this.cfg?.counts) return true;
+		const data = await this.deps.snapshot();
+		this.baseline(content, data);
+		return this.guard(data, identity);
 	}
 
 	/** The page is being hidden or closed: write what is waiting now, best effort. */
@@ -553,7 +594,7 @@ export class AutoBackup {
 	private async write(manual: boolean): Promise<boolean> {
 		const c = this.cfg;
 		const identity = this.deps.identity();
-		if (!c || !identity || this.held || this.frozen) return false;
+		if (!c || !identity || this.held || this.frozen || this.deps.store?.state() === 'failed') return false;
 		this.phase = 'writing';
 		this.writeSeq++;
 		this.dirty = false;
@@ -571,6 +612,7 @@ export class AutoBackup {
 			await this.deps.target.write(c.ref, backupFileName(new Date(this.now())), bytes);
 			const counts = less(await this.check(bytes, identity, c), this.gone);
 			this.retryAt = 0;
+			this.checked = true;
 			this.update({ counts, lastOk: this.now(), lastSize: bytes.length, error: undefined, dirty: this.dirty ? true : undefined });
 			return true;
 		} catch (e) {

@@ -377,9 +377,9 @@ export type AutoBackupConfig = {
 	error?: 'lost' | 'permission' | 'io';
 	/** A change was made after the last successful write (survives a restart). */
 	dirty?: boolean;
-	/** What the last verified file holds, less what was deleted here since. Unknown before 0.10.17. */
 	/** Changes when a different page must reload before writing a backup. */
 	revision?: string;
+	/** What the last verified file holds, less what was deleted here since. Unknown before 0.10.17. */
 	counts?: { contacts: number; groups: number; messages: number };
 	/** Chats are missing on this device: the file is not touched until the person restores or goes on without them. */
 	hold?: boolean;
@@ -591,9 +591,15 @@ export function judgeStore(local: string | null, stored: string | null): StoreSt
 /** Accepts the database as it is now. The database first: an id only in localStorage would read as "lost". */
 export async function adoptStore(): Promise<void> {
 	if (erased || !db || (state !== 'new' && state !== 'lost')) return;
-	const id = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
 	try {
-		await tx(db, ['meta'], 'readwrite', (t) => void t.objectStore('meta').put(id, 'store'));
+		const id = await tx(db, ['meta'], 'readwrite', async (t) => {
+			const meta = t.objectStore('meta');
+			const previous = cleanStoreId(await req(meta.get('store')));
+			if (previous && state === 'new') return previous; // another tab got there first
+			const next = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+			meta.put(next, 'store');
+			return next;
+		});
 		if (erased) return;
 		localStorage.setItem(KEY_STORE, id);
 		state = 'ok';
@@ -779,12 +785,15 @@ export function saveContacts(contacts: Contact[]): void {
 		const puts = [...next].filter(([k, v]) => storedContacts.get(k) !== v);
 		const dels = [...storedContacts.keys()].filter((k) => !next.has(k));
 		if (!puts.length && !dels.length) return Promise.resolve();
-		if (dels.length) notifyDataRemoved({ contacts: dels.length });
 		return tx(db!, ['contacts'], 'readwrite', (t) => {
 			const s = t.objectStore('contacts');
 			for (const [, v] of puts) s.put(JSON.parse(v));
 			for (const k of dels) s.delete(k);
-		}).then(() => ((storedContacts = next), changed()));
+		}).then(() => {
+			if (dels.length) notifyDataRemoved({ contacts: dels.length });
+			storedContacts = next;
+			changed();
+		});
 	});
 }
 
@@ -797,12 +806,15 @@ export function saveChats(chats: Chats): void {
 		const puts = [...next].filter(([k, v]) => storedMessages.get(k) !== v);
 		const dels = [...storedMessages.keys()].filter((k) => !next.has(k));
 		if (!puts.length && !dels.length) return Promise.resolve();
-		if (dels.length) notifyDataRemoved({ messages: dels.filter((k) => inBackup(JSON.parse(storedMessages.get(k)!))).length });
 		return tx(db!, ['messages'], 'readwrite', (t) => {
 			const s = t.objectStore('messages');
 			for (const [k] of puts) s.put(records.get(k)!);
 			for (const k of dels) s.delete(JSON.parse(k));
-		}).then(() => ((storedMessages = next), changed('chats')));
+		}).then(() => {
+			if (dels.length) notifyDataRemoved({ messages: dels.filter((k) => inBackup(JSON.parse(storedMessages.get(k)!))).length });
+			storedMessages = next;
+			changed('chats');
+		});
 	});
 }
 
