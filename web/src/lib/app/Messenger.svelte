@@ -4080,6 +4080,7 @@
 				uploadData.get(g.key)?.cancel?.();
 				uploadData.delete(g.key);
 				if (g.url) URL.revokeObjectURL(g.url);
+				if (sendEpochOf(peer) === epoch && (g.caption || g.reply)) restoreFailedDraft(peer, g.caption, g.reply);
 			}
 		};
 		// One is compressed while others are sent; the messages leave in the order they were picked.
@@ -4130,9 +4131,11 @@
 		const epoch = sendEpochOf(peer);
 		const stillAllowed = () => canDeliverTo(peer) && sendEpochOf(peer) === epoch && uploads.some((u) => u.key === key);
 		if (!stillAllowed()) {
+			const had = uploads.some((u) => u.key === key);
 			uploads = uploads.filter((u) => u.key !== key);
 			uploadData.delete(key);
 			if (item.url) URL.revokeObjectURL(item.url);
+			if (had && sendEpochOf(peer) === epoch && (item.caption || item.reply)) restoreFailedDraft(peer, item.caption, item.reply);
 			return;
 		}
 		item.state = 'sending';
@@ -4158,10 +4161,12 @@
 		}
 		await data.before;
 		if (!stillAllowed()) {
+			const had = uploads.some((u) => u.key === key);
 			void deleteRemote(att);
 			uploads = uploads.filter((u) => u.key !== key);
 			uploadData.delete(key);
 			if (item.url) URL.revokeObjectURL(item.url);
+			if (had && sendEpochOf(peer) === epoch && (item.caption || item.reply)) restoreFailedDraft(peer, item.caption, item.reply);
 			return;
 		}
 		if (item.url) keepShown(att.blob, item.url);
@@ -4176,12 +4181,14 @@
 				if (!canDeliverTo(peer) || sendEpochOf(peer) !== epoch) {
 					void deleteRemote(att);
 					void deleteMedia([att.blob]);
+					if (sendEpochOf(peer) === epoch && (item.caption || item.reply)) restoreFailedDraft(peer, item.caption, item.reply);
 					return;
 				}
 				const sent = await groupDeliver(peer, { text: item.caption, att, reply: item.reply });
 				if (!sent) {
 					void deleteRemote(att);
 					void deleteMedia([att.blob]);
+					if (item.caption || item.reply) restoreFailedDraft(peer, item.caption, item.reply);
 				}
 			} finally {
 				pendingMediaBlobs.delete(att.blob);

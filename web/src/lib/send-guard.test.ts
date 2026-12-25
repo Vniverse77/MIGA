@@ -165,6 +165,7 @@ Deno.test('attachFiles: cancelling one photo in an album still sends later photo
 			const sendEpochOf = () => epoch;
 			const textFits = () => true;
 			const clearDraftFor = () => {};
+			const restoreFailedDraft = () => {};
 			const cancelUploadsFor = (peer) => { uploads = uploads.filter((u) => peer && u.peer !== peer); };
 			const albumSizes = (k) => [k];
 			const t = () => '';
@@ -295,4 +296,75 @@ Deno.test('Recheck C: stale album loop after block and unblock drops only its ow
 
 	assertEquals(res.cancelAllDelta, 0, 'stale album loop must not call cancelUploadsFor(peer)');
 	assertEquals(res.remainingUrls, ['new1'], 'newer batch upload must survive stale album loop finishing');
+});
+
+Deno.test('Recheck D: sendUpload restores caption when group turns read-only during upload, but never when blocked/deleted', async () => {
+	const src = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const sendUploadCode = extractMessengerFn(src, 'sendUpload');
+	const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+
+	async function runCase(opts: { becomeReadOnly?: boolean; blockMidUpload?: boolean; deliverFails?: boolean }) {
+		const restored: { peer: string; text: string; reply?: unknown }[] = [];
+		const deletedRemote: string[] = [];
+		const deletedLocal: string[] = [];
+		const res = await new AsyncFn(
+			'opts',
+			'restored',
+			'deletedRemote',
+			'deletedLocal',
+			`
+			const gid = '0123456789abcdef0123456789abcdef';
+			let deliverable = true, epoch = 0;
+			let uploads = [{ key: 'k1', batch: 'b1', peer: gid, caption: 'important photo caption', reply: { id: 'r1', from: 'a', text: 'q' }, state: 'preparing', progress: 0, error: '', url: '' }];
+			const uploadData = new Map([['k1', { prepared: { bytes: new Uint8Array([1, 2]), mime: 'image/jpeg', w: 10, h: 10, thumb: '' }, before: Promise.resolve() }]]);
+			const identity = {};
+			const gc = { get: (id) => (id === gid ? { state: { id: gid } } : undefined) };
+			const canDeliverTo = () => deliverable;
+			const sendEpochOf = () => epoch;
+			const pendingMediaBlobs = new Set();
+			const $state = { snapshot: (x) => x };
+			const keepShown = () => {};
+			const URL = { revokeObjectURL() {} };
+			const showAttError = () => {};
+			const retryUploads = () => {};
+			class AttachError extends Error {}
+			const deleteRemote = async (att) => deletedRemote.push(att.blob);
+			const deleteMedia = async (ids) => deletedLocal.push(...ids);
+			const saveMedia = async () => {};
+			const restoreFailedDraft = (peer, text, reply) => restored.push({ peer, text, reply });
+			const groupDeliver = async () => !opts.deliverFails;
+			const upload = () => ({
+				cancel() {},
+				promise: (async () => {
+					if (opts.becomeReadOnly) deliverable = false;
+					if (opts.blockMidUpload) { deliverable = false; epoch++; }
+					return { blob: 'blob-1', key: 'k', mime: 'image/jpeg', size: 2 };
+				})()
+			});
+			${sendUploadCode}
+			await sendUpload('k1');
+			return { leftUploads: uploads.length };
+		`
+		)(opts, restored, deletedRemote, deletedLocal);
+		return { ...res, restored, deletedRemote, deletedLocal };
+	}
+
+	// Group turns read-only during upload -> remote blob deleted, caption & reply restored.
+	const ro = await runCase({ becomeReadOnly: true });
+	assertEquals(ro.leftUploads, 0);
+	assertEquals(ro.deletedRemote, ['blob-1']);
+	assertEquals(ro.restored.length, 1, 'caption must be restored when group turns read-only during upload');
+	assertEquals(ro.restored[0].text, 'important photo caption');
+
+	// groupDeliver fails -> remote + local media deleted, caption restored.
+	const df = await runCase({ deliverFails: true });
+	assertEquals(df.deletedRemote, ['blob-1']);
+	assertEquals(df.deletedLocal, ['blob-1']);
+	assertEquals(df.restored.length, 1, 'caption must be restored when groupDeliver fails');
+	assertEquals(df.restored[0].text, 'important photo caption');
+
+	// Blocked/deleted mid-upload (epoch bumped) -> caption must NOT be restored.
+	const blk = await runCase({ blockMidUpload: true });
+	assertEquals(blk.deletedRemote, ['blob-1']);
+	assertEquals(blk.restored.length, 0, 'caption must not be restored after block/delete epoch bump');
 });
