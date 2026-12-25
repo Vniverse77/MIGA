@@ -246,6 +246,10 @@ function setupWindow(): void {
 			event.preventDefault();
 			return;
 		}
+		if (document.querySelector('[data-lock-screen], .lock-boot')) {
+			event.preventDefault();
+			return;
+		}
 		if (document.querySelector('[data-viewer]')) return;
 		event.preventDefault();
 		if (action === 'reset') applyZoom(ZOOM_DEFAULT, true);
@@ -255,6 +259,10 @@ function setupWindow(): void {
 		'wheel',
 		(event) => {
 			if (!event.ctrlKey) return;
+			if (document.querySelector('[data-lock-screen], .lock-boot')) {
+				event.preventDefault();
+				return;
+			}
 			if (document.querySelector('[data-viewer]')) return;
 			event.preventDefault();
 			const action = zoomWheelAction(event);

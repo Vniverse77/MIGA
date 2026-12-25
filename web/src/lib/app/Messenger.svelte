@@ -4609,7 +4609,7 @@
 
 	/** Keyboard layer (shortcuts.svelte.ts): what each shortcut does in this page. */
 	const shortcutActions: ShortcutActions = {
-		ready: () => !!identity,
+		ready: () => !!identity && !appLock.held && appLock.ready,
 		newChat: () => openNew(),
 		settings: () => toggleSettings(),
 		step(delta) {
@@ -7110,7 +7110,14 @@
 {/if}
 
 <svelte:window
-	onkeydown={(e) => (e.key === 'Escape' ? onEscape() : onShortcutKey(e, shortcutActions))}
+	onkeydown={(e) => {
+		if (appLock.held || !appLock.ready) {
+			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') e.preventDefault();
+			return;
+		}
+		if (e.key === 'Escape') onEscape();
+		else onShortcutKey(e, shortcutActions);
+	}}
 	onclick={(e) => {
 		ctx = null;
 		if (emojiOpen && !(e.target as Element | null)?.closest?.('.emoji-panel, .gif-panel, .picker-bar, .emoji-btn')) emojiOpen = false;

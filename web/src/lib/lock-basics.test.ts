@@ -36,3 +36,42 @@ Deno.test('Lock + basics 2A: flushDraftsNow runs on lock, blocks post-erase writ
 		'Viewer.save must abort before calling platform.saveFile if Viewer unmounted while locking'
 	);
 });
+
+Deno.test('Lock + basics 2B: desktop zoom and Ctrl+F do nothing behind lock screen, and LockScreen scrolls at 200% in 800x560', async () => {
+	const desktop = await Deno.readTextFile(new URL('./platform/desktop.ts', import.meta.url));
+	const msg = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const lockScreen = await Deno.readTextFile(new URL('./app/LockScreen.svelte', import.meta.url));
+
+	// Desktop zoom keydown and Ctrl+wheel must ignore zoom while lock screen is active
+	assertEquals(
+		desktop.includes('[data-lock-screen]'),
+		true,
+		'platform/desktop.ts must block zoom keys and Ctrl+wheel when lock screen is shown'
+	);
+
+	// Messenger shortcutActions.ready and window keydown must be disabled while locked
+	const shortcutBlock = msg.split('const shortcutActions: ShortcutActions = {')[1]?.split('\n\t};\n')[0] ?? '';
+	assertEquals(
+		shortcutBlock.includes('!appLock.held'),
+		true,
+		'shortcutActions.ready must return false while appLock.held is true (blocks Ctrl+F behind lock)'
+	);
+	const winKeyBlock = msg.split('<svelte:window')[1]?.split('onclick=')[0] ?? '';
+	assertEquals(
+		winKeyBlock.includes('appLock.held'),
+		true,
+		'<svelte:window onkeydown> must block shortcuts and Ctrl+F while appLock.held is true'
+	);
+
+	// LockScreen must bound height to 100dvh with vertical scroll so desktop overflow:hidden body does not clip Unlock at 200% zoom
+	assertEquals(
+		lockScreen.includes('height: 100dvh;') && lockScreen.includes('overflow-y: auto;'),
+		true,
+		'LockScreen .lock-screen must bound height to 100dvh and scroll vertically at 200% zoom in smallest desktop window'
+	);
+	assertEquals(
+		lockScreen.includes('(min-height: 520px)'),
+		true,
+		'LockScreen vertical centering must only apply when viewport is tall enough to avoid top/bottom clipping at 200% zoom'
+	);
+});
