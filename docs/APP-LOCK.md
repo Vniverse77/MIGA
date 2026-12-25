@@ -58,7 +58,7 @@ The leave-delay uses `SystemClock.elapsedRealtime()` on Android, which keeps run
 2. Else a backup file can be chosen on the lock screen. It is accepted only when the identity inside equals this device's identity.
 3. Else the only other way is: erase this device and restore from the backup file. That needs two separate confirmations, and the last backup's date is shown. It never starts by itself. The lock screen does not offer to make a backup first.
 
-Wrong backup passphrases count toward the growing wait.
+Wrong backup passphrases count toward the growing wait. While that wait is running, the forgotten-code screen shows the remaining time, the same as the code screen.
 
 ## Android extras
 

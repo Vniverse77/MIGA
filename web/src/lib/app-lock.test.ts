@@ -731,6 +731,17 @@ Deno.test('wait tracker reset forgets the previous round so a new lock can store
 	assert((later ?? 0) < WAIT_START_MS - 2000);
 });
 
+Deno.test('the scanner file input stays out of the tab order and forgotten-code wait is shown', async () => {
+	const scanner = await Deno.readTextFile(new URL('./app/Scanner.svelte', import.meta.url));
+	const screen = await Deno.readTextFile(new URL('./app/LockScreen.svelte', import.meta.url));
+	const file = scanner.split('class="scan-file"')[1]?.split('>')[0] ?? '';
+	assert(file.includes('tabindex="-1"'));
+	assert(file.includes('aria-hidden="true"'));
+	const forgot = screen.split("mode === 'forgot'")[1]?.split("mode === 'erase1'")[0] ?? '';
+	assert(forgot.includes('lock_wait'));
+	assert(forgot.includes('waitLeft'));
+});
+
 Deno.test('eraseAll removes the lock key', async () => {
 	const { eraseAll } = await import('./storage.ts');
 	localStorage.setItem(LOCK_KEY, '{"v":1}');

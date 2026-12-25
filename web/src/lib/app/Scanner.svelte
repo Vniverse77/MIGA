@@ -180,7 +180,7 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && !held && close()} />
 
-<input bind:this={fileInput} class="scan-file" class:held type="file" accept="image/*" onchange={fromFile} />
+<input bind:this={fileInput} class="scan-file" class:held type="file" accept="image/*" tabindex="-1" aria-hidden="true" onchange={fromFile} />
 
 {#if !held}
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
