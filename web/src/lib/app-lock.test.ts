@@ -539,6 +539,17 @@ Deno.test('scanner file input stays mounted while the lock holds the result', as
 	assertEquals((scanner.match(/type="file"/g) ?? []).length, 1);
 });
 
+Deno.test('scanner starts the camera once and drops a stale open', async () => {
+	const scanner = await Deno.readTextFile(new URL('./app/Scanner.svelte', import.meta.url));
+	const mount = scanner.split('onMount(')[1]?.split('$effect')[0] ?? '';
+	assertEquals(mount.includes('startCamera'), false);
+	assertEquals((scanner.match(/startCamera\(/g) ?? []).length, 2);
+	assert(scanner.includes('openGen'));
+	assert(scanner.includes('gen !== openGen'));
+	const start = scanner.split('async function startCamera')[1]?.split('async function fromFile')[0] ?? '';
+	assertEquals(start.includes('stopped = false'), false);
+});
+
 Deno.test('Android session is not overwritten while the lock holds restore', async () => {
 	const app = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
 	const effect = app.split("const SESSION_KEY = 'miga.session';")[1]?.split('function restoreSession')[0] ?? '';
