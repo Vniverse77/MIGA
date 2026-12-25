@@ -143,6 +143,7 @@ Deno.test('a stale tab cannot shorten another tab wait', () => {
 Deno.test('damaged lock keeps a wait that survives a restart', () => {
 	assertEquals(cleanDamagedWait(null).waitRemain, 0);
 	assertEquals(cleanDamagedWait({ fails: 5, waitRemain: 12_000 }).waitRemain, 12_000);
+	assertEquals(cleanDamagedWait({ fails: 5, waitRemain: 12_000, round: 2 }).round, 2);
 	const store = mem();
 	store.set(LOCK_WAIT, JSON.stringify({ fails: 5, waitRemain: 9_000 }));
 	assertEquals(cleanDamagedWait(store.get(LOCK_WAIT)).fails, 5);
@@ -291,6 +292,62 @@ Deno.test('passphrase wait uses the same fails-tied expiry as the code wait', ()
 	assertEquals(tab.remain(), 0);
 	tab.begin(6, waitAfter(6));
 	assertEquals(tab.remain(), waitAfter(6));
+});
+
+Deno.test('lower stored fails after a sibling unlock starts a fresh wait', () => {
+	const clock = fakeClock();
+	const tab = createWaitTracker(clock.now);
+	tab.load({ fails: 6, waitRemain: 60_000 });
+	clock.advance(61_000);
+	assertEquals(tab.remain(), 0);
+	const write = tab.dueWrite({ fails: 5, waitRemain: 30_000 });
+	assertEquals(tab.remain(), 30_000);
+	assertNotEquals(write, 0);
+});
+
+Deno.test('observed fail-count reset then a new wait starts a fresh round', () => {
+	const clock = fakeClock();
+	const tab = createWaitTracker(clock.now);
+	tab.load({ fails: 6, waitRemain: 60_000 });
+	clock.advance(61_000);
+	tab.take({ fails: 0, waitRemain: 0 });
+	const write = tab.dueWrite({ fails: 5, waitRemain: 30_000 });
+	assertEquals(tab.remain(), 30_000);
+	assertNotEquals(write, 0);
+});
+
+Deno.test('same fail count after a reset round still starts the new wait', () => {
+	const clock = fakeClock();
+	const tab = createWaitTracker(clock.now);
+	tab.load({ fails: 5, waitRemain: WAIT_START_MS, round: 1 });
+	clock.advance(WAIT_START_MS);
+	assertEquals(tab.remain(), 0);
+	tab.take({ fails: 0, waitRemain: 0, round: 2 });
+	const write = tab.dueWrite({ fails: 5, waitRemain: WAIT_START_MS, round: 2 });
+	assertEquals(tab.remain(), WAIT_START_MS);
+	assertNotEquals(write, 0);
+});
+
+Deno.test('stale same-count leftover of the finished round is still ignored', () => {
+	const clock = fakeClock();
+	const tab = createWaitTracker(clock.now);
+	tab.load({ fails: 5, waitRemain: WAIT_START_MS, round: 1 });
+	clock.advance(WAIT_START_MS);
+	assertEquals(tab.dueWrite({ fails: 5, waitRemain: WAIT_START_MS, round: 1 }), 0);
+	tab.take({ fails: 5, waitRemain: 50, round: 1 });
+	assertEquals(tab.remain(), 0);
+});
+
+Deno.test('damaged wait: lower fails after a reset starts a fresh round', () => {
+	const clock = fakeClock();
+	const tab = createWaitTracker(clock.now);
+	let store = cleanDamagedWait({ fails: 6, waitRemain: 60_000, round: 1 });
+	tab.load(store);
+	clock.advance(61_000);
+	store = cleanDamagedWait({ fails: 5, waitRemain: 30_000, round: 2 });
+	const write = tab.dueWrite(store);
+	assertEquals(tab.remain(), 30_000);
+	assertNotEquals(write, 0);
 });
 
 Deno.test('damaged LOCK_WAIT uses the same fails-tied expiry', () => {

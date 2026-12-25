@@ -33,6 +33,8 @@ export type LockRecord = {
 	fails: number;
 	/** Remaining wait in ms, saved with a monotonic stamp so a restart cannot skip it. */
 	waitRemain: number;
+	/** Increments on each successful unlock so a later wait is a new round. */
+	round: number;
 };
 
 export type LockView =
@@ -115,6 +117,13 @@ export function cleanLock(raw: unknown): LockRecord | 'damaged' | null {
 			? Math.floor(s.waitRemain)
 			: null;
 	if (waitRemain === null) return 'damaged';
+	const round =
+		s.round === undefined
+			? 0
+			: typeof s.round === 'number' && Number.isInteger(s.round) && s.round >= 0 && s.round <= 1_000_000
+				? s.round
+				: null;
+	if (round === null) return 'damaged';
 	const bio = s.bio === true;
 	const bioMark = typeof s.bioMark === 'string' && s.bioMark.length <= 128 ? s.bioMark : '';
 	return {
@@ -129,7 +138,8 @@ export function cleanLock(raw: unknown): LockRecord | 'damaged' | null {
 		bio,
 		bioMark: bio ? bioMark : '',
 		fails,
-		waitRemain
+		waitRemain,
+		round
 	};
 }
 
@@ -158,7 +168,7 @@ export async function hashCode(code: string, salt: Uint8Array, kdf: Kdf = DEFAUL
 
 export async function makeRecord(
 	code: string,
-	opts: { delay?: LockDelay; bio?: boolean; bioMark?: string; kdf?: Kdf } = {}
+	opts: { delay?: LockDelay; bio?: boolean; bioMark?: string; kdf?: Kdf; round?: number } = {}
 ): Promise<LockRecord> {
 	if (codeProblem(code)) throw new Error('short');
 	const kdf = opts.kdf ?? DEFAULT_KDF;
@@ -176,7 +186,8 @@ export async function makeRecord(
 		bio: !!opts.bio,
 		bioMark: opts.bio ? (opts.bioMark ?? '') : '',
 		fails: 0,
-		waitRemain: 0
+		waitRemain: 0,
+		round: typeof opts.round === 'number' && Number.isInteger(opts.round) && opts.round >= 0 ? opts.round : 0
 	};
 }
 
@@ -197,7 +208,7 @@ export async function tryCode(record: LockRecord, code: string, remainNow: numbe
 	if (remainNow > 0) return { ok: false, reason: 'wait', record, waitRemain: remainNow };
 	if (codeProblem(code)) return { ok: false, reason: 'short', record, waitRemain: 0 };
 	if (await codeMatches(record, code)) {
-		return { ok: true, record: { ...record, fails: 0, waitRemain: 0 } };
+		return { ok: true, record: { ...record, fails: 0, waitRemain: 0, round: record.round + 1 } };
 	}
 	const fails = record.fails + 1;
 	const waitRemain = waitAfter(fails);
@@ -231,15 +242,20 @@ export function longerWait(a: number, b: number): number {
 	return Math.min(WAIT_CAP_MS, Math.max(n(a), n(b)));
 }
 
-export type WaitSnap = { fails: number; waitRemain: number };
+export type WaitSnap = { fails: number; waitRemain: number; round?: number };
+
+const roundOf = (s: WaitSnap): number =>
+	typeof s.round === 'number' && Number.isInteger(s.round) && s.round >= 0 ? s.round : 0;
 
 /**
- * A tab remembers the fails count of the wait it is running.
- * It takes a stored wait only on load, or when stored fails is higher (a new wrong try in another tab).
- * Leftover remain of the same fails is ignored, so a finished wait cannot lock the person out.
+ * A tab remembers the fails count and round of the wait it is running.
+ * It takes a stored wait on load, when stored fails is higher (a new wrong try),
+ * or when stored fails is lower or the round grew (another tab unlocked, then a new wait).
+ * Leftover remain of the same fails and round is ignored, so a finished wait cannot lock the person out.
  */
 export function createWaitTracker(now: () => number) {
 	let knownFails = 0;
+	let knownRound = 0;
 	let until = 0;
 	let started = false;
 
@@ -247,6 +263,7 @@ export function createWaitTracker(now: () => number) {
 
 	function load(stored: WaitSnap): void {
 		knownFails = stored.fails;
+		knownRound = roundOf(stored);
 		until = stored.waitRemain > 0 ? now() + stored.waitRemain : 0;
 		started = true;
 	}
@@ -256,14 +273,23 @@ export function createWaitTracker(now: () => number) {
 			load(stored);
 			return;
 		}
+		const round = roundOf(stored);
+		if (round < knownRound) return;
+		if (round > knownRound || stored.fails < knownFails) {
+			knownRound = round;
+			knownFails = stored.fails;
+			until = stored.waitRemain > 0 ? now() + stored.waitRemain : 0;
+			return;
+		}
 		if (stored.fails > knownFails) {
 			knownFails = stored.fails;
 			until = stored.waitRemain > 0 ? now() + stored.waitRemain : 0;
 		}
 	}
 
-	function begin(fails: number, waitRemain: number): void {
+	function begin(fails: number, waitRemain: number, round = knownRound): void {
 		knownFails = fails;
+		knownRound = round;
 		until = waitRemain > 0 ? now() + waitRemain : 0;
 		started = true;
 	}
@@ -278,8 +304,9 @@ export function createWaitTracker(now: () => number) {
 	function dueWrite(stored: WaitSnap): number | null {
 		take(stored);
 		const left = remain();
+		if (roundOf(stored) < knownRound) return null;
 		if (left > 0) return left === stored.waitRemain ? null : left;
-		if (stored.waitRemain > 0 && stored.fails <= knownFails) return 0;
+		if (stored.waitRemain > 0 && stored.fails <= knownFails && roundOf(stored) <= knownRound) return 0;
 		return null;
 	}
 
@@ -292,11 +319,14 @@ export function createWaitTracker(now: () => number) {
 		dueWrite,
 		get fails() {
 			return knownFails;
+		},
+		get round() {
+			return knownRound;
 		}
 	};
 }
 
-export type DamagedWait = { fails: number; waitRemain: number };
+export type DamagedWait = { fails: number; waitRemain: number; round: number };
 
 export function cleanDamagedWait(raw: unknown): DamagedWait {
 	let value: unknown = raw;
@@ -304,7 +334,7 @@ export function cleanDamagedWait(raw: unknown): DamagedWait {
 		try {
 			value = JSON.parse(raw);
 		} catch {
-			return { fails: 0, waitRemain: 0 };
+			return { fails: 0, waitRemain: 0, round: 0 };
 		}
 	}
 	const s = (value ?? {}) as Partial<DamagedWait>;
@@ -313,7 +343,8 @@ export function cleanDamagedWait(raw: unknown): DamagedWait {
 		typeof s.waitRemain === 'number' && Number.isFinite(s.waitRemain) && s.waitRemain >= 0
 			? Math.min(WAIT_CAP_MS, Math.floor(s.waitRemain))
 			: 0;
-	return { fails, waitRemain };
+	const round = typeof s.round === 'number' && Number.isInteger(s.round) && s.round >= 0 ? s.round : 0;
+	return { fails, waitRemain, round };
 }
 
 export type Store = {
