@@ -16,6 +16,7 @@ import {
 	persistWait,
 	readLock,
 	readLockState,
+	readDamagedWait,
 	shouldLockAfterHide,
 	tryCode,
 	viewOf,
@@ -179,6 +180,19 @@ Deno.test('missing record with an independent marker is damaged', () => {
 	const store = mem();
 	assertEquals(readLockState(store, '1'), 'damaged');
 	assertEquals(readLockState(store, null), null);
+});
+
+Deno.test('a getItem error on the wait key does not throw', () => {
+	const store: Store = {
+		get: (k) => {
+			if (k.startsWith('miga.lock')) throw new DOMException('denied');
+			return null;
+		},
+		set: () => {},
+		remove: () => {}
+	};
+	assertEquals(readDamagedWait(store).waitRemain, 0);
+	assertEquals(readLockState(store), 'damaged');
 });
 
 Deno.test('lock storage wrapper does not hide getItem errors', () => {

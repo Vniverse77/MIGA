@@ -5,6 +5,7 @@ import {
 	LOCK_WAIT,
 	backupKeyMatches,
 	cleanDamagedWait,
+	readDamagedWait,
 	codeProblem,
 	codesMatch,
 	createWaitTracker,
@@ -188,7 +189,7 @@ export function createLockRuntime() {
 	}
 
 	function storedSnap(): { fails: number; waitRemain: number; round: number } {
-		if (record === 'damaged' || record === null) return cleanDamagedWait(store.get(LOCK_WAIT));
+		if (record === 'damaged' || record === null) return readDamagedWait(store);
 		return { fails: record.fails, waitRemain: record.waitRemain, round: record.round };
 	}
 
@@ -386,7 +387,7 @@ export function createLockRuntime() {
 	async function noteBackupFail(): Promise<void> {
 		adoptStoredWait();
 		if (!record || record === 'damaged') {
-			const d = cleanDamagedWait(store.get(LOCK_WAIT));
+			const d = readDamagedWait(store);
 			const fails = d.fails + 1;
 			const waitRemain = waitAfter(fails);
 			if (!writeWaitChecked(store, { fails, waitRemain, round: d.round })) storeFailed = true;
