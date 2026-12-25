@@ -4482,7 +4482,7 @@
 			...how,
 			tag: 'chat-' + rec.state.id,
 			title: appLock.on || appLock.held || notifyMode === 'generic' ? 'MIGA' : rec.state.name,
-			body: lockNoteBody(appLock.on || appLock.held, mention ? t('g_notif_mention', { name: sender }) : notifyMode === 'full' ? `${sender}: ${text}`.slice(0, 140) : t('notif_new_message'), t('notif_new_message')),
+			body: lockNoteBody(appLock.on || appLock.held || notifyMode === 'generic', mention ? t('g_notif_mention', { name: sender }) : notifyMode === 'full' ? `${sender}: ${text}`.slice(0, 140) : t('notif_new_message'), t('notif_new_message')),
 			onClick: () => {
 				window.focus();
 				openChat(rec.state.id);
