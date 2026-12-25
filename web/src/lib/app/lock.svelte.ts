@@ -19,6 +19,7 @@ import {
 	nextEnableRound,
 	haltLockWrites,
 	lockWritesAreHalted,
+	eraseSignal,
 	readLock,
 	readLockState,
 	shouldLockAfterHide,
@@ -274,6 +275,7 @@ export function createLockRuntime() {
 	}
 
 	async function refreshMark(): Promise<void> {
+		if (lockWritesAreHalted()) return;
 		const first = !markReady;
 		const wasOn = markReady && viewOf(record).state !== 'off';
 		let fresh: string | null = null;
@@ -287,13 +289,7 @@ export function createLockRuntime() {
 			freshOk = false;
 		}
 		markReady = true;
-		if (lockWritesAreHalted()) {
-			record = null;
-			unlocked = true;
-			mustRenew = false;
-			platform.setLockScreen?.(false, false);
-			return;
-		}
+		if (lockWritesAreHalted()) return;
 		let local: LockRecord | 'damaged' | null;
 		try {
 			local = readLock(store);
@@ -712,7 +708,16 @@ export function createLockRuntime() {
 		platform.setLockScreen?.(lockOn(), held());
 	}
 
+	function reloadAfterErase(): void {
+		if (typeof location !== 'undefined') location.reload();
+	}
+
 	function onStorage(e: StorageEvent): void {
+		if (e.key === 'miga.identity' && !e.newValue) {
+			haltLockWrites();
+			reloadAfterErase();
+			return;
+		}
 		if (e.key && e.key !== LOCK_KEY && e.key !== LOCK_MARK && e.key !== LOCK_WAIT) return;
 		void refreshMark().then(() => adoptStoredWait());
 	}
@@ -725,13 +730,11 @@ export function createLockRuntime() {
 		try {
 			channel = new BroadcastChannel('miga-lock');
 			channel.onmessage = (e) => {
-				if (e.data === 'erase') {
+				const erase = eraseSignal(e.data);
+				if (erase.haltWrites) {
 					haltLockWrites();
 					idbCached = null;
-					record = null;
-					unlocked = true;
-					mustRenew = false;
-					platform.setLockScreen?.(false, false);
+					if (erase.reload) reloadAfterErase();
 					return;
 				}
 				if (e.data === 'lock') lockNow(false);

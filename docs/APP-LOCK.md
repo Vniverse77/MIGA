@@ -44,7 +44,7 @@ All of this stays on this device. It is not in backups, not synced to linked dev
 
 Unlocked state lives only in the page memory. A reload starts locked.
 
-`eraseAll` and switching the lock off remove the web keys and the native copies. Erase stops lock writes in this page and the other open tabs, deletes the `miga-lock` database first and waits for that, then clears the native copies, then the `localStorage` keys. Switching off deletes the independent copy first and waits for that commit, then the native copies, then `miga.lock`. If the copy cannot be deleted, the lock stays on. A process that dies between those steps leaves either an open app or a lock the code still opens. Turning the lock on again uses a round above any round this page has seen.
+`eraseAll` and switching the lock off remove the web keys and the native copies. Erase stops lock writes in this page and the other open tabs, deletes the `miga-lock` database first and waits for that, then clears the native copies, then the `localStorage` keys. A locked tab stays locked until the erase is finished, then it reloads to the fresh start. Switching off deletes the independent copy first and waits for that commit, then the native copies, then `miga.lock`. If the copy cannot be deleted, the lock stays on. A process that dies between those steps leaves either an open app or a lock the code still opens. Turning the lock on again uses a round above any round this page has seen.
 
 The code is at least 6 digits, or a longer text (at least 7 characters). It is typed twice when set or changed. Changing the code or turning the lock off asks for the current code.
 

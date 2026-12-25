@@ -686,6 +686,13 @@ export async function eraseAll(): Promise<void> {
 	} catch {
 		// nothing stored
 	}
+	try {
+		const channel = new BroadcastChannel('miga-lock');
+		channel.postMessage('erased');
+		channel.close();
+	} catch {
+		// no channel
+	}
 }
 
 // ── Contacts, blocked list and chats (IndexedDB, with a localStorage fallback) ────────────
