@@ -22,6 +22,7 @@ import {
 	decideLockRead,
 	lockWriteAllowed,
 	nextEnableRound,
+	nextLockScreenMode,
 	shouldLockAfterHide,
 	tryCode,
 	viewOf,
@@ -791,6 +792,22 @@ Deno.test('eraseAll deletes the lock database before the local keys', async () =
 	const reread = runtime.split('function reread')[1]?.split('function load')[0] ?? '';
 	assertEquals(reread.includes('writeLockChecked'), false);
 	assert(runtime.includes("decideLockRead('start'") || runtime.includes('decideLockRead("start"') || runtime.includes("decideLockRead('start'"));
+});
+
+Deno.test('damaged erase stays on the confirmation and does not snap back to forgot', () => {
+	assertEquals(nextLockScreenMode('erase1', false, 'damaged', true), 'erase1');
+	assertEquals(nextLockScreenMode('erase2', false, 'damaged', true), 'erase2');
+	assertEquals(nextLockScreenMode('unlock', false, 'damaged', false), 'forgot');
+	assertEquals(nextLockScreenMode('forgot', true, 'locked', true), 'renew');
+	assertEquals(nextLockScreenMode('renew', false, 'locked', false), 'unlock');
+	assertEquals(nextLockScreenMode('renew', false, 'damaged', true), 'forgot');
+});
+
+Deno.test('LockScreen reads mode with untrack and follows nextLockScreenMode', async () => {
+	const screen = await Deno.readTextFile(new URL('./app/LockScreen.svelte', import.meta.url));
+	assert(screen.includes('untrack'));
+	assert(screen.includes('nextLockScreenMode'));
+	assertEquals(screen.includes("if (lock.view.state === 'damaged') mode = 'forgot'"), false);
 });
 
 Deno.test('eraseAll removes the lock key', async () => {

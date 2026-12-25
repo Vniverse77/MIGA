@@ -507,6 +507,24 @@ export function lockWritesAreHalted(): boolean {
 	return lockWritesHalted;
 }
 
+export type LockScreenMode = 'unlock' | 'forgot' | 'renew' | 'erase1' | 'erase2';
+
+/**
+ * The lock screen follows mustRenew, and moves to forgot only when the setting
+ * becomes damaged. A tap on Erase must stay on the confirmation.
+ */
+export function nextLockScreenMode(
+	mode: LockScreenMode,
+	mustRenew: boolean,
+	state: LockView['state'],
+	wasDamaged: boolean
+): LockScreenMode {
+	if (mustRenew) return 'renew';
+	if (mode === 'renew') return state === 'damaged' ? 'forgot' : 'unlock';
+	if (state === 'damaged' && !wasDamaged) return 'forgot';
+	return mode;
+}
+
 export function sameLock(
 	a: LockRecord | 'damaged' | null,
 	b: LockRecord | 'damaged' | null
