@@ -832,7 +832,12 @@ Deno.test('lock screen and settings use the app look, a marked delay, and a name
 	assert(screen.includes('data-lock-file'));
 	assert(screen.includes("t('rs_file')"));
 	assert(screen.includes('fileName'));
-	assert(screen.includes('place-items: center') || screen.includes('align-content: center'));
+	assert(
+		screen.includes('place-items: safe center') ||
+			screen.includes('align-content: safe center') ||
+			screen.includes('place-items: center') ||
+			screen.includes('align-content: center')
+	);
 	assert(screen.includes('data-lock-unlock'));
 	assert(screen.includes('data-lock-erase'));
 	assert(settings.includes('data-lock-change'));

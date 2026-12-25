@@ -467,25 +467,6 @@
 	const appLock = createLockRuntime();
 	let lockHeldPrev = false;
 	let lockOnPrev = false;
-	$effect.pre(() => {
-		const held = appLock.held;
-		const on = appLock.on;
-		if (held && !lockHeldPrev) {
-			dismissConfirm();
-			composerFocused = false;
-			untrack(() => {
-				flushDraftsNow();
-				stopTypingNow();
-			});
-		}
-		if (on && !lockOnPrev) {
-			for (const c of contacts) platform.notifier.close('chat-' + c.address);
-			if (gc) for (const g of gc.records) platform.notifier.close('chat-' + g.state.id);
-			platform.notifier.close('requests');
-		}
-		lockHeldPrev = held;
-		lockOnPrev = on;
-	});
 	/** Phone layout: the settings list is one screen and each row opens a sub screen. Wide layout: list and page side by side. */
 	let setPage = $state<SettingsPage | ''>('');
 	let narrow = $state(false);
@@ -2982,6 +2963,25 @@
 		gTypingState = gStep.state;
 		for (const f of gStep.frames) gc?.engine.sendTyping(f.to, f.typing);
 	}
+	$effect.pre(() => {
+		const held = appLock.held;
+		const on = appLock.on;
+		if (held && !lockHeldPrev) {
+			dismissConfirm();
+			composerFocused = false;
+			untrack(() => {
+				flushDraftsNow();
+				stopTypingNow();
+			});
+		}
+		if (on && !lockOnPrev) {
+			for (const c of contacts) platform.notifier.close('chat-' + c.address);
+			if (gc) for (const g of gc.records) platform.notifier.close('chat-' + g.state.id);
+			platform.notifier.close('requests');
+		}
+		lockHeldPrev = held;
+		lockOnPrev = on;
+	});
 	const sendable = () => !appLock.held && composerFocused && visible && view === 'chat' && !editing && active && !activeGroup && !blocked.includes(active) && !contacts.find((c) => c.address === active)?.request;
 	$effect(() => {
 		const peer = typingMode === 'typing' && sendable() ? active : null;

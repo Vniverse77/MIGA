@@ -7,9 +7,15 @@ Deno.test('Lock + basics 2A: flushDraftsNow runs on lock, blocks post-erase writ
 	const viewer = await Deno.readTextFile(new URL('./app/Viewer.svelte', import.meta.url));
 
 	// Transitioning to locked must flush drafts immediately and stop typing/live indicators
-	const lockEffect = msg.split('$effect.pre(() => {')[1]?.split('\n\t});\n')[0] ?? '';
+	const lockEffectIdx = msg.indexOf('const held = appLock.held;');
+	const lockEffect = lockEffectIdx >= 0 ? msg.slice(lockEffectIdx, msg.indexOf('\n\t});\n', lockEffectIdx)) : '';
 	assertEquals(lockEffect.includes('flushDraftsNow()'), true, 'Locking must flush pending drafts immediately before kill');
 	assertEquals(lockEffect.includes('stopTypingNow()'), true, 'Locking must stop typing and live indicators');
+	// Lock $effect.pre runs during component init, so it must appear after all state vars it reads (no TDZ ReferenceError)
+	for (const decl of ['let draftSaveTimer', 'let draftDirtyPeer', 'let erasing', 'let replacingAccount', 'let typingState', 'let gTypingState']) {
+		const dIdx = msg.indexOf(decl);
+		assertEquals(dIdx >= 0 && dIdx < lockEffectIdx, true, `${decl} must be declared before lock $effect.pre`);
+	}
 
 	// flushDraftsNow must route through canPersistDrafts/persistDrafts so cross-tab erase does not rewrite miga.drafts on pagehide
 	const flushBlock = msg.split('function flushDraftsNow(): void {')[1]?.split('\n\t}\n')[0] ?? '';
@@ -113,7 +119,8 @@ Deno.test('Lock + typing: locking stops 1:1 typing, live text and group typing i
 	assertEquals(res.gTypingState, TYPING_IDLE);
 
 	// All three typing/live effects and lock transition must check appLock.held and reset composerFocused.
-	const lockEffect = msg.split('$effect.pre(() => {')[1]?.split('\n\t});\n')[0] ?? '';
+	const lockEffectIdx = msg.indexOf('const held = appLock.held;');
+	const lockEffect = lockEffectIdx >= 0 ? msg.slice(lockEffectIdx, msg.indexOf('\n\t});\n', lockEffectIdx)) : '';
 	assertEquals(lockEffect.includes('stopTypingNow()'), true, 'lock transition must call stopTypingNow()');
 	assertEquals(lockEffect.includes('composerFocused = false'), true, 'lock transition must clear composerFocused');
 
