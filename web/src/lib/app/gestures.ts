@@ -1,4 +1,4 @@
-// Touch navigation gestures for the phone layout (Telegram / Discord style): swipe right = back (or the own-profile drawer on the
+// Touch navigation gestures for the phone layout: swipe right = back (or the own-profile drawer on the
 // list), swipe left = contact or group profile. The pure parts (direction lock, commit rule, velocity) are tested in gestures.test.ts;
 // `swipeNav` is the pointer plumbing and only calls handlers, it never touches the app state itself.
 export const SLOP = 10;

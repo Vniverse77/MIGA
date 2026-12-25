@@ -1,4 +1,4 @@
-// Swipe a bubble LEFT to reply (as in Telegram; a right swipe belongs to "back", see gestures.ts): it follows the finger, a reply icon fades in behind it, a tick fires at the
+// Swipe a bubble LEFT to reply (a right swipe belongs to "back", see gestures.ts): it follows the finger, a reply icon fades in behind it, a tick fires at the
 // threshold, and it springs back. Touch only. Vertical scrolling stays with the browser (touch-action: pan-y on the bubble).
 const THRESHOLD = 56;
 const SLOP = 10;

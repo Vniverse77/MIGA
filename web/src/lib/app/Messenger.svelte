@@ -1560,7 +1560,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				if (plain.ack || plain.seen) {
 					admitted = isContact;
 					if (plain.ack) applyStatus(m.from, plain.ack, 'delivered', true);
-					// Like Signal: with read receipts off I do not show anyone else's either.
+					// Symmetric: with read receipts off I do not show anyone else's either.
 					if (plain.seen && receipts) applyStatus(m.from, plain.seen, 'read', true);
 					return true;
 				}

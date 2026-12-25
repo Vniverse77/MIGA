@@ -1,7 +1,7 @@
 // Link previews, the pure part: finding the link, reading Open Graph tags, validating a preview that
 // arrives from the network. Nothing here touches the network or the platform.
 //
-// Privacy design (like Signal): the SENDER's device fetches the page while typing (see previewfetch.ts) and puts
+// Privacy design: the SENDER's device fetches the page while typing (see previewfetch.ts) and puts
 // the result inside the end-to-end encrypted message. Receivers never contact the website.
 import { cleanAtt, type Att } from './attach';
 import { linkify } from './links';

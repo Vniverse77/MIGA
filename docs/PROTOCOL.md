@@ -421,7 +421,7 @@ messages; the relay sees an ordinary message). A control message has **no `text`
 - `{"v":0,"ts":<ms>,"seen":["<id>", ...]}`: the user looked at them. Sent only if the "read
   receipts" setting is on, while the chat is open, the page is visible
   (`document.visibilityState`) and scrolled to the end. With the setting off a client sends no
-  `seen` and ignores incoming ones (like Signal, it works both ways). The setting is synced
+  `seen` and ignores incoming ones (the setting is symmetric and works both ways). The setting is synced
   between linked devices (`receipts`).
 
 Receivers apply them to their own messages with those ids: `sent` (relay accepted it) ->
@@ -532,7 +532,7 @@ photos go out with at most about 100 KB. Profile and group photos (256 px) still
 
 - `id` and `del` are random 128-bit values. The relay keeps only `SHA-256(del)`.
 - Errors on upload: `413` over the size limit (cut off while streaming, nothing is buffered in memory),
-  `400` empty body, `429` more than 30 uploads per 10 minutes (or more than 2 at once) from one IP, `503` more than 16 uploads at once on the whole relay (`MIGA_BLOB_UPLOADS_TOTAL`),
+  `400` empty body, `429` more than 300 uploads per 10 minutes (`MIGA_BLOB_UPLOADS_PER_10MIN`), more than 20 uploads at once (`MIGA_BLOB_UPLOADS_PER_IP`), or more than 60 downloads at once (`MIGA_BLOB_DOWNLOADS_PER_IP`) from one IP, `503` more than 16 uploads at once on the whole relay (`MIGA_BLOB_UPLOADS_TOTAL`),
   `507` the storage quota is used up.
 - Limits: 25 MiB of content plus the per-chunk tags (about 25.1 MiB on the wire), 30 days TTL (hourly
   cleanup), total quota `MIGA_BLOB_QUOTA` (default 1 GiB). Files live in `MIGA_BLOBS` (default `blobs/`
@@ -635,7 +635,7 @@ the same. Only its place in the message differs, because 0.10.10 and older drop 
 
 ## Link previews
 
-Like Signal, the **sender's** device makes the preview; the receiver never contacts the website. A text message
+The **sender's** device makes the preview; the receiver never contacts the website. A text message
 may carry `"prev": {"url", "title", "desc", "site", "img"}` next to `text`, inside the same ciphertext:
 
 - `url` is a link that appears in `text` (a card for a link the text does not show is dropped), http or https only.
