@@ -433,6 +433,10 @@ export type AutoBackupConfig = {
 	hold?: boolean;
 	/** This file was started while the database could not be opened, so it follows the data kept outside of it. */
 	solo?: boolean;
+	/** SHA-256 of the restored bytes, until this device's first own verified write. */
+	from?: string;
+	/** SHA-256 of the first own write that was started; only kept while `from` is set. */
+	begun?: string;
 };
 
 const hexOf = (n: number) => new RegExp(`^[0-9a-f]{${n * 2}}$`);
@@ -466,7 +470,12 @@ export function loadAutoBackup(): AutoBackupConfig | null {
 		revision: typeof s.revision === 'string' ? s.revision : undefined,
 		counts: n && whole(n.contacts) && whole(n.groups) && whole(n.messages) ? { contacts: n.contacts, groups: n.groups, messages: n.messages } : undefined,
 		hold: s.hold === true ? true : undefined,
-		solo: s.solo === true ? true : undefined
+		solo: s.solo === true ? true : undefined,
+		from: s.mode === 'download' ? undefined : typeof s.from === 'string' && hexOf(32).test(s.from) ? s.from : undefined,
+		begun:
+			s.mode !== 'download' && typeof s.from === 'string' && hexOf(32).test(s.from) && typeof s.begun === 'string' && hexOf(32).test(s.begun)
+				? s.begun
+				: undefined
 	};
 }
 

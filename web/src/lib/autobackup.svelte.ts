@@ -4,7 +4,7 @@ import { AutoBackup, chatsSize, type AutoStatus } from './autobackup';
 import type { Snapshot } from './backup-data';
 import type { Identity } from './crypto';
 import { platform } from './platform';
-import { adoptStore, flushWrites, loadAutoBackup, onDataRemoved, onDataSaved, saveAutoBackup, storeState } from './storage';
+import { adoptStore, flushWrites, isPageWriter, loadAutoBackup, onDataRemoved, onDataSaved, saveAutoBackup, storeState } from './storage';
 import type { Tomb } from './sync';
 
 export function createAutoBackup(identity: () => Identity | null, snapshot: () => Promise<Snapshot> | Snapshot, tombs: () => Tomb[]) {
@@ -22,7 +22,8 @@ export function createAutoBackup(identity: () => Identity | null, snapshot: () =
 			await flushWrites();
 			await new Promise((r) => setTimeout(r, 500));
 		},
-		onStatus: (s) => (status = s)
+		onStatus: (s) => (status = s),
+		writer: isPageWriter
 	});
 	status = engine.status();
 

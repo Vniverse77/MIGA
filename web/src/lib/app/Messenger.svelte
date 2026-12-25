@@ -4612,7 +4612,7 @@
 	}
 
 	/** Puts a restored account in place and reloads. What the backup brings is merged into what is here. */
-	async function applyRestored({ secret, content }: Restored): Promise<void> {
+	async function applyRestored({ secret, content, file }: Restored): Promise<void> {
 		if (!isPageWriter()) return;
 		const prevSecretHex = identity ? bytesToHex(identity.secret) : '';
 		const different = !!identity && prevSecretHex !== bytesToHex(secret);
@@ -4621,18 +4621,23 @@
 			clearTimeout(draftSaveTimer);
 			draftSaveTimer = undefined;
 		}
+		let oldSkip = 0;
+		let oldAuto: Awaited<ReturnType<typeof auto.engine.suspend>> = null;
 		try {
-			// A different account must not inherit the automatic backup of the old one (it would overwrite that file): turn it off
-			// and let the protect step ask again for the restored account after the reload.
+			// A different account must not inherit the automatic backup of the old one (it would overwrite that file).
 			if (different) {
 				reportStore.clearPending();
 				syncPendingReports();
-				await auto.engine.disable(ERASE_DISABLE_MS).catch(() => {});
+				if (typeof loadAutoBackupSkip === 'function') oldSkip = loadAutoBackupSkip();
 				saveAutoBackupSkip(0);
+				if (typeof auto.engine.suspend === 'function') oldAuto = await auto.engine.suspend(ERASE_DISABLE_MS);
+				else await auto.engine.disable(ERASE_DISABLE_MS).catch(() => {});
 			}
 			const mark = writeMark();
 			const restoredId = identityFromSecret(secret);
 			saveIdentity(restoredId);
+			if (!hasStoredIdentity(bytesToHex(secret))) throw new Error('identity');
+			if (different && oldAuto?.ref && typeof platform?.backupTarget?.forget === 'function') await platform.backupTarget.forget(oldAuto.ref).catch(() => {});
 			if (different) {
 				drafts = {};
 				draft = '';
@@ -4689,11 +4694,22 @@
 			}
 			saveBackupInfo({ ts: Date.now(), kind: 'restored' });
 			const stored = await flushWritesOk(mark);
-			if (content && stored) await auto.engine.restored();
+			if (!stored) throw new Error('store');
+			if (!isPageWriter()) throw new Error('writer');
+			if (auto.engine.config) await auto.engine.restored();
+			else if (content && file && typeof auto.engine.takeOver === 'function') {
+				const took = await auto.engine.takeOver(file.bytes, file.passphrase, content, restoredId, file.place);
+				if (took) saveAutoBackupSkip(0);
+			}
 			location.reload();
 		} catch (e) {
 			if (!prevSecretHex || hasStoredIdentity(prevSecretHex)) {
 				replacingAccount = false;
+				if (different && oldAuto && typeof auto.engine.resume === 'function') {
+					const back = await auto.engine.resume(oldAuto);
+					if (back) saveAutoBackupSkip(oldSkip);
+					else if (typeof protectSkipped !== 'undefined') protectSkipped = false;
+				}
 				throw e;
 			}
 			restoreOpen = false;

@@ -10,7 +10,7 @@
 	import Scanner from './Scanner.svelte';
 	import Sheet from './Sheet.svelte';
 
-	export type Restored = { secret: Uint8Array; content?: BackupContent };
+	export type Restored = { secret: Uint8Array; content?: BackupContent; file?: { bytes: Uint8Array; passphrase: string; place?: { place: string; ref: string } } };
 
 	let {
 		replacing,
@@ -103,7 +103,8 @@
 				const secret = hexToBytesSafe(content.secret);
 				if (!secret) throw new BackupError('format');
 				stage = 'applying';
-				await onrestore({ secret, content });
+				await onrestore({ secret, content, file: { bytes: source.bytes, passphrase: pass } });
+				source = null;
 			} else if (source.kind === 'code') {
 				const secret = await openRecoveryCode(source.text, pass);
 				stage = 'applying';

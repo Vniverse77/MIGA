@@ -73,7 +73,7 @@ Nothing in the container, the key derivation or the encrypt/decrypt paths change
 
 - Shown right after an address is created, and once as a full-screen dialog for every existing account that has no
   automatic backup (this also covers an account that was just restored or linked: the page reloads or starts and finds no
-  automatic backup yet).
+  automatic backup yet, unless the restore took the file over).
 - The person sets a passphrase (same rules as manual backups: at least 10 characters, a repeat field, a strength hint).
   Chat history is included. The first backup is written at once and read back: it is opened again exactly the way Restore
   would, with the passphrase typed a moment ago, and must hold this account's key. Only then is anything remembered. A
@@ -156,8 +156,14 @@ file with a backup it made, or open the save dialog again.
   instead. A failure while storing an opened backup says so too and is no longer blamed on the file (`restore-file.ts`).
 - **Download mode** (Firefox, Safari) verifies the bytes it hands to the browser, but cannot see whether the browser
   saved them. The screen says "created and checked, then handed to your browser".
-- A restore of a *different* account turns automatic backup off and asks again, so the old account's file is never
-  overwritten with the new account's data.
+- A restore of a *different* account takes the old automatic backup out of memory first, saves the new identity, and only
+  then releases the old place. The old account's file is never written by the new account. If that fails while the old
+  identity is still stored, the old configuration is put back.
+- After a restore of a file that has contacts, with a passphrase of at least 10 characters, and with no automatic backup
+  already configured: MIGA goes on with that same file when a writable place is known, writes a new copy on Android when
+  the file was picked by hand, or keeps download mode without downloading now. Chromium, desktop, Android 9, a recovery
+  code, a raw key, a short passphrase and a key-only file still ask as before. Until this device's first own write, the
+  stored file is read first: unreadable means no write; different bytes detach and leave the file alone.
 - Changes that were not written yet when the app closed are remembered (a flag in the configuration) and written at the
   next start; the page also tries to write on hide or close, best effort.
 

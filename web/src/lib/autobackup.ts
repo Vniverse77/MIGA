@@ -9,6 +9,7 @@
 //
 // Never goes into the file: ratchet or session state (there is none today; if message encryption ever gets some, it must be
 // left out here, because a backup restored on another device would then reuse keys). Keys are never logged.
+import { sha256 } from '@noble/hashes/sha2';
 import { randomBytes } from '@noble/hashes/utils';
 import { DEFAULT_KDF, KIND_FILE, SALT, deriveKey, openWithKey, parseHeader, sealWithKey, type Kdf } from './backup';
 import { backupFileName, buildBackup, cleanBackup, decodeBackup, type BackupContent, type Snapshot } from './backup-data';
@@ -16,7 +17,8 @@ import { backupGroups } from './group-backup';
 import { bytesToHex, hexToBytes, type Identity } from './crypto';
 import { BackupWriteError, type BackupPlace, type BackupTarget } from './platform/types';
 import type { AutoBackupConfig, StoreState } from './storage';
-import { applyTombs, type Tomb } from './sync';
+import type { Tomb } from './sync';
+import { afterRestore, expectedCounts, ourCutWrite } from './restore-after';
 
 /** Quiet time after the last change before the file is rewritten. */
 export const DEBOUNCE_MS = 30_000;
@@ -74,6 +76,16 @@ export type Deps = {
 	settled?: () => Promise<void>;
 	/** Called whenever the status changed. */
 	onStatus?: (status: AutoStatus) => void;
+	/** False when this page is not the writer. Default true (tests, a single page). */
+	writer?: () => boolean;
+};
+
+const fileHash = (bytes: Uint8Array): string => bytesToHex(sha256(bytes));
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => {
+	if (a.length !== b.length) return false;
+	let d = 0;
+	for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i];
+	return d === 0;
 };
 
 const toHex = bytesToHex;
@@ -141,6 +153,8 @@ export class AutoBackup {
 	/** A restore is in place and the page is about to reload: what is in memory is no longer what this device holds. */
 	private frozen = false;
 	private checked = false;
+	/** A timed disable/suspend ended: a late continuation must not touch whatever is stored by then. */
+	private cancelled = false;
 
 	get canCleanMedia(): boolean {
 		const store = this.deps.store?.state();
@@ -213,18 +227,7 @@ export class AutoBackup {
 	/** A configuration from before 0.10.17 has no numbers: they are taken once from the file, without what was deleted since. */
 	private baseline(content: BackupContent, data: Snapshot): void {
 		if (!this.cfg || this.cfg.counts) return;
-		applyTombs(this.deps.tombs?.() ?? [], content.chats ?? {}, content.contacts ?? []);
-		for (const rec of data.groups ?? []) {
-			const gid = rec.state.id;
-			if (rec.status === 'left') {
-				content.groups = content.groups?.filter((g) => g.state.id !== gid);
-				if (content.groupChats) delete content.groupChats[gid];
-			} else if (rec.gone?.length && content.groupChats?.[gid]) {
-				const deleted = new Set(rec.gone);
-				content.groupChats[gid] = content.groupChats[gid].filter((m) => !deleted.has(m.id));
-			}
-		}
-		this.update({ counts: countContent(content) });
+		this.update({ counts: expectedCounts(content, data, this.deps.tombs?.() ?? []) });
 	}
 
 	// A valid backup from another account, or a replacement with a different salt, is not a
@@ -286,6 +289,111 @@ export class AutoBackup {
 		this.frozen = true;
 	}
 
+	/**
+	 * After a restore with no automatic backup configured: keep the restored file (or a copy) and go on with it.
+	 * False: nothing saved, ask as today. Never throws. Never forgets a place.
+	 */
+	async takeOver(bytes: Uint8Array, passphrase: string, content: BackupContent, restoredIdentity: Identity, place?: BackupPlace | null): Promise<boolean> {
+		try {
+			if (this.cfg || this.deps.load()) return false;
+			if (!(this.deps.writer?.() ?? true)) return false;
+			const choice = afterRestore({
+				kind: 'file',
+				hasContacts: content.contacts !== undefined,
+				passphrase,
+				writable: !!(place && place.ref),
+				target: this.deps.target
+			});
+			if (choice === 'ask') return false;
+			const header = parseHeader(bytes);
+			const key = await deriveKey(passphrase, header.salt, header.kdf);
+			const keyHex = toHex(key);
+			try {
+				await verifyFile(bytes, restoredIdentity, { key: keyHex });
+			} finally {
+				key.fill(0);
+			}
+			await this.deps.store?.adopt();
+			if (this.deps.store && this.deps.store.state() !== 'ok') return false;
+
+			let ref = '';
+			let placeName = '';
+			let mode: 'silent' | 'download' = this.deps.target.silent ? 'silent' : 'download';
+			let from: string | undefined;
+			let route = choice;
+			if (route === 'same') {
+				const p = place!;
+				const state = await this.deps.target.check(p.ref).catch(() => 'lost' as const);
+				const stored = state === 'ok' ? await this.deps.target.read(p.ref).catch(() => null) : null;
+				if (state === 'ok' && stored && sameBytes(stored, bytes)) {
+					ref = p.ref;
+					placeName = p.place;
+					from = fileHash(bytes);
+				} else if (this.deps.target.folder) {
+					route = 'copy';
+				} else {
+					return false;
+				}
+			}
+			if (route === 'copy') {
+				if (!(this.deps.writer?.() ?? true)) return false;
+				const name = backupFileName(new Date(this.now()));
+				const dest = await this.deps.target.auto?.(name);
+				if (!dest) return false;
+				const made = await this.deps.target.write(dest.ref, name, bytes);
+				ref = made?.ref ?? dest.ref.replace(/^new:/, '');
+				placeName = made?.place || dest.place || name;
+				const back = await this.deps.target.read(ref).catch(() => null);
+				if (!back || !sameBytes(back, bytes)) return false;
+				from = fileHash(bytes);
+				mode = 'silent';
+			} else if (route === 'download') {
+				mode = 'download';
+				from = undefined;
+			}
+
+			const now = this.now();
+			const created = content.created || 0;
+			const lastOk = created <= 0 ? now : Math.min(created, now);
+			const data = await this.deps.snapshot();
+			const counts = expectedCounts(content, data, this.deps.tombs?.() ?? []);
+			if (!counts) return false;
+			const next: AutoBackupConfig = {
+				v: 1,
+				key: keyHex,
+				salt: toHex(header.salt),
+				logN: header.kdf.logN,
+				r: header.kdf.r,
+				p: header.kdf.p,
+				chats: !!content.chats,
+				place: placeName,
+				ref,
+				mode,
+				lastOk,
+				lastSize: bytes.length,
+				counts,
+				dirty: true,
+				revision: toHex(randomBytes(16)),
+				from
+			};
+			if (!(this.deps.writer?.() ?? true)) return false;
+			if (this.deps.load()) return false;
+			this.frozen = true;
+			this.cfg = next;
+			this.deps.save(next);
+			const stuck = this.deps.load();
+			if (!stuck || stuck.key !== next.key || stuck.revision !== next.revision || stuck.from !== next.from) {
+				this.cfg = null;
+				this.deps.save(null);
+				this.frozen = false;
+				return false;
+			}
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
 	/** "Go on without them", from a tap: a new file with the same passphrase. The old one stays as it is, under its name. */
 	async startOver(): Promise<boolean> {
 		if (!this.current() || !this.held || this.running) return false;
@@ -315,7 +423,7 @@ export class AutoBackup {
 			}
 			this.dirty = false;
 			this.gone = none();
-			const next: AutoBackupConfig = { ...c, place: place.place, ref, mode: this.deps.target.silent ? 'silent' : 'download' };
+			const next: AutoBackupConfig = { ...c, place: place.place, ref, mode: this.deps.target.silent ? 'silent' : 'download', from: undefined, begun: undefined };
 			const bytes = await buildFile(identity, await this.deps.snapshot(), next, this.now());
 			if (!this.current()) return false;
 			const made = await this.deps.target.write(ref, name, bytes);
@@ -323,7 +431,7 @@ export class AutoBackup {
 			const counts = less(await this.check(bytes, identity, next), this.gone);
 			// The device works without its database for now: this new file belongs to exactly that state.
 			const solo = this.deps.store?.state() === 'failed' ? true : undefined;
-			this.update({ ...next, solo, counts, lastOk: this.now(), lastSize: bytes.length, hold: undefined, error: undefined, dirty: this.dirty ? true : undefined });
+			this.update({ ...next, solo, counts, lastOk: this.now(), lastSize: bytes.length, hold: undefined, error: undefined, dirty: this.dirty ? true : undefined, from: undefined, begun: undefined });
 			this.retryAt = 0;
 			await this.deps.store?.adopt();
 			if (this.started) this.arm();
@@ -407,13 +515,15 @@ export class AutoBackup {
 			// The file is written before the configuration is kept: if writing fails, nothing is half set up.
 			const bytes = await buildFile(identity, data, next, this.now());
 			if (!this.current() || this.held) return false;
+			if (this.cfg?.from && next.ref === this.cfg.ref && !(await this.mayReplace(this.cfg))) return false;
+			if (this.cfg?.from && next.ref === this.cfg.ref) this.update({ begun: fileHash(bytes) });
 			const made = await this.deps.target.write(next.ref, backupFileName(new Date(this.now())), bytes);
 			if (made) (next.ref = ref = made.ref), (next.place = made.place || next.place);
 			const counts = less(await this.check(bytes, identity, next, password), this.gone);
 			// Set up while the database cannot be opened: the new file belongs to that state.
 			if (this.cfg?.solo || this.deps.store?.state() === 'failed') next.solo = true;
 			if (!this.current()) return false;
-			this.cfg = { ...next, revision: toHex(randomBytes(16)), counts, lastOk: this.now(), lastSize: bytes.length, dirty: this.dirty ? true : undefined };
+			this.cfg = { ...next, revision: toHex(randomBytes(16)), counts, lastOk: this.now(), lastSize: bytes.length, dirty: this.dirty ? true : undefined, from: undefined, begun: undefined };
 			this.deps.save(this.cfg);
 			this.retryAt = 0;
 			previous?.fill(0);
@@ -435,7 +545,11 @@ export class AutoBackup {
 		const c = this.cfg;
 		if (!c) throw new Error('not set up');
 		if (this.held) throw new BackupWriteError('io');
-		await this.setup(password, c.chats, { place: c.place, ref: c.ref });
+		if (c.from) {
+			const ok = await this.run(true);
+			if (!ok || this.cfg?.from) throw new BackupWriteError('io');
+		}
+		await this.setup(password, this.cfg?.chats ?? c.chats, { place: this.cfg?.place ?? c.place, ref: this.cfg?.ref ?? c.ref });
 	}
 
 	/** Pick another place; the key stays, so no password is needed. From a tap. */
@@ -447,8 +561,15 @@ export class AutoBackup {
 		const place = await this.deps.target.pick(backupFileName(new Date(this.now())));
 		if (!place || !this.current() || this.held) return false;
 		const old = c.ref;
-		this.update({ place: place.place || c.place, ref: place.ref, mode: this.deps.target.silent ? 'silent' : 'download', error: undefined });
-		if (old && old !== place.ref) void this.deps.target.forget(old).catch(() => {});
+		const moved = !!(old && old !== place.ref);
+		this.update({
+			place: place.place || c.place,
+			ref: place.ref,
+			mode: this.deps.target.silent ? 'silent' : 'download',
+			error: undefined,
+			...(moved ? { from: undefined, begun: undefined } : {})
+		});
+		if (moved) void this.deps.target.forget(old).catch(() => {});
 		return this.run(true);
 	}
 
@@ -461,10 +582,14 @@ export class AutoBackup {
 
 	/** Turns it off and forgets the key. The file stays where it is. */
 	async disable(timeoutMs?: number): Promise<void> {
+		this.cancelled = false;
 		this.stop();
 		const wait = async () => {
 			await this.running?.catch(() => {});
-			const off = () => this.detach();
+			const off = () => {
+				if (this.cancelled) return Promise.resolve();
+				return this.detach();
+			};
 			if (typeof window !== 'undefined' && navigator.locks) {
 				if (timeoutMs && timeoutMs > 0 && typeof AbortController !== 'undefined') {
 					const ac = new AbortController();
@@ -480,7 +605,7 @@ export class AutoBackup {
 			} else {
 				await off();
 			}
-			await this.deps.store?.adopt();
+			if (!this.cancelled) await this.deps.store?.adopt();
 		};
 		if (!timeoutMs || timeoutMs <= 0) {
 			await wait();
@@ -493,6 +618,7 @@ export class AutoBackup {
 		try {
 			const res = await Promise.race([wait().then(() => 'done' as const), timed]);
 			if (res === 'timeout') {
+				this.cancelled = true;
 				const c = this.deps.load();
 				this.stop();
 				this.cfg = null;
@@ -501,6 +627,7 @@ export class AutoBackup {
 				this.emit();
 			}
 		} catch {
+			this.cancelled = true;
 			const c = this.deps.load();
 			this.stop();
 			this.cfg = null;
@@ -512,13 +639,118 @@ export class AutoBackup {
 		}
 	}
 
+	/**
+	 * Like disable up to the lock, but only takes the configuration out of memory and storage.
+	 * The place is not forgotten and nothing is emitted (an emit would open the passphrase step over the restore).
+	 */
+	async suspend(timeoutMs?: number): Promise<AutoBackupConfig | null> {
+		this.cancelled = false;
+		this.stop();
+		let taken: AutoBackupConfig | null = this.deps.load() ?? this.cfg;
+		const wait = async () => {
+			await this.running?.catch(() => {});
+			const off = () => {
+				if (this.cancelled) return;
+				taken = this.deps.load() ?? this.cfg;
+				this.cfg = null;
+				this.deps.save(null);
+			};
+			if (typeof window !== 'undefined' && navigator.locks) {
+				if (timeoutMs && timeoutMs > 0 && typeof AbortController !== 'undefined') {
+					const ac = new AbortController();
+					const timer = setTimeout(() => ac.abort(), timeoutMs);
+					try {
+						await navigator.locks.request('miga.autobackup', { signal: ac.signal }, off);
+					} finally {
+						clearTimeout(timer);
+					}
+				} else {
+					await navigator.locks.request('miga.autobackup', off);
+				}
+			} else {
+				off();
+			}
+		};
+		if (!timeoutMs || timeoutMs <= 0) {
+			await wait();
+			return taken;
+		}
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timed = new Promise<'timeout'>((resolve) => {
+			timer = setTimeout(() => resolve('timeout'), timeoutMs);
+		});
+		try {
+			const res = await Promise.race([wait().then(() => 'done' as const), timed]);
+			if (res === 'timeout') {
+				this.cancelled = true;
+				taken = this.deps.load() ?? this.cfg ?? taken;
+				this.stop();
+				this.cfg = null;
+				this.deps.save(null);
+			}
+		} catch {
+			this.cancelled = true;
+			taken = this.deps.load() ?? this.cfg ?? taken;
+			this.stop();
+			this.cfg = null;
+			this.deps.save(null);
+		} finally {
+			clearTimeout(timer);
+		}
+		return taken;
+	}
+
+	/** Put a suspended configuration back, unchanged, and start again. Only when storage has no configuration. */
+	async resume(old: AutoBackupConfig): Promise<boolean> {
+		if (this.deps.load()) return false;
+		this.cancelled = false;
+		this.deps.save(old);
+		const disk = this.deps.load();
+		if (!disk || disk.revision !== old.revision || disk.key !== old.key || disk.ref !== old.ref) {
+			this.deps.save(null);
+			this.cfg = null;
+			return false;
+		}
+		this.cfg = disk;
+		this.start();
+		const again = this.deps.load();
+		return !!again && again.revision === old.revision && again.key === old.key;
+	}
+
 	private async detach(): Promise<void> {
 		const c = this.deps.load();
 		this.stop();
 		this.cfg = null;
 		this.deps.save(null);
-		if (c) await this.deps.target.forget(c.ref).catch(() => {});
+		// Until the first own write the restored file is left alone, grant included.
+		if (c && !c.from) await this.deps.target.forget(c.ref).catch(() => {});
 		this.emit();
+	}
+
+	/**
+	 * Before replacing the stored file while `from` is set: the file must still be the restored bytes, or our own
+	 * first write (finished or cut). Anything else is detached and left alone.
+	 */
+	private async mayReplace(c: AutoBackupConfig): Promise<boolean> {
+		if (!c.from) return true;
+		const bytes = await this.deps.target.read(c.ref).catch(() => null);
+		if (!bytes) {
+			const state = await this.deps.target.check(c.ref).catch(() => 'ok' as const);
+			throw new BackupWriteError(state === 'lost' ? 'lost' : state === 'permission' ? 'permission' : 'io');
+		}
+		const hash = fileHash(bytes);
+		if (hash === c.from) return true;
+		if (c.begun && hash === c.begun) return true;
+		if (c.begun && ourCutWrite(bytes, c.salt)) {
+			try {
+				await verifyFile(bytes, this.deps.identity()!, c);
+				// It opened: not a cut write. Fall through to detach.
+			} catch {
+				return true;
+			}
+		}
+		await this.detach();
+		return false;
 	}
 
 	// ── Scheduling ─────────────────────────────────────────────────────────────────────────
@@ -584,7 +816,30 @@ export class AutoBackup {
 			return countsOk();
 		}
 		const bytes = await this.deps.target.read(c.ref).catch(() => null);
-		if (!bytes) return countsOk();
+		if (!bytes) {
+			if (c.from) {
+				this.update({ error: 'io' });
+				this.emit();
+				return false;
+			}
+			return countsOk();
+		}
+		if (c.from) {
+			const hash = fileHash(bytes);
+			const same = hash === c.from || (!!c.begun && hash === c.begun);
+			let cut = false;
+			if (!same && c.begun && ourCutWrite(bytes, c.salt)) {
+				try {
+					await verifyFile(bytes, identity, c);
+				} catch {
+					cut = true;
+				}
+			}
+			if (!same && !cut) {
+				await this.detach();
+				return false;
+			}
+		}
 		let content: BackupContent;
 		try {
 			content = await this.inspect(bytes, identity, c);
@@ -595,6 +850,10 @@ export class AutoBackup {
 			}
 		} catch (e) {
 			if (e instanceof OtherAccount || !this.current() || this.running || seq !== this.writeSeq) return false;
+			if (c.from && !c.begun) {
+				await this.detach();
+				return false;
+			}
 			this.update({ error: 'io', dirty: true });
 			this.emit();
 			return this.run(false);
@@ -667,6 +926,7 @@ export class AutoBackup {
 		const c = this.cfg;
 		const identity = this.deps.identity();
 		if (!c || !identity || this.held || this.frozen || this.deps.store?.state() === 'failed') return false;
+		if (!(this.deps.writer?.() ?? true)) return false;
 		this.phase = 'writing';
 		this.writeSeq++;
 		this.dirty = false;
@@ -681,11 +941,13 @@ export class AutoBackup {
 			if (!(await this.guard(data, identity))) return false;
 			const bytes = await buildFile(identity, data, c, this.now());
 			if (!this.current() || this.held) return false;
+			if (c.from && !(await this.mayReplace(c))) return false;
+			if (c.from) this.update({ begun: fileHash(bytes) });
 			await this.deps.target.write(c.ref, backupFileName(new Date(this.now())), bytes);
 			const counts = less(await this.check(bytes, identity, c), this.gone);
 			this.retryAt = 0;
 			this.checked = true;
-			this.update({ counts, lastOk: this.now(), lastSize: bytes.length, error: undefined, dirty: this.dirty ? true : undefined });
+			this.update({ counts, lastOk: this.now(), lastSize: bytes.length, error: undefined, dirty: this.dirty ? true : undefined, from: undefined, begun: undefined });
 			return true;
 		} catch (e) {
 			this.dirty = true;
