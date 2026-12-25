@@ -21,7 +21,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { AlbumNotes, albumRows, albumSizes, albumStart, itemKey } from '../album';
 	import Viewer from './Viewer.svelte';
 	import { MAX_ATTACHMENT, VOICE_MIME, cleanAtt, type Att } from '../attach';
-	import { clock, isVoice, voiceSync } from '../voice';
+	import { isVoice, voiceSync } from '../voice';
 	import { canRecord, recorderFor, type VoiceFile } from '../voice-recorder.svelte';
 	import Voice from './Voice.svelte';
 	import VoiceBar from './VoiceBar.svelte';
@@ -29,6 +29,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { AttachError, deleteMedia, deleteRemote, fetchMedia, inflightMediaIds, keepShown, mediaEntries, prepare, saveMedia, upload, type Prepared } from '../media';
 	import { collectGroupMedia, runMediaGc } from '../media-gc';
 	import { isChatMuted } from '../chat-mute';
+	import { formatAttLabel } from '../att-label';
 	import PhotoCrop from './PhotoCrop.svelte';
 	import { avatarUrl, groupAvatarUrl } from '../avatar';
 	import { GroupsController } from './groups.svelte';
@@ -2725,7 +2726,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 
 	/** What a chat list row, a reply quote or a notification shows for a message. */
-	const attLabel = (att?: Att): string => (att && isVoice(att) ? `🎤 ${t('voice_msg')} (${clock(att.dur ?? 0)})` : t('att_photo'));
+	const attLabel = (att?: Att): string => formatAttLabel(att, { photo: t('att_photo'), video: t('att_open_video'), gif: t('att_gif'), voice: t('voice_msg') });
 	const previewOf = (m: { text: string; att?: Att }): string => m.text || (m.att ? attLabel(m.att) : '');
 
 	/** `request` set: a new address becomes a message request (it stays out of the chat list until accepted). */
