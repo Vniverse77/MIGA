@@ -369,6 +369,15 @@ export type Store = {
 	remove(key: string): void;
 };
 
+/** Read the damaged-lock wait. A storage error is treated as no stored wait, not a crash. */
+export function readDamagedWait(store: Store): DamagedWait {
+	try {
+		return cleanDamagedWait(store.get(LOCK_WAIT));
+	} catch {
+		return { fails: 0, waitRemain: 0, round: 0 };
+	}
+}
+
 /** Browser storage that lets getItem errors surface so the lock can fail closed. */
 export function storageStore(storage: {
 	getItem(key: string): string | null;
