@@ -43,7 +43,7 @@ export const landingEn = {
 	lp_l_aur: 'Arch and derivatives (AUR)',
 	lp_l_verify: 'Optional: verify the download',
 	lp_w1: 'Open the web app|Nothing to install. It runs in any modern browser.',
-	lp_w2: 'Your key stays in this browser|It is made on first visit and never sent anywhere. Clearing site data deletes it, so back it up.',
+	lp_w2: 'Your key stays in this browser|It is made on first visit and sent only in encrypted form when you link another device yourself. Clearing site data deletes it, so back it up.',
 	lp_w3: 'Optional: install it|Use the browser menu, Install app or Add to home screen, to get its own window.',
 	lp_win_soon: 'Windows is coming soon. Until then, use the web app in any browser.',
 
@@ -151,7 +151,7 @@ export const landingTr: LandingDict = {
 	lp_l_aur: 'Arch ve türevleri (AUR)',
 	lp_l_verify: 'İsteğe bağlı: indirmeyi doğrula',
 	lp_w1: 'Web uygulamasını aç|Kurulacak bir şey yok. Her modern tarayıcıda çalışır.',
-	lp_w2: 'Anahtarın bu tarayıcıda kalır|İlk ziyarette üretilir ve hiçbir yere gönderilmez. Site verisini silmek onu siler, o yüzden yedekle.',
+	lp_w2: 'Anahtarın bu tarayıcıda kalır|İlk ziyarette üretilir ve yalnızca sen başka bir cihaz bağladığında şifreli olarak gönderilir. Site verisini silmek onu siler, o yüzden yedekle.',
 	lp_w3: 'İsteğe bağlı: yükle|Kendi penceresi için tarayıcı menüsünden Uygulamayı yükle veya Ana ekrana ekle\'yi kullan.',
 	lp_win_soon: 'Windows yakında. O zamana kadar web uygulamasını herhangi bir tarayıcıda kullan.',
 
@@ -258,7 +258,7 @@ export const landingTk: LandingDict = {
 	lp_l_aur: 'Arch we onuň ýaly ulgamlar (AUR)',
 	lp_l_verify: 'Islege görä: ýüklenen faýly barla',
 	lp_w1: 'Web programmany aç|Guruljak zat ýok. Islendik döwrebap brauzerde işleýär.',
-	lp_w2: 'Açaryň şu brauzerde galýar|Ilkinji gezek girenińde döredilýär we hiç ýere iberilmeýär. Sahypa maglumatlaryny pozmak ony pozýar, şonuň üçin ätiýaçlyk ýasa.',
+	lp_w2: 'Açaryň şu brauzerde galýar|Ilkinji gezek girenińde döredilýär we diňe sen başga enjam baglanyşdyranyňda şifrlenen görnüşde iberilýär. Sahypa maglumatlaryny pozmak ony pozýar, şonuň üçin ätiýaçlyk ýasa.',
 	lp_w3: 'Islege görä: guruş|Öz penjiresi üçin brauzer menýusyndan Programmany guruş ýa-da Baş ekrana goş saýla.',
 	lp_win_soon: 'Windows ýakynda. Şol wagta çenli web programmany islendik brauzerde ulan.',
 
