@@ -486,17 +486,26 @@ export function createLockRuntime() {
 				if (check.waitRemain > 0) wait.begin(check.record.fails, check.waitRemain);
 				return check.reason === 'wait' ? 'wait' : check.reason === 'short' ? 'short' : 'wrong';
 			}
-			if (!save(null)) return 'store';
+			const prev = record;
+			if (!(await commitCopy(null))) {
+				storeFailed = true;
+				return 'store';
+			}
+			platform.clearLockNative?.();
+			if (!save(null)) {
+				await commitCopy(JSON.stringify(prev));
+				platform.setLockScreen?.(true, false);
+				storeFailed = true;
+				return 'store';
+			}
 			try {
 				store.remove(LOCK_WAIT);
 			} catch {
 				storeFailed = true;
 			}
-			await writeIndependentMark(null);
 			channel?.postMessage('mark');
 			unlocked = true;
 			wait.reset();
-			platform.clearLockNative?.();
 			platform.setLockScreen?.(false, false);
 			return 'ok';
 		});

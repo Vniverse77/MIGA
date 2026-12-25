@@ -575,7 +575,7 @@ Deno.test('Android session is not overwritten while the lock holds restore', asy
 
 Deno.test('sibling lock-off waits for the IndexedDB marker commit', async () => {
 	const runtime = await Deno.readTextFile(new URL('./app/lock.svelte.ts', import.meta.url));
-	assert(runtime.includes('await writeIndependentMark') || runtime.includes('await commitCopy'));
+	assert(runtime.includes('await commitCopy'));
 	assert(runtime.includes('settleMark'));
 	const refresh = runtime.split('async function refreshMark')[1]?.split('function storedSnap')[0] ?? '';
 	assert(refresh.includes('settleMark'));
@@ -686,6 +686,21 @@ Deno.test('leaving the app or Lock now closes a half-finished new-code screen', 
 	assert(screen.includes('lock.mustRenew'));
 	assert(screen.includes("mode === 'renew'"));
 	assert(screen.includes("code = ''"));
+});
+
+Deno.test('switching the lock off deletes the independent copy before the record', async () => {
+	const runtime = await Deno.readTextFile(new URL('./app/lock.svelte.ts', import.meta.url));
+	const settings = await Deno.readTextFile(new URL('./app/LockSettings.svelte', import.meta.url));
+	const disable = runtime.split('async function disable')[1]?.split('function setDelay')[0] ?? '';
+	const copyAt = disable.indexOf('commitCopy(null)');
+	const nativeAt = disable.indexOf('clearLockNative');
+	const recordAt = disable.indexOf('save(null)');
+	assert(copyAt >= 0 && nativeAt > copyAt && recordAt > nativeAt);
+	assert(disable.includes("return 'store'"));
+	assert(settings.includes("r === 'store'"));
+	assert(settings.includes('lock_store'));
+	const change = settings.split('async function saveChange')[1]?.split('async function saveOff')[0] ?? '';
+	assert(change.includes("r === 'store'"));
 });
 
 Deno.test('eraseAll removes the lock key', async () => {

@@ -52,6 +52,7 @@
 		} else if (r === 'mismatch') notice = t('lock_mismatch');
 		else if (r === 'short') notice = t('lock_short');
 		else if (r === 'wait') notice = t('lock_wait', { n: Math.ceil(lock.remain() / 1000) });
+		else if (r === 'store') notice = t('lock_store');
 		else notice = t('lock_wrong');
 	}
 
@@ -62,6 +63,7 @@
 			step = 'idle';
 			notice = t('lock_off_done');
 		} else if (r === 'wait') notice = t('lock_wait', { n: Math.ceil(lock.remain() / 1000) });
+		else if (r === 'store') notice = t('lock_store');
 		else notice = t('lock_wrong');
 	}
 
