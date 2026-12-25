@@ -85,6 +85,8 @@ const KEY_MUTED = 'miga.muted';
 const KEY_NOTIFY = 'miga.notify';
 const KEY_NOTIFY_BANNER = 'miga.notify-banner';
 const KEY_NOTIFY_TEST = 'miga.notify-test';
+const KEY_REPORT_PENDING = 'miga.report-pending';
+const KEY_REPORT_STATE = 'miga.report-state';
 const KEY_TOMBS = 'miga.tombs';
 const KEY_HX = 'miga.hx';
 const KEY_BACKUP = 'miga.backup';
@@ -567,6 +569,8 @@ export async function eraseAll(): Promise<void> {
 		KEY_NOTIFY,
 		KEY_NOTIFY_BANNER,
 		KEY_NOTIFY_TEST,
+		KEY_REPORT_PENDING,
+		KEY_REPORT_STATE,
 		KEY_TOMBS,
 		KEY_HX,
 		KEY_BACKUP,

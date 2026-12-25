@@ -18,6 +18,8 @@ try {
 	// not a git checkout: keep "dev" and the fixed date
 }
 export const target = ['desktop', 'mobile'].includes(process.env.MIGA_TARGET ?? '') ? process.env.MIGA_TARGET : 'web';
+const rawSupport = (process.env.MIGA_SUPPORT_ADDRESS ?? '').trim().toLowerCase();
+export const supportAddress = /^[0-9a-f]{64}$/.test(rawSupport) ? rawSupport : '';
 export const info = { target, version: pkg.version, commit, built };
 writeFileSync(new URL('./static/version.json', import.meta.url), JSON.stringify(info) + '\n');
 

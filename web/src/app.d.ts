@@ -4,6 +4,7 @@ declare global {
 	/** Injected by vite.config.ts at build time. */
 	const __MIGA_BUILD__: { version: string; commit: string; built: string; target: string };
 	const __MIGA_TARGET__: 'web' | 'desktop' | 'mobile';
+	const __MIGA_SUPPORT_ADDRESS__: string;
 	namespace App {
 		// interface Error {}
 		// interface Locals {}

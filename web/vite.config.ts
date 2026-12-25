@@ -1,7 +1,7 @@
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
-import { info, target } from './build-info.js';
+import { info, supportAddress, target } from './build-info.js';
 
 // Content Security Policy (docs/PROTOCOL.md, "Platform hardening"). SvelteKit adds hashes for the few inline scripts
 // it generates (hash mode: the site is fully prerendered), so there is no 'unsafe-inline' and no 'unsafe-eval' for scripts.
@@ -71,7 +71,11 @@ const hoverOnly = {
 
 export default defineConfig({
 	css: { postcss: { plugins: [hoverOnly as never] } },
-	define: { __MIGA_BUILD__: JSON.stringify(info), __MIGA_TARGET__: JSON.stringify(target) },
+	define: {
+		__MIGA_BUILD__: JSON.stringify(info),
+		__MIGA_TARGET__: JSON.stringify(target),
+		__MIGA_SUPPORT_ADDRESS__: JSON.stringify(supportAddress)
+	},
 	plugins: [
 		sveltekit({
 			csp,
