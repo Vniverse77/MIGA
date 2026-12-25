@@ -1,6 +1,6 @@
 <script lang="ts">
-	// "Protect your account": the step right after an address was created (or restored, or linked), and once for existing
-	// users who have no automatic backup. Password + place, then the first backup is written and read back at once.
+	// First run after an address is created (or restored, or linked), and once for existing users with no automatic
+	// backup: a passphrase only. History stays on; its switch lives in Settings. The first file is written and read back.
 	import { onMount } from 'svelte';
 	import { MIN_PASSPHRASE } from '../backup';
 	import type { AutoBackupController } from '../autobackup.svelte';
@@ -14,9 +14,7 @@
 	let step = $state<'form' | 'skip' | 'working' | 'done'>('form');
 	let pass = $state('');
 	let pass2 = $state('');
-	let chats = $state(true);
 	let error = $state('');
-	let history = $state<number | null>(null);
 	let card = $state<HTMLElement | null>(null);
 
 	const long = $derived([...pass.normalize('NFKC')].length >= MIN_PASSPHRASE);
@@ -25,9 +23,10 @@
 	const silent = $derived(auto.silent);
 	/** Android 10+: the first file goes to Documents/MIGA without a dialog. */
 	const folder = $derived(auto.folder);
+	/** A place cannot be chosen here: the MIGA folder, or a download browser. */
+	const fixedPlace = $derived(!!folder || !silent);
 
 	onMount(() => {
-		void auto.historySize().then((n) => (history = n));
 		card?.querySelector<HTMLElement>('input')?.focus({ preventScroll: true });
 	});
 
@@ -35,12 +34,16 @@
 		if (!ready) return;
 		error = '';
 		step = 'working';
-		// Once the first backup is kept, automatic backup counts as on and the page would close this step; hold it for the result.
+		// Once the first backup is kept, automatic backup counts as on and the page would close this step; hold it until we leave.
 		onbusy(true);
 		try {
-			// The picker opens first (it needs this tap); then the key is derived, the file written and opened again.
-			if (await auto.engine.setup(pass, chats)) {
+			// History stays on. The picker opens first where a place must be chosen (it needs this tap).
+			if (await auto.engine.setup(pass, true)) {
 				pass = pass2 = '';
+				if (silent) {
+					ondone();
+					return;
+				}
 				step = 'done';
 			} else {
 				step = 'form';
@@ -48,7 +51,7 @@
 			}
 		} catch (e) {
 			const code = (e as { code?: string })?.code;
-			error = t(code === 'lost' ? 'prot_err_lost' : 'prot_err_io');
+			error = t(code === 'lost' ? (fixedPlace ? 'prot_err_lost_plain' : 'prot_err_lost') : fixedPlace ? 'prot_err_io_plain' : 'prot_err_io');
 			step = 'form';
 			onbusy(false);
 		}
@@ -61,7 +64,7 @@
 			<span class="glyph ok"><Icon name="shield" size={26} /></span>
 			<h1 id="prot-title">{t('prot_done_title')}</h1>
 			<p id="prot-text" class="lead">
-				{silent ? t('prot_done_text', { place: auto.status.place || '' }) : t('prot_done_text_dl')}
+				{t('prot_done_text_dl')}
 				{#if auto.status.lastSize}<span class="size">({sizeOf(auto.status.lastSize)})</span>{/if}
 			</p>
 			<button type="button" class="primary" onclick={ondone}>{t('bk_done')}</button>
@@ -78,22 +81,11 @@
 			<div class="fields">
 				<PassphraseField bind:value={pass} label={t('bk_pass')} creating autofocus />
 				<PassphraseField bind:value={pass2} label={t('bk_pass2')} invalid={mismatch} onenter={go} />
-				<p class="hint" class:bad={mismatch}>{mismatch ? t('bk_mismatch') : t('bk_pass_hint')}</p>
+				{#if mismatch}<p class="hint bad">{t('bk_mismatch')}</p>{/if}
 			</div>
-			<label class="check">
-				<input type="checkbox" bind:checked={chats} disabled={step !== 'form'} />
-				<span>
-					{t('prot_chats')}
-					<small>{history === null ? '' : history <= 2 ? t('prot_chats_none') : t('prot_chats_sub', { size: sizeOf(history) })}</small>
-				</span>
-			</label>
-			<p class="where" class:note={!silent}>
-				<Icon name={silent ? 'file' : 'alert'} size={16} />
-				<span>{!silent ? t('prot_where_dl') : folder ? t('prot_where_folder', { folder }) : t('prot_where')}</span>
-			</p>
 			{#if error}<p class="error" role="alert">{error}</p>{/if}
 			<button type="button" class="primary" disabled={!ready} onclick={go}>
-				{step === 'working' ? t('prot_working') : !silent ? t('prot_go_dl') : folder ? t('prot_go_folder') : t('prot_go')}
+				{step === 'working' ? t('prot_working') : t('prot_save')}
 			</button>
 			<button type="button" class="quiet" disabled={step === 'working'} onclick={() => (step = 'skip')}>{t('prot_skip')}</button>
 		{/if}
@@ -173,42 +165,6 @@
 	.error {
 		margin: 0;
 		font-size: 0.85rem;
-	}
-	.check {
-		display: flex;
-		align-items: flex-start;
-		gap: 0.6rem;
-		font-size: 0.88rem;
-		color: var(--text);
-	}
-	.check input {
-		margin-top: 0.2rem;
-		accent-color: var(--accent-2);
-	}
-	.check small {
-		display: block;
-		color: var(--muted);
-		font-size: var(--fs-small);
-	}
-	.where {
-		display: flex;
-		gap: 0.5rem;
-		align-items: flex-start;
-		margin: 0;
-		padding: 0.6rem 0.7rem;
-		border: 1px solid var(--line);
-		border-radius: var(--radius);
-		color: var(--muted);
-		font-size: var(--fs-small);
-		line-height: 1.45;
-	}
-	.where :global(.icon) {
-		flex: none;
-		margin-top: 0.1rem;
-		color: var(--accent-2);
-	}
-	.where.note :global(.icon) {
-		color: var(--danger);
 	}
 	button {
 		min-height: 2.75rem;

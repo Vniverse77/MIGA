@@ -69,17 +69,21 @@ it up to date afterwards. This is a **scheduling and storage layer only**: the f
 (same format, same scrypt parameters, same kind of salt), and the normal Restore dialog opens it with the passphrase.
 Nothing in the container, the key derivation or the encrypt/decrypt paths changed.
 
-### The "Protect your account" step
+### The first-run passphrase step
 
 - Shown right after an address is created, and once as a full-screen dialog for every existing account that has no
   automatic backup (this also covers an account that was just restored or linked: the page reloads or starts and finds no
   automatic backup yet).
-- The person sets a passphrase (same rules as manual backups: at least 10 characters, a repeat field, a strength hint),
-  decides whether the chat history is included (default on, the size is shown) and **picks where the file goes**. The first
-  backup is written at once and read back: it is opened again exactly the way Restore would, with the passphrase typed a
-  moment ago, and must hold this account's key. Only then is anything remembered. A failed first write leaves nothing half set up.
-- "Skip for now" is secondary and ends in a warning screen. Skipping keeps a persistent reminder card at the top of the chat
-  list until a backup exists. When automatic backup is on but failing, the card turns into a red error banner.
+- The person sets a passphrase (same rules as manual backups: at least 10 characters, a repeat field, a strength hint).
+  Chat history is included. The first backup is written at once and read back: it is opened again exactly the way Restore
+  would, with the passphrase typed a moment ago, and must hold this account's key. Only then is anything remembered. A
+  failed first write leaves nothing half set up.
+- Where the file can be written without a dialog (Android folder, and after a silent write on Chromium and desktop), a
+  successful first write goes straight to the chats. Download browsers keep a short result screen: a file was downloaded
+  and must be kept. Chromium and desktop still show their save dialog.
+- "Later" is secondary and ends in a warning screen. Skipping keeps a persistent reminder card at the top of the chat
+  list until a backup exists. When automatic backup is on but failing, the card turns into a red error banner. The history
+  switch stays in Settings > Key backup.
 
 ### What is stored, and why that does not lower security
 
