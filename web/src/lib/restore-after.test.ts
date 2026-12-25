@@ -135,7 +135,7 @@ Deno.test('validFoundBackups picks the newest valid .miga file and skips empty, 
 		{ name: 'miga-backup-2026-12-26.miga', size: 40, mtime: 9500, head: cutHead },
 		{ name: 'notes.miga', size: 500, mtime: 9600, head: foreign },
 		{ name: 'future.miga', size: 500, mtime: 9700, head: newerVersion },
-		{ name: 'huge.miga', size: 200 * 1024 * 1024, mtime: 9800, head: goodHead },
+		{ name: 'huge.miga', size: 65 * 1024 * 1024, mtime: 9800, head: goodHead },
 		{ name: 'not-miga.txt', size: 500, mtime: 9900, head: goodHead },
 		{ name: 'miga-backup-2026-12-24.miga', size: 2048, mtime: 5000, head: goodHead },
 		{ name: 'miga-backup-2026-12-23.miga', size: 2048, mtime: 5000, head: goodHead }
@@ -143,6 +143,19 @@ Deno.test('validFoundBackups picks the newest valid .miga file and skips empty, 
 	assert.deepEqual(
 		res.map((f) => f.name),
 		['miga-backup-2026-12-24.miga', 'miga-backup-2026-12-23.miga', 'miga-backup-2026-12-20.miga']
+	);
+
+	// 50 invalid entries + 1 valid newer entry: valid entry is still selected first.
+	const invalid50 = Array.from({ length: 50 }, (_, i) => ({
+		name: `bad-${i}.miga`,
+		size: 100,
+		mtime: 1000 + i,
+		head: foreign
+	}));
+	const picked = validFoundBackups([...invalid50, { name: 'good.miga', size: 1024, mtime: 2000, head: goodHead }]);
+	assert.deepEqual(
+		picked.map((f) => f.name),
+		['good.miga']
 	);
 });
 

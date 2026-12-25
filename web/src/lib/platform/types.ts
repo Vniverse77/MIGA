@@ -164,6 +164,10 @@ export interface BackupTarget {
 	 * system folder screen from a tap. Absent on platforms without folder search.
 	 */
 	find?(ask: boolean): Promise<BackupFindResult>;
+	/** Android 10+: true once when the app returns after an activity rebuild from the folder picker (no credentials stored). */
+	consumePendingRestore?(): boolean;
+	/** Android 10+: clears the one-shot pending folder outcome after a live dialog has handled it. */
+	clearPendingRestore?(): void;
 	/**
 	 * Replaces the file. Throws BackupWriteError. Answers with the real place when this write created the file (a place
 	 * from `auto` exists only once it has content), otherwise with nothing.

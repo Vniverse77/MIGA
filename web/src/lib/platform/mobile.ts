@@ -67,6 +67,8 @@ type Native = {
 	backupFolder?(): string;
 	writeNewInBackupFolder?(name: string, base64: string): string;
 	findBackupFiles?(ask: boolean, reqId: string): void;
+	consumePendingRestore?(): boolean;
+	clearPendingRestore?(): void;
 	// Closed-app read-only watch bridge (MainActivity.kt).
 	configureWatch?(url: string, address: string, token: string): void;
 	clearWatch?(): void;
@@ -246,6 +248,7 @@ const fromBase64 = (b64: string): Uint8Array => {
 	}
 };
 const findWaiters = new Map<string, (res: BackupFindResult) => void>();
+const findPageId = Math.random().toString(36).slice(2, 10);
 let findSeq = 0;
 function answerBackupFind(reqId: string, json: string): void {
 	const done = findWaiters.get(reqId);
@@ -257,7 +260,7 @@ function answerBackupFind(reqId: string, json: string): void {
 			raw.status === 'ok' || raw.status === 'none' || raw.status === 'no_grant' || raw.status === 'wrong_folder' || raw.status === 'cancelled'
 				? raw.status
 				: 'none';
-		const folder = typeof raw.folder === 'string' && raw.folder ? raw.folder : native()?.backupFolder?.() || 'Documents/MIGA';
+		const folder = typeof raw.folder === 'string' ? raw.folder : native()?.backupFolder?.() || 'Documents/MIGA';
 		const list = Array.isArray(raw.files) ? raw.files : [];
 		const files: FoundBackup[] = [];
 		for (const item of list) {
@@ -267,7 +270,7 @@ function answerBackupFind(reqId: string, json: string): void {
 			files.push({
 				name: r.name,
 				ref: r.uri,
-				place: `${folder}/${r.name}`,
+				place: folder ? `${folder}/${r.name}` : r.name,
 				size: typeof r.size === 'number' && Number.isFinite(r.size) && r.size >= 0 ? r.size : 0,
 				mtime: typeof r.mtime === 'number' && Number.isFinite(r.mtime) && r.mtime >= 0 ? r.mtime : 0,
 				writable: r.writable === true,
@@ -296,7 +299,7 @@ const nativeBackupTarget: BackupTarget = {
 		const n = native();
 		if (!n?.findBackupFiles || !n.backupFolder?.()) return Promise.resolve({ status: 'no_grant', files: [] });
 		(window as unknown as { __migaBackupFound?: (reqId: string, json: string) => void }).__migaBackupFound = answerBackupFind;
-		const reqId = `f${++findSeq}`;
+		const reqId = `${findPageId}_${++findSeq}`;
 		return new Promise((resolve) => {
 			findWaiters.set(reqId, resolve);
 			try {
@@ -306,6 +309,12 @@ const nativeBackupTarget: BackupTarget = {
 				resolve({ status: 'cancelled', files: [] });
 			}
 		});
+	},
+	consumePendingRestore() {
+		return !!native()?.consumePendingRestore?.();
+	},
+	clearPendingRestore() {
+		native()?.clearPendingRestore?.();
 	},
 	pick(name) {
 		const n = native();

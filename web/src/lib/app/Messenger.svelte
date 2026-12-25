@@ -1360,6 +1360,10 @@
 	let backupInfo = $state<BackupInfo | null>(null);
 	let backupOpen = $state(false);
 	let restoreOpen = $state(false);
+	$effect(() => {
+		if (!pageLive) return;
+		if (platform.backupTarget.consumePendingRestore?.()) restoreOpen = true;
+	});
 	/** Automatic backup (autobackup.ts): the engine, its status, and the "Protect your account" step. */
 	const auto = createAutoBackup(() => identity, backupSnapshot, () => tombs);
 	let protectSkipped = $state(loadAutoBackupSkip() > 0);

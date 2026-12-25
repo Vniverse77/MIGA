@@ -199,6 +199,7 @@ class MainActivity : TauriActivity() {
   private val maxBackupBytes = 64 * 1024 * 1024
   private val externalStorageAuthority = "com.android.externalstorage.documents"
   private val maxFoundBackups = 50
+  private val maxScanCandidates = 5000
   private val backupHeadBytes = 67
   @Volatile private var pendingFindReqId: String? = null
 
@@ -209,6 +210,12 @@ class MainActivity : TauriActivity() {
     runOnUiThread {
       web?.evaluateJavascript("window.__migaBackupFound && window.__migaBackupFound($qId, $qJson)", null)
     }
+  }
+
+  private fun setPendingFind(outcome: String?) {
+    val ed = prefs().edit()
+    if (outcome == null) ed.remove("pending_find_outcome") else ed.putString("pending_find_outcome", outcome)
+    ed.apply()
   }
 
   private fun releaseTreeGrant(treeUri: Uri) {
@@ -225,19 +232,42 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  /** Mirrors backup.ts parseHeader on the first 67 bytes (magic MIGA, v1, KIND_FILE=1, KDF_SCRYPT=1, valid KDF params). */
+  private fun isBackupHeaderValid(head: ByteArray, len: Int): Boolean {
+    if (len < backupHeadBytes) return false
+    if (head[0].toInt() != 0x4d || head[1].toInt() != 0x49 || head[2].toInt() != 0x47 || head[3].toInt() != 0x41) return false
+    if (head[4].toInt() != 1) return false
+    if (head[5].toInt() != 1) return false
+    if (head[7].toInt() != 1) return false
+    val logN = head[8].toInt() and 0xff
+    val r = head[9].toInt() and 0xff
+    val p = head[10].toInt() and 0xff
+    return logN in 12..18 && r in 1..16 && p in 1..4
+  }
+
+  private data class FoundCandidate(
+    val docId: String,
+    val name: String,
+    val rawSize: Long,
+    val mtime: Long,
+    val flags: Int
+  )
+
   /**
    * Lists direct `.miga` children of a persisted external-storage tree grant on a worker thread.
-   * Returns up to 50 files within `maxBackupBytes`, each with the first 67 bytes (header + tag) so the page can check it.
+   * Collects eligible metadata first, sorts newest-first (tie-break by name descending), then validates headers
+   * until 50 valid backup files are gathered so invalid/empty/cut entries never crowd out the newest valid backup.
    */
   private fun listTreeBackups(treeUri: Uri, reqId: String?, releaseIfEmpty: Boolean, fromAsk: Boolean) {
     try {
       if (treeUri.authority != externalStorageAuthority || !DocumentsContract.isTreeUri(treeUri)) {
+        if (fromAsk) setPendingFind("wrong_folder")
         answerBackupFind(reqId, """{"status":"wrong_folder","files":[]}""")
         return
       }
       val treeId = DocumentsContract.getTreeDocumentId(treeUri)
       val prefix = if (treeId.endsWith(":")) treeId else "$treeId/"
-      val folderLabel = if (treeId.startsWith("primary:")) treeId.removePrefix("primary:").ifEmpty { migaFolder } else treeId
+      val folderLabel = if (treeId.startsWith("primary:")) treeId.removePrefix("primary:") else treeId
       val hasWrite = contentResolver.persistedUriPermissions.any { it.uri == treeUri && it.isWritePermission }
       val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeId)
       val projection = arrayOf(
@@ -248,7 +278,7 @@ class MainActivity : TauriActivity() {
         DocumentsContract.Document.COLUMN_LAST_MODIFIED,
         DocumentsContract.Document.COLUMN_FLAGS
       )
-      val files = org.json.JSONArray()
+      val candidates = ArrayList<FoundCandidate>()
       contentResolver.query(childrenUri, projection, null, null, null)?.use { c ->
         val iId = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
         val iName = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
@@ -256,7 +286,7 @@ class MainActivity : TauriActivity() {
         val iSize = c.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
         val iMod = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
         val iFlags = c.getColumnIndex(DocumentsContract.Document.COLUMN_FLAGS)
-        while (c.moveToNext() && files.length() < maxFoundBackups) {
+        while (c.moveToNext() && candidates.size < maxScanCandidates) {
           val docId = if (iId >= 0 && !c.isNull(iId)) c.getString(iId) else continue
           val name = if (iName >= 0 && !c.isNull(iName)) c.getString(iName) else continue
           val mime = if (iMime >= 0 && !c.isNull(iMime)) c.getString(iMime) else ""
@@ -268,39 +298,48 @@ class MainActivity : TauriActivity() {
           if (rawSize > maxBackupBytes) continue
           val mtime = if (iMod >= 0 && !c.isNull(iMod)) c.getLong(iMod) else 0L
           val flags = if (iFlags >= 0 && !c.isNull(iFlags)) c.getInt(iFlags) else 0
-          val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-          val headBuf = ByteArray(backupHeadBytes)
-          var got = 0
-          try {
-            contentResolver.openInputStream(docUri)?.use { input ->
-              while (got < headBuf.size) {
-                val n = input.read(headBuf, got, headBuf.size - got)
-                if (n <= 0) break
-                got += n
-              }
-            }
-          } catch (_: Exception) {
-            got = 0
-          }
-          val headB64 = if (got > 0) Base64.encodeToString(headBuf, 0, got, Base64.NO_WRAP) else ""
-          val writable = hasWrite && ((flags and DocumentsContract.Document.FLAG_SUPPORTS_WRITE) != 0)
-          val size = if (rawSize > 0L) rawSize else got.toLong()
-          files.put(
-            org.json.JSONObject()
-              .put("name", name)
-              .put("uri", docUri.toString())
-              .put("size", size)
-              .put("mtime", if (mtime >= 0) mtime else 0L)
-              .put("writable", writable)
-              .put("head", headB64)
-          )
+          candidates.add(FoundCandidate(docId, name, rawSize, if (mtime >= 0) mtime else 0L, flags))
         }
       }
+      candidates.sortWith(compareByDescending<FoundCandidate> { it.mtime }.thenByDescending { it.name })
+      val files = org.json.JSONArray()
+      for (cand in candidates) {
+        if (files.length() >= maxFoundBackups) break
+        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, cand.docId)
+        val headBuf = ByteArray(backupHeadBytes)
+        var got = 0
+        try {
+          contentResolver.openInputStream(docUri)?.use { input ->
+            while (got < headBuf.size) {
+              val n = input.read(headBuf, got, headBuf.size - got)
+              if (n <= 0) break
+              got += n
+            }
+          }
+        } catch (_: Exception) {
+          got = 0
+        }
+        if (!isBackupHeaderValid(headBuf, got)) continue
+        val headB64 = Base64.encodeToString(headBuf, 0, got, Base64.NO_WRAP)
+        val writable = hasWrite && ((cand.flags and DocumentsContract.Document.FLAG_SUPPORTS_WRITE) != 0)
+        val size = if (cand.rawSize > 0L) cand.rawSize else got.toLong()
+        files.put(
+          org.json.JSONObject()
+            .put("name", cand.name)
+            .put("uri", docUri.toString())
+            .put("size", size)
+            .put("mtime", cand.mtime)
+            .put("writable", writable)
+            .put("head", headB64)
+        )
+      }
       if (files.length() == 0) {
-        if (releaseIfEmpty) releaseTreeGrant(treeUri)
+        if (releaseIfEmpty && candidates.isEmpty()) releaseTreeGrant(treeUri)
+        if (fromAsk) setPendingFind("none")
         answerBackupFind(reqId, """{"status":"none","files":[]}""")
         return
       }
+      if (fromAsk) setPendingFind("ok")
       val out = org.json.JSONObject()
         .put("status", "ok")
         .put("folder", folderLabel)
@@ -311,6 +350,7 @@ class MainActivity : TauriActivity() {
       android.util.Log.w("MIGA", "backup folder list failed", e)
       if (releaseIfEmpty) releaseTreeGrant(treeUri)
       val status = if (fromAsk) "none" else "no_grant"
+      if (fromAsk) setPendingFind(status)
       answerBackupFind(reqId, """{"status":"$status","files":[]}""")
     }
   }
@@ -320,10 +360,12 @@ class MainActivity : TauriActivity() {
     pendingFindReqId = null
     val treeUri: Uri? = result.data?.data
     if (result.resultCode != RESULT_OK || treeUri == null) {
+      setPendingFind("cancelled")
       answerBackupFind(reqId, """{"status":"cancelled","files":[]}""")
       return@registerForActivityResult
     }
     if (treeUri.authority != externalStorageAuthority || !DocumentsContract.isTreeUri(treeUri)) {
+      setPendingFind("wrong_folder")
       answerBackupFind(reqId, """{"status":"wrong_folder","files":[]}""")
       return@registerForActivityResult
     }
@@ -348,11 +390,12 @@ class MainActivity : TauriActivity() {
       false
     }
     if (!persisted) {
+      setPendingFind("wrong_folder")
       answerBackupFind(reqId, """{"status":"wrong_folder","files":[]}""")
       return@registerForActivityResult
     }
     // Persist the grant BEFORE listing or answering the page so app lock or an activity rebuild carries on via find(false).
-    prefs().edit().putString("backup_tree_uri", treeUri.toString()).apply()
+    prefs().edit().putString("backup_tree_uri", treeUri.toString()).putString("pending_find_outcome", "ok").apply()
     Thread { listTreeBackups(treeUri, reqId, releaseIfEmpty = !hadGrant, fromAsk = true) }.start()
   }
 
@@ -1382,7 +1425,21 @@ class MainActivity : TauriActivity() {
       }
     }
 
-    // Finds .miga backup files in a folder on Android 10+. ask=false uses a persisted tree grant; ask=true opens the folder picker.
+    // One-shot flag indicating the user was in the folder picker before an activity rebuild / lock; no credentials stored.
+    @JavascriptInterface
+    fun consumePendingRestore(): Boolean {
+      val on = prefs().getBoolean("restore_pending", false)
+      if (on) prefs().edit().remove("restore_pending").apply()
+      return on
+    }
+
+    // Called by a live RestoreDialog after it has handled a folder-find result so the pending outcome is not replayed.
+    @JavascriptInterface
+    fun clearPendingRestore() {
+      prefs().edit().remove("restore_pending").remove("pending_find_outcome").apply()
+    }
+
+    // Finds .miga backup files in a folder on Android 10+. ask=false uses a pending outcome or persisted tree grant; ask=true opens the folder picker.
     @JavascriptInterface
     fun findBackupFiles(ask: Boolean, reqId: String) {
       if (Build.VERSION.SDK_INT < 29) {
@@ -1390,6 +1447,14 @@ class MainActivity : TauriActivity() {
         return
       }
       if (!ask) {
+        val pending = prefs().getString("pending_find_outcome", null)
+        if (pending != null) {
+          prefs().edit().remove("pending_find_outcome").remove("restore_pending").apply()
+          if (pending == "cancelled" || pending == "wrong_folder" || pending == "none") {
+            answerBackupFind(reqId, """{"status":"$pending","files":[]}""")
+            return
+          }
+        }
         val persistedTrees = contentResolver.persistedUriPermissions.filter {
           it.isReadPermission && it.uri.authority == externalStorageAuthority && DocumentsContract.isTreeUri(it.uri)
         }
@@ -1403,10 +1468,14 @@ class MainActivity : TauriActivity() {
         return
       }
       runOnUiThread {
+        if (pendingFindReqId != null) {
+          // Reject an overlapping picker launch without clobbering the active one.
+          answerBackupFind(reqId, """{"status":"cancelled","files":[]}""")
+          return@runOnUiThread
+        }
         try {
-          val prev = pendingFindReqId
           pendingFindReqId = reqId
-          if (prev != null && prev != reqId) answerBackupFind(prev, """{"status":"cancelled","files":[]}""")
+          prefs().edit().putBoolean("restore_pending", true).remove("pending_find_outcome").apply()
           val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
             addFlags(
               Intent.FLAG_GRANT_READ_URI_PERMISSION or
@@ -1423,6 +1492,7 @@ class MainActivity : TauriActivity() {
           openBackupTree.launch(intent)
         } catch (e: Exception) {
           if (pendingFindReqId == reqId) pendingFindReqId = null
+          prefs().edit().remove("restore_pending").apply()
           answerBackupFind(reqId, """{"status":"cancelled","files":[]}""")
         }
       }

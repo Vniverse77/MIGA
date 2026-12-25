@@ -148,9 +148,10 @@ file with a backup it made, or open the save dialog again.
   all-files access (`MANAGE_EXTERNAL_STORAGE`), which Play allows only for file managers and similar apps. `Documents/MIGA`
   is the closest place every file manager shows. The file there is created by the first write together with its content
   (`writeNewInBackupFolder`), so it never exists empty. After a reinstall, opening the MIGA folder from Restore grants
-  access to its direct `.miga` files so MIGA can continue updating the same file (never creating a `... (1).miga` copy
-  unless the file was picked by hand or is read-only). `forgetBackup` releases the folder grant without deleting any
-  found file.
+  access to its direct `.miga` files so MIGA can continue updating the same file (falling back to a new copy in
+  `Documents/MIGA` whenever the file was picked by hand, is read-only, lost its grant — for example when replacing an
+  account in the same folder — or changed before take-over). `forgetBackup` releases the folder grant without deleting
+  any found file.
 - **No empty file named like a backup.** The system save screen creates the document as soon as SAVE is tapped. Up to
   0.10.9 a first save that never finished (app closed during the key derivation, a failed write) left that empty file
   behind, and restoring it said "This is not a MIGA backup". Now a place that never got a complete backup is deleted when

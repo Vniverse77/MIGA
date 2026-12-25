@@ -3,7 +3,7 @@ import { HEADER, MIN_PASSPHRASE, parseHeader } from './backup';
 import type { Counts } from './autobackup';
 import type { BackupContent, Snapshot } from './backup-data';
 import type { FoundBackup } from './platform/types';
-import { MAX_FILE, checkBackupFile } from './restore-file';
+import { checkBackupFile } from './restore-file';
 import { applyTombs, type Tomb } from './sync';
 import type { AutoBackupConfig } from './storage';
 
@@ -111,13 +111,16 @@ export async function replaceAccountBackup(steps: ReplaceSteps): Promise<void> {
 	}
 }
 
+/** Native backup read/write limit (64 MiB), matching MainActivity.maxBackupBytes. */
+export const MAX_FOUND_FILE = 64 * 1024 * 1024;
+
 /**
  * Valid `.miga` backup files found in a folder, newest first.
- * Empty, cut, oversized, and foreign files are dropped using the 67-byte prefix (header + tag).
+ * Empty, cut, oversized (> 64 MiB), and foreign files are dropped using the 67-byte prefix (header + tag).
  */
 export function validFoundBackups<T extends Pick<FoundBackup, 'name' | 'size' | 'mtime' | 'head'>>(files: readonly T[]): T[] {
 	return files
-		.filter((f) => f.name.endsWith('.miga') && f.size > 0 && f.size <= MAX_FILE && checkBackupFile(f.head) === null)
+		.filter((f) => f.name.endsWith('.miga') && f.size > 0 && f.size <= MAX_FOUND_FILE && checkBackupFile(f.head) === null)
 		.sort((a, b) => (b.mtime !== a.mtime ? b.mtime - a.mtime : b.name.localeCompare(a.name)));
 }
 

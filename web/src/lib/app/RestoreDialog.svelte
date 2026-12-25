@@ -67,12 +67,14 @@
 		try {
 			const res = await platform.backupTarget.find(ask);
 			if (!alive) return;
+			// The live dialog received this result, so clear any one-shot pending picker outcome.
+			platform.backupTarget.clearPendingRestore?.();
 			if (res.status === 'wrong_folder') {
 				setError('rs_folder_wrong');
 				return;
 			}
 			if (res.status === 'cancelled') {
-				if (ask) setError('rs_folder_cancel');
+				setError('rs_folder_cancel');
 				return;
 			}
 			if (res.status === 'ok') {
@@ -92,7 +94,7 @@
 			}
 			if (res.status === 'none') {
 				foundList = [];
-				if (ask) setError('rs_folder_none');
+				setError('rs_folder_none');
 			}
 		} finally {
 			if (alive) finding = false;
@@ -157,7 +159,8 @@
 
 	async function restore(): Promise<void> {
 		if (!source || busy) return;
-		if (source.kind !== 'raw' && !pass) return;
+		const submitted = pass;
+		if (source.kind !== 'raw' && !submitted) return;
 		busy = true;
 		error = '';
 		wrong = false;
@@ -166,6 +169,7 @@
 			if (source.kind === 'found') {
 				const chosen = source.file;
 				const bytes = await platform.backupTarget.read(chosen.ref).catch(() => null);
+				if (!alive) return;
 				if (!bytes) {
 					setError('rs_read');
 					return;
@@ -175,40 +179,50 @@
 					setError(problem);
 					return;
 				}
-				const content = await decodeBackup(bytes, pass);
+				const content = await decodeBackup(bytes, submitted);
+				if (!alive) return;
 				const secret = hexToBytesSafe(content.secret);
 				if (!secret) throw new BackupError('format');
 				stage = 'applying';
 				await onrestore({
 					secret,
 					content,
-					file: { bytes, passphrase: pass, place: chosen.writable ? { place: chosen.place, ref: chosen.ref } : undefined }
+					file: { bytes, passphrase: submitted, place: chosen.writable ? { place: chosen.place, ref: chosen.ref } : undefined }
 				});
+				if (!alive) return;
 				source = null;
 			} else if (source.kind === 'file') {
-				const content = await decodeBackup(source.bytes, pass);
+				const fileBytes = source.bytes;
+				const content = await decodeBackup(fileBytes, submitted);
+				if (!alive) return;
 				const secret = hexToBytesSafe(content.secret);
 				if (!secret) throw new BackupError('format');
 				stage = 'applying';
-				await onrestore({ secret, content, file: { bytes: source.bytes, passphrase: pass } });
+				await onrestore({ secret, content, file: { bytes: fileBytes, passphrase: submitted } });
+				if (!alive) return;
 				source = null;
 			} else if (source.kind === 'code') {
-				const secret = await openRecoveryCode(source.text, pass);
+				const secret = await openRecoveryCode(source.text, submitted);
+				if (!alive) return;
 				stage = 'applying';
 				await onrestore({ secret });
+				if (!alive) return;
 			} else {
+				const rawSecret = source.secret;
 				stage = 'applying';
-				await onrestore({ secret: source.secret });
+				await onrestore({ secret: rawSecret });
+				if (!alive) return;
 			}
 			pass = '';
 		} catch (e) {
+			if (!alive) return;
 			if (stage === 'applying') console.error('restore: storing the opened backup failed', e);
 			const problem = restoreProblem(e, stage);
 			wrong = problem === 'rs_wrong';
 			if (wrong && source?.kind === 'found' && foundList.length > 1) showOthers = true;
 			setError(problem);
 		} finally {
-			busy = false;
+			if (alive) busy = false;
 		}
 	}
 
