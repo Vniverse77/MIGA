@@ -619,6 +619,9 @@
 		const entry = drafts[peer] ? $state.snapshot(drafts[peer]) : null;
 		drafts = saveDraftEntry(peer, entry);
 	}
+	function isSendingEmptyComposer(peer: string | null | undefined, text: string, reply: Reply | null | undefined): boolean {
+		return !!peer && previewSendingPeers.has(peer) && !text.trim() && !reply;
+	}
 	function syncDraftsFromStorage(): void {
 		if (!ready || erasing || replacingAccount || !identity) return;
 		if (!hasStoredIdentity(bytesToHex(identity.secret))) {
@@ -632,7 +635,7 @@
 		} else {
 			drafts = fresh;
 		}
-		if (active && !picked && draftDirtyPeer !== active) {
+		if (active && !picked && draftDirtyPeer !== active && !isSendingEmptyComposer(active, draft, replyTo)) {
 			const incoming = fresh[active];
 			draft = incoming?.text ?? '';
 			replyTo = incoming?.reply ? { ...incoming.reply } : null;
@@ -651,9 +654,11 @@
 			const curReply = picked
 				? (picked.peer === active ? (replyTo ? $state.snapshot(replyTo) : null) : (drafts[picked.peer]?.reply ?? null))
 				: (replyTo ? $state.snapshot(replyTo) : null);
-			const prev = drafts[curPeer];
-			curChanged = (prev?.text ?? '') !== curText || JSON.stringify(prev?.reply ?? null) !== JSON.stringify(curReply);
-			if (curChanged) syncCurrentDraftToMap();
+			if (!isSendingEmptyComposer(curPeer, curText, curReply)) {
+				const prev = drafts[curPeer];
+				curChanged = (prev?.text ?? '') !== curText || JSON.stringify(prev?.reply ?? null) !== JSON.stringify(curReply);
+				if (curChanged) syncCurrentDraftToMap();
+			}
 		}
 		if (curPeer && (curChanged || dirty === curPeer)) persistDraftFor(curPeer);
 		if (dirty && dirty !== curPeer) persistDraftFor(dirty);
@@ -672,16 +677,8 @@
 			if (peer) persistDraftFor(peer);
 		}, DRAFT_SAVE_MS);
 	}
-	function clearDraftFor(key: string): void {
+	function clearStoredDraftFor(key: string): void {
 		if (!key) return;
-		if (active === key) {
-			draft = '';
-			replyTo = null;
-		}
-		if (picked?.peer === key) {
-			picked = null;
-			pickedCaption = '';
-		}
 		const next = deleteDraft(drafts, key);
 		const wasDirty = draftDirtyPeer === key;
 		if (wasDirty) {
@@ -693,6 +690,18 @@
 			drafts = next;
 			persistDraftFor(key);
 		}
+	}
+	function clearDraftFor(key: string): void {
+		if (!key) return;
+		if (active === key) {
+			draft = '';
+			replyTo = null;
+		}
+		if (picked?.peer === key) {
+			picked = null;
+			pickedCaption = '';
+		}
+		clearStoredDraftFor(key);
 	}
 	const peerSendEpoch = new Map<string, number>();
 	let globalSendEpoch = 0;
@@ -795,18 +804,22 @@
 			const pPeer = picked.peer;
 			const pCap = pickedCaption;
 			const pReply = pPeer === active ? (replyTo ? $state.snapshot(replyTo) : null) : (drafts[pPeer]?.reply ?? null);
-			const prev = drafts[pPeer];
-			touchedPeer = pPeer;
-			touchedChanged = (prev?.text ?? '') !== pCap || JSON.stringify(prev?.reply ?? null) !== JSON.stringify(pReply);
 			picked = null;
 			pickedCaption = '';
-			if (touchedChanged) drafts = setDraft(drafts, pPeer, pCap, pReply);
+			if (!isSendingEmptyComposer(pPeer, pCap, pReply)) {
+				const prev = drafts[pPeer];
+				touchedPeer = pPeer;
+				touchedChanged = (prev?.text ?? '') !== pCap || JSON.stringify(prev?.reply ?? null) !== JSON.stringify(pReply);
+				if (touchedChanged) drafts = setDraft(drafts, pPeer, pCap, pReply);
+			}
 		} else if (active) {
 			const curReply = replyTo ? $state.snapshot(replyTo) : null;
-			const prev = drafts[active];
-			touchedPeer = active;
-			touchedChanged = (prev?.text ?? '') !== draft || JSON.stringify(prev?.reply ?? null) !== JSON.stringify(curReply);
-			if (touchedChanged) drafts = setDraft(drafts, active, draft, curReply);
+			if (!isSendingEmptyComposer(active, draft, curReply)) {
+				const prev = drafts[active];
+				touchedPeer = active;
+				touchedChanged = (prev?.text ?? '') !== draft || JSON.stringify(prev?.reply ?? null) !== JSON.stringify(curReply);
+				if (touchedChanged) drafts = setDraft(drafts, active, draft, curReply);
+			}
 		}
 		if (touchedPeer && (touchedChanged || dirty === touchedPeer)) persistDraftFor(touchedPeer);
 		if (dirty && dirty !== touchedPeer) persistDraftFor(dirty);
@@ -817,7 +830,7 @@
 		clearDraftPreview();
 		previewTried = '';
 		clearNotice();
-		const incoming = next ? drafts[next] : undefined;
+		const incoming = next && !(previewSendingPeers.has(next) && draftDirtyPeer !== next) ? drafts[next] : undefined;
 		active = next;
 		draft = incoming?.text ?? '';
 		replyTo = incoming?.reply ? { ...incoming.reply } : null;
@@ -827,7 +840,7 @@
 		const text = draft;
 		const rep = replyTo;
 		if (!ready || erasing || !peer) return;
-		if (previewSendingPeers.has(peer) && !text && !rep) return;
+		if (isSendingEmptyComposer(peer, text, rep)) return;
 		untrack(() => {
 			const cur = drafts[peer];
 			const sameText = (cur?.text ?? '') === text;
@@ -840,6 +853,7 @@
 		const p = picked;
 		const cap = pickedCaption;
 		if (!ready || erasing || !p) return;
+		if (isSendingEmptyComposer(p.peer, cap, p.peer === active ? replyTo : (drafts[p.peer]?.reply ?? null))) return;
 		untrack(() => {
 			if ((drafts[p.peer]?.text ?? '') === cap) return;
 			scheduleDraftSave();
@@ -3982,7 +3996,9 @@
 			});
 			persist();
 			stored = true;
-			if ((active !== peer || (!draft.trim() && !replyTo)) && draftDirtyPeer !== peer) clearDraftFor(peer);
+			if ((active !== peer || (!draft.trim() && !replyTo)) && draftDirtyPeer !== peer && !(picked?.peer === peer && pickedCaption.trim())) {
+				clearStoredDraftFor(peer);
+			}
 			// When offline it stays "pending"; pumpRetries and the next connection send it.
 			pumpMessages(peer);
 		} finally {

@@ -186,6 +186,8 @@ Deno.test('Messenger draft guards: restore different account and cross-tab erase
 	const hasCanPersist = src.includes('function canPersistDrafts(');
 	const hasCanKeep = src.includes('function canKeepDraftFor(');
 	const fns = [
+		extractMessengerFn(src, 'isSendingEmptyComposer'),
+		extractMessengerFn(src, 'clearStoredDraftFor'),
 		...(hasCanKeep ? [extractMessengerFn(src, 'canKeepDraftFor')] : []),
 		...(hasCanPersist ? [extractMessengerFn(src, 'canPersistDrafts')] : []),
 		...(hasPersist ? [extractMessengerFn(src, 'persistDraftFor')] : []),
@@ -214,6 +216,7 @@ Deno.test('Messenger draft guards: restore different account and cross-tab erase
 			let active = peerA, draft = 'secret A', replyTo = null, picked = { peer: peerA }, pickedCaption = 'cap A';
 			let editing = null, editText = '', emojiOpen = false, gifOpen = false, previewTried = '';
 			let drafts = loadDrafts(ls);
+			const previewSendingPeers = new Set();
 			let contacts = [{ address: peerA }, { address: peerB }], gc = null, MAX_TEXT = 9999;
 			let blocked = [], uploads = [], uploadData = new Map(), uploadLine = Promise.resolve();
 			const VOICE_MIME = 'audio/ogg';
@@ -296,6 +299,7 @@ Deno.test('Messenger draft guards: restore different account and cross-tab erase
 			const ERASE_DISABLE_MS = 2500;
 			let active = peerA, draft = 'account A private draft', replyTo = null, picked = null, pickedCaption = '';
 			let drafts = loadDrafts(ls);
+			const previewSendingPeers = new Set();
 			const reportStore = { clearPending() {} };
 			const syncPendingReports = () => {};
 			const auto = { engine: { disable: async () => {} } };
@@ -389,7 +393,7 @@ Deno.test('Finding 6: two tabs do not overwrite each other drafts and sync via s
 		ls.clear();
 		ls.setItem('miga.identity', bytesToHex(idA.secret));
 		saveDraftEntry(peerA, { text: 'tab 1 live draft', at: 4000 }, ls);
-		const syncCode = extractMessengerFn(src, 'syncDraftsFromStorage');
+		const syncCode = extractMessengerFn(src, 'isSendingEmptyComposer') + '\n' + extractMessengerFn(src, 'syncDraftsFromStorage');
 		const fn = new Function(
 			'deps',
 			`
@@ -397,6 +401,7 @@ Deno.test('Finding 6: two tabs do not overwrite each other drafts and sync via s
 			let ready = true, erasing = false, replacingAccount = false;
 			let identity = idA;
 			let drafts = {};
+			const previewSendingPeers = new Set();
 			let active = peerA, draft = '', replyTo = null, picked = null;
 			let draftDirtyPeer = null;
 			${syncCode}
@@ -441,6 +446,8 @@ Deno.test('Findings 11 & 12: failed text is preserved (read-only group, editing,
 		ls.setItem('miga.identity', bytesToHex(idA.secret));
 		const hasCanKeep = src.includes('function canKeepDraftFor(');
 		const fns = [
+			extractMessengerFn(src, 'isSendingEmptyComposer'),
+			extractMessengerFn(src, 'clearStoredDraftFor'),
 			...(hasCanKeep ? [extractMessengerFn(src, 'canKeepDraftFor')] : []),
 			extractMessengerFn(src, 'canPersistDrafts'),
 			extractMessengerFn(src, 'persistDraftFor'),
@@ -565,6 +572,7 @@ Deno.test('Recheck A: applyRestored keeps drafts and resets replacingAccount on 
 	const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
 
 	const fns = [
+		extractMessengerFn(src, 'isSendingEmptyComposer'),
 		extractMessengerFn(src, 'canPersistDrafts'),
 		extractMessengerFn(src, 'persistDraftFor'),
 		extractMessengerFn(src, 'syncCurrentDraftToMap'),
@@ -586,6 +594,7 @@ Deno.test('Recheck A: applyRestored keeps drafts and resets replacingAccount on 
 			let draftSaveTimer, draftDirtyPeer = null;
 			let active = peerA, draft = 'keep my old draft', replyTo = null, picked = null, pickedCaption = '';
 			let drafts = loadDrafts(ls);
+			const previewSendingPeers = new Set();
 			const ERASE_DISABLE_MS = 2500, ERASE_FAIL_RELOAD_MS = 20;
 			const reportStore = { clearPending() {} }, syncPendingReports = () => {};
 			const auto = { engine: { disable: async () => {}, restored: async () => {} } };
@@ -652,6 +661,7 @@ Deno.test('Recheck A: applyRestored keeps drafts and resets replacingAccount on 
 			let draftSaveTimer, draftDirtyPeer = null;
 			let active = peerA, draft = 'account A private draft', replyTo = null, picked = null, pickedCaption = '';
 			let drafts = loadDrafts(ls);
+			const previewSendingPeers = new Set();
 			const ERASE_DISABLE_MS = 2500, ERASE_FAIL_RELOAD_MS = 20;
 			const reportStore = { clearPending() {} }, syncPendingReports = () => {};
 			const auto = { engine: { disable: async () => {}, restored: async () => {} } };
@@ -706,6 +716,120 @@ Deno.test('Recheck A: applyRestored keeps drafts and resets replacingAccount on 
 		assertEquals(resAfter.notices.length, 1);
 		assertEquals(resAfter.reloaded, 1);
 		assertEquals(resAfter.storedDrafts, null);
+	} finally {
+		Object.defineProperty(globalThis, 'localStorage', { value: origLocal, configurable: true, writable: true });
+	}
+});
+
+Deno.test('Recheck B: preview upload keeps stored draft on flush/switchChat, ignores cross-tab restore into empty composer, and keeps picked photo open', async () => {
+	const src = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const { loadDrafts, saveDrafts, saveDraftEntry, setDraft, deleteDraft, DRAFTS_KEY } = await import('./drafts.ts');
+	const storageMod = await import('./storage.ts');
+	const idA = newIdentity();
+	const peerA = 'a'.repeat(64);
+	const peerB = 'b'.repeat(64);
+	const ls = makeStorage();
+	const origLocal = globalThis.localStorage;
+	Object.defineProperty(globalThis, 'localStorage', { value: ls, configurable: true, writable: true });
+	const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+
+	const maybe = (name: string) => (src.includes(`function ${name}(`) ? [extractMessengerFn(src, name)] : []);
+	const fns = [
+		...maybe('isSendingEmptyComposer'),
+		...maybe('clearStoredDraftFor'),
+		extractMessengerFn(src, 'canKeepDraftFor'),
+		extractMessengerFn(src, 'canPersistDrafts'),
+		extractMessengerFn(src, 'persistDraftFor'),
+		extractMessengerFn(src, 'syncCurrentDraftToMap'),
+		extractMessengerFn(src, 'syncDraftsFromStorage'),
+		extractMessengerFn(src, 'flushDraftsNow'),
+		extractMessengerFn(src, 'clearDraftFor'),
+		extractMessengerFn(src, 'restoreFailedDraft'),
+		extractMessengerFn(src, 'switchChat'),
+		extractMessengerFn(src, 'sendMessage')
+	].join('\n');
+
+	async function runScenario(duringPreview: string) {
+		ls.clear();
+		ls.setItem('miga.identity', bytesToHex(idA.secret));
+		saveDrafts(setDraft({}, peerA, 'hello https://example.com', null, 1000), ls);
+		return await new AsyncFn(
+			'deps',
+			`
+			const { loadDrafts, saveDraftEntry, setDraft, deleteDraft, hasStoredIdentity, bytesToHex, idA, peerA, peerB, MAX_TEXT, DRAFTS_KEY, ls } = deps;
+			let ready = true, erasing = false, replacingAccount = false, identity = idA;
+			let contacts = [{ address: peerA }, { address: peerB }], blocked = [], gc = null;
+			const canDeliverTo = () => true;
+			let active = peerA, draft = 'hello https://example.com', replyTo = null, picked = null, pickedCaption = '';
+			let editing = null, editText = '', emojiOpen = false, gifOpen = false, previewTried = '';
+			let drafts = loadDrafts(ls), draftSaveTimer, draftDirtyPeer = null;
+			const $state = { snapshot: (x) => x };
+			let activeGroup = null, draftPreview = null, chats = {};
+			const previewSendingPeers = new Set(), pendingMediaBlobs = new Set();
+			const groupSend = () => {}, saveEdit = () => {}, textFits = () => true, showNotice = () => {}, t = (k) => k;
+			const sendEpochOf = () => 0, clearDraftPreview = () => {}, clearNotice = () => {}, liveUpdate = () => {};
+			const deleteRemote = async () => {}, saveMedia = async () => {}, randomId = () => 'm1', persist = () => {}, pumpMessages = () => {};
+			let snapshot = null;
+			const previewFor = async () => {
+				${duringPreview}
+				return undefined;
+			};
+			${fns}
+			await sendMessage({ preventDefault() {} });
+			return { snapshot, draftAfter: draft, pickedAfter: !!picked, storedAfter: loadDrafts(ls) };
+		`
+		)({
+			loadDrafts,
+			saveDraftEntry,
+			setDraft,
+			deleteDraft,
+			hasStoredIdentity: storageMod.hasStoredIdentity,
+			bytesToHex,
+			idA,
+			peerA,
+			peerB,
+			MAX_TEXT,
+			DRAFTS_KEY,
+			ls
+		});
+	}
+
+	try {
+		// B1: flushDraftsNow() mid-preview must NOT wipe stored draft on disk.
+		const b1 = await runScenario(`
+			flushDraftsNow();
+			snapshot = loadDrafts(ls)[peerA]?.text ?? null;
+		`);
+		assertEquals(b1.snapshot, 'hello https://example.com', 'flushDraftsNow during preview upload must keep stored draft');
+		assertEquals(b1.storedAfter[peerA], undefined);
+
+		// B2: switchChat(peerB) mid-preview must NOT wipe peerA stored draft on disk.
+		const b2 = await runScenario(`
+			switchChat(peerB);
+			snapshot = loadDrafts(ls)[peerA]?.text ?? null;
+		`);
+		assertEquals(b2.snapshot, 'hello https://example.com', 'switchChat during preview upload must keep stored draft');
+		assertEquals(b2.storedAfter[peerA], undefined);
+
+		// B3: another tab writes peerB -> storage event runs syncDraftsFromStorage() mid-preview -> must NOT put sent text back in composer.
+		const b3 = await runScenario(`
+			saveDraftEntry(peerB, { text: 'other tab draft', at: 2000 }, ls);
+			syncDraftsFromStorage();
+			snapshot = draft;
+		`);
+		assertEquals(b3.snapshot, '', 'syncDraftsFromStorage mid-preview must not put sent text back into empty composer');
+		assertEquals(b3.draftAfter, '', 'composer must stay empty after send finishes');
+		assertEquals(b3.storedAfter[peerB]?.text, 'other tab draft');
+
+		// B4: user picks a photo mid-preview -> persisting the text message must NOT close picked.
+		const b4 = await runScenario(`
+			picked = { peer: peerA, files: [{}] };
+			pickedCaption = '';
+			snapshot = !!picked;
+		`);
+		assertEquals(b4.snapshot, true);
+		assertEquals(b4.pickedAfter, true, 'persisting text message must not close a photo picked during preview upload');
+		assertEquals(b4.storedAfter[peerA], undefined, 'stored draft of sent text must still be cleared');
 	} finally {
 		Object.defineProperty(globalThis, 'localStorage', { value: origLocal, configurable: true, writable: true });
 	}
