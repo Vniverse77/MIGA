@@ -14,6 +14,9 @@ import {
 	persistWait,
 	readLockState,
 	shouldLockAfterHide,
+	hideStamp,
+	keepHideStamp,
+	backgroundWake,
 	storageStore,
 	tryCode,
 	viewOf,
@@ -111,10 +114,7 @@ function writeIndependentMark(on: boolean): void {
 }
 
 function delayStamp(): HideStamp {
-	const wall = Date.now();
-	const native = platform.lockElapsed?.();
-	if (typeof native === 'number' && Number.isFinite(native)) return { delay: native, wall };
-	return { delay: Math.max(mono.now(), wall), wall };
+	return hideStamp(mono.now(), Date.now(), platform.lockElapsed?.());
 }
 
 function waitNow(): number {
@@ -406,7 +406,8 @@ export function createLockRuntime() {
 		persistRemain();
 		reread();
 		if (!lockOn() || !unlocked) return;
-		hiddenAt = delayStamp();
+		if (hiddenAt) return;
+		hiddenAt = keepHideStamp(hiddenAt, delayStamp());
 		const delay = record && record !== 'damaged' ? record.delay : 0;
 		if (delay === 0) {
 			unlocked = false;
@@ -480,7 +481,9 @@ export function createLockRuntime() {
 		}
 		const vis = () => {
 			if (document.visibilityState === 'hidden') onHide();
-			else onShow();
+			else if (backgroundWake(document.visibilityState, !!(window as unknown as { __migaBackground?: boolean }).__migaBackground)) {
+				// Still in the background: keep the leave stamp.
+			} else onShow();
 		};
 		const hide = () => onHide();
 		document.addEventListener('visibilitychange', vis);

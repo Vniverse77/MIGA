@@ -50,7 +50,7 @@ The code is at least 6 digits, or a longer text (at least 7 characters). It is t
 
 ## Clock
 
-The leave-delay uses `SystemClock.elapsedRealtime()` on Android, which keeps running while the phone sleeps. On web and desktop it uses the larger of the monotonic clock and the wall clock, and locks if the wall clock went backwards. The wrong-code wait uses only the monotonic clock (elapsedRealtime on Android), so a clock change cannot shorten it. After a process restart the app locks at start.
+The leave-delay uses `SystemClock.elapsedRealtime()` on Android, which keeps running while the phone sleeps. On web and desktop it measures the monotonic clock and the wall clock separately, locks when either elapsed time reaches the delay, and locks if the wall clock went backwards. A second hide does not restart the delay. A synthetic visible event while Android is still in the background does not count as a return. The wrong-code wait uses only the monotonic clock (elapsedRealtime on Android), so a clock change cannot shorten it. After a process restart the app locks at start.
 
 ## Forgotten code
 
