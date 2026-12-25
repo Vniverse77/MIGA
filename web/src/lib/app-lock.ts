@@ -507,6 +507,19 @@ export function lockWritesAreHalted(): boolean {
 	return lockWritesHalted;
 }
 
+export type EraseSignal = {
+	haltWrites: boolean;
+	unlock: boolean;
+	reload: boolean;
+};
+
+/** An erase never unlocks. Other tabs halt writes on "erase" and reload on "erased". */
+export function eraseSignal(message: unknown): EraseSignal {
+	if (message === 'erase') return { haltWrites: true, unlock: false, reload: false };
+	if (message === 'erased') return { haltWrites: true, unlock: false, reload: true };
+	return { haltWrites: false, unlock: false, reload: false };
+}
+
 export type LockScreenMode = 'unlock' | 'forgot' | 'renew' | 'erase1' | 'erase2';
 
 /**

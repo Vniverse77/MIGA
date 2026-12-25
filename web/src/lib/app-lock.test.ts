@@ -21,6 +21,7 @@ import {
 	sameLock,
 	decideLockRead,
 	lockWriteAllowed,
+	eraseSignal,
 	nextEnableRound,
 	nextLockScreenMode,
 	shouldLockAfterHide,
@@ -833,6 +834,35 @@ Deno.test('lock screen and settings use the app look, a marked delay, and a name
 	assert(screen.includes('data-lock-erase'));
 	assert(settings.includes('data-lock-change'));
 	assert(settings.includes('data-lock-settings'));
+});
+
+Deno.test('an erase signal never unlocks a held page', () => {
+	const start = eraseSignal('erase');
+	assertEquals(start.haltWrites, true);
+	assertEquals(start.unlock, false);
+	assertEquals(start.reload, false);
+	const done = eraseSignal('erased');
+	assertEquals(done.haltWrites, true);
+	assertEquals(done.unlock, false);
+	assertEquals(done.reload, true);
+	assertEquals(eraseSignal('mark').unlock, false);
+	assertEquals(eraseSignal('mark').reload, false);
+});
+
+Deno.test('erase leaves a held lock runtime held until the page reloads', async () => {
+	const runtime = await Deno.readTextFile(new URL('./app/lock.svelte.ts', import.meta.url));
+	const storage = await Deno.readTextFile(new URL('./storage.ts', import.meta.url));
+	const channel = runtime.split('channel.onmessage')[1]?.split('} catch')[0] ?? '';
+	assert(channel.includes('eraseSignal'));
+	assertEquals(channel.includes('unlocked = true'), false);
+	assertEquals(channel.includes('record = null'), false);
+	const refresh = runtime.split('async function refreshMark')[1]?.split('function storedSnap')[0] ?? '';
+	const halted = refresh.split('lockWritesAreHalted')[1]?.split('let local')[0] ?? '';
+	assert(halted.includes('return'));
+	assertEquals(halted.includes('unlocked = true'), false);
+	assertEquals(halted.includes('record = null'), false);
+	assert(storage.includes("postMessage('erased')"));
+	assert(runtime.includes("e.key === 'miga.identity'"));
 });
 
 Deno.test('eraseAll removes the lock key', async () => {
