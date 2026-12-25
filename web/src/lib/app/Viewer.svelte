@@ -194,6 +194,7 @@
 			const stored: Blob | null = await loadMedia(item.blob).catch(() => null);
 			const blob: Blob = stored ?? (await fetch(u).then((r) => r.blob()));
 			const bytes = new Uint8Array(await blob.arrayBuffer());
+			if (gone) return;
 			const name = `miga-${isVideo(item) ? 'video' : 'photo'}.${extFor(item.mime)}`;
 			const result = await platform.saveFile(name, bytes, item.mime);
 			if (!gone && result === 'saved') showSaveStatus(t('att_saved'), false);

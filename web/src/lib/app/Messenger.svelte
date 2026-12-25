@@ -469,7 +469,13 @@
 	$effect.pre(() => {
 		const held = appLock.held;
 		const on = appLock.on;
-		if (held && !lockHeldPrev) dismissConfirm();
+		if (held && !lockHeldPrev) {
+			dismissConfirm();
+			untrack(() => {
+				flushDraftsNow();
+				liveUpdate(null, '');
+			});
+		}
 		if (on && !lockOnPrev) {
 			for (const c of contacts) platform.notifier.close('chat-' + c.address);
 			if (gc) for (const g of gc.records) platform.notifier.close('chat-' + g.state.id);
@@ -624,17 +630,17 @@
 	function flushDraftsNow(): void {
 		clearTimeout(draftSaveTimer);
 		draftSaveTimer = undefined;
-		if (!ready || erasing) return;
+		if (!ready || erasing || !loadIdentity()) return;
 		syncCurrentDraftToMap();
 		saveDrafts($state.snapshot(drafts));
 	}
 	function scheduleDraftSave(): void {
-		if (!ready || erasing) return;
+		if (!ready || erasing || !loadIdentity()) return;
 		syncCurrentDraftToMap();
 		clearTimeout(draftSaveTimer);
 		draftSaveTimer = setTimeout(() => {
 			draftSaveTimer = undefined;
-			if (!erasing) saveDrafts($state.snapshot(drafts));
+			if (!erasing && loadIdentity()) saveDrafts($state.snapshot(drafts));
 		}, DRAFT_SAVE_MS);
 	}
 	function clearDraftFor(key: string): void {
@@ -1646,18 +1652,22 @@
 			onMediaGone: (blobs, full) => scheduleMediaGc(blobs, full)
 		});
 		void gc.ready.then(() => {
-			if (!pendingSession) return;
-			const saved = pendingSession;
-			pendingSession = null;
-			if (active) return;
-			const target = resolveSessionTarget(
-				saved,
-				chatContacts.map((c) => c.address),
-				(gc?.chats ?? []).map((g) => g.state.id)
-			);
-			if (target) {
-				switchChat(target.active);
-			}
+			const finishPending = () => {
+				if (!pendingSession) return;
+				const saved = pendingSession;
+				pendingSession = null;
+				if (active) return;
+				const target = resolveSessionTarget(
+					saved,
+					chatContacts.map((c) => c.address),
+					(gc?.chats ?? []).map((g) => g.state.id)
+				);
+				if (target) {
+					switchChat(target.active);
+				}
+			};
+			if (appLock.held) appLock.gate(finishPending);
+			else finishPending();
 		});
 		const handleWakeTag = (tag: string) => {
 			if (appLock.held) {
