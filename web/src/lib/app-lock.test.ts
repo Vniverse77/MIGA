@@ -591,9 +591,23 @@ Deno.test('Android recents hide lock content before gesture overview, including 
 	const resume = main.split('override fun onResume')[1]?.split('override fun')[0] ?? '';
 	assertEquals(resume.includes('hidePrivacyCover'), false);
 	const focusBack = main.split('override fun onWindowFocusChanged')[1]?.split('override fun')[0] ?? '';
-	assertEquals(focusBack.includes('hidePrivacyCover'), false);
+	assert(focusBack.includes('hidePrivacyCover'));
+	assert(focusBack.includes('awaitingResume'));
+	assert(main.includes('awaitingResume'));
 	const decided = main.split('fun setLockScreen')[1]?.split('fun ')[0] ?? '';
 	assert(decided.includes('hidePrivacyCover'));
+});
+
+Deno.test('pure focus return hides the privacy cover without waiting for resume', async () => {
+	const main = await Deno.readTextFile(new URL('../../../desktop/android-patch/MainActivity.kt', import.meta.url));
+	const focus = main.split('override fun onWindowFocusChanged')[1]?.split('override fun')[0] ?? '';
+	assert(focus.includes('hasFocus'));
+	assert(focus.includes('front'));
+	assert(focus.includes('hidePrivacyCover'));
+	const pause = main.split('override fun onPause')[1]?.split('override fun')[0] ?? '';
+	assert(pause.includes('awaitingResume = true'));
+	const resume = main.split('override fun onResume')[1]?.split('override fun')[0] ?? '';
+	assert(resume.includes('awaitingResume = true') || resume.includes('showPrivacyCover'));
 });
 
 Deno.test('lock screens keep controls inside a narrow large-text viewport', async () => {
