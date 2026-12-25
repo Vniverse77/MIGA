@@ -2842,10 +2842,10 @@
 				away.reset();
 				positioned = true;
 				stopOpenPin = holdOpening(el, valid, updateReading);
-			} else if (changed) {
-				const follow = away.follow();
-				if (!follow || !farFromBottom) cancelOpenPin();
-				if (follow && !farFromBottom) el.scrollTop = el.scrollHeight;
+			} else if (changed && !farFromBottom) {
+				// Only a view at the end follows; a reader further up keeps the place, also when away.
+				cancelOpenPin();
+				if (away.follow()) el.scrollTop = el.scrollHeight;
 			}
 			void tick().then(() => { if (valid()) updateReading(); });
 		});
