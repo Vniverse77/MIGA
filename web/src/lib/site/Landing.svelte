@@ -437,6 +437,12 @@
 						</details>
 					{/each}
 				</div>
+				{#if lang === 'tr'}
+					<p class="reads" data-reveal>
+						<a href="/tr/yazilar/miga-nedir/">MIGA nedir, neyi korur, neyi korumaz?</a>
+						<a href="/tr/yazilar/numarasiz-mesajlasma/">Telefon numarası olmadan mesajlaşma nasıl çalışır?</a>
+					</p>
+				{/if}
 			</div>
 		</section>
 
@@ -457,6 +463,10 @@
 		<div class="wrap foot">
 			<p class="warning">{tt('warning')}</p>
 			<nav aria-label="Footer">
+				{#if lang === 'tr'}
+					<a href="/tr/yazilar/miga-nedir/">MIGA nedir?</a>
+					<a href="/tr/yazilar/numarasiz-mesajlasma/">Numarasız mesajlaşma</a>
+				{/if}
 				<a href="/privacy/">{tt('legal_privacy')}</a>
 				<a href="/terms/">{tt('legal_terms')}</a>
 				<a href="/kvkk/">{tt('legal_kvkk')}</a>
@@ -1132,6 +1142,14 @@
 		display: grid;
 		gap: 0.6rem;
 		margin-top: 1.5rem;
+	}
+	.reads {
+		display: grid;
+		gap: 0.45rem;
+		margin: 1.4rem 0 0;
+	}
+	.reads a {
+		color: var(--link);
 	}
 	details {
 		border: 1px solid var(--line);
