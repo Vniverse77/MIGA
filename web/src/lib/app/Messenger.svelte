@@ -32,6 +32,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { formatAttLabel } from '../att-label';
 	import { orderChatRows, wireContact } from '../chat-order';
 	import { cleanSession, hasAnyChat, isGid, resolveSessionTarget, stepChatKey, type RestoredSession } from '../chat-nav';
+	import { DRAFTS_KEY, DRAFT_SAVE_MS, deleteDraft, draftPreview as formatDraftPreview, loadDrafts, migrateSessionDraft, saveDrafts, setDraft, type DraftMap } from '../drafts';
 	import PhotoCrop from './PhotoCrop.svelte';
 	import { avatarUrl, groupAvatarUrl } from '../avatar';
 	import { GroupsController } from './groups.svelte';
@@ -558,18 +559,144 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		view = view === 'settings' ? 'chat' : 'settings';
 	}
 	let ready = $state(false);
+	let drafts = $state<DraftMap>({});
 	let draft = $state('');
+	/** Text being edited for an existing message; kept separate from `draft` so editing never overwrites or creates a draft. */
+	let editText = $state('');
+	/** Caption inside PhotoPreview, tied to `picked.peer`. */
+	let pickedCaption = $state('');
+	let draftSaveTimer: ReturnType<typeof setTimeout> | undefined;
 	/** Link previews (apps only): this device fetches the page of the first link in the draft; off = never. */
 	let linkPreviews = $state(true);
-	type DraftPreview = { url: string; preview: Preview; prepared: Prepared | null; src: string };
+	type DraftPreview = { peer: string; url: string; preview: Preview; prepared: Prepared | null; src: string };
 	let draftPreview = $state<DraftPreview | null>(null);
 	let previewTried = '';
-	let previewSending = false;
+	const previewSendingPeers = new Set<string>();
 	const PREVIEW_WAIT_MS = 1200;
 	function clearDraftPreview(): void {
 		if (draftPreview?.src) URL.revokeObjectURL(draftPreview.src);
 		draftPreview = null;
 	}
+	function syncCurrentDraftToMap(now = Date.now()): void {
+		if (erasing) return;
+		if (picked) {
+			const reply = picked.peer === active ? (replyTo ? $state.snapshot(replyTo) : null) : (drafts[picked.peer]?.reply ?? null);
+			drafts = setDraft(drafts, picked.peer, pickedCaption, reply, now);
+			return;
+		}
+		if (!active) return;
+		drafts = setDraft(drafts, active, draft, replyTo ? $state.snapshot(replyTo) : null, now);
+	}
+	function flushDraftsNow(): void {
+		clearTimeout(draftSaveTimer);
+		draftSaveTimer = undefined;
+		if (!ready || erasing) return;
+		syncCurrentDraftToMap();
+		saveDrafts($state.snapshot(drafts));
+	}
+	function scheduleDraftSave(): void {
+		if (!ready || erasing) return;
+		syncCurrentDraftToMap();
+		clearTimeout(draftSaveTimer);
+		draftSaveTimer = setTimeout(() => {
+			draftSaveTimer = undefined;
+			if (!erasing) saveDrafts($state.snapshot(drafts));
+		}, DRAFT_SAVE_MS);
+	}
+	function clearDraftFor(key: string): void {
+		if (!key) return;
+		if (active === key) {
+			draft = '';
+			replyTo = null;
+		}
+		if (picked?.peer === key) {
+			picked = null;
+			pickedCaption = '';
+		}
+		const next = deleteDraft(drafts, key);
+		if (next !== drafts) {
+			drafts = next;
+			clearTimeout(draftSaveTimer);
+			draftSaveTimer = undefined;
+			if (!erasing) saveDrafts($state.snapshot(drafts));
+		}
+	}
+	function restoreFailedDraft(peer: string, text: string, reply?: Reply): void {
+		if (erasing || (!text.trim() && !reply)) return;
+		if (active === peer && !editing && !draft.trim() && !replyTo) {
+			draft = text;
+			replyTo = reply ? { ...reply } : null;
+			drafts = setDraft(drafts, peer, draft, replyTo);
+			saveDrafts($state.snapshot(drafts));
+		} else if (active !== peer && !drafts[peer]?.text.trim() && !drafts[peer]?.reply) {
+			drafts = setDraft(drafts, peer, text, reply ?? null);
+			saveDrafts($state.snapshot(drafts));
+		}
+	}
+	function cancelPicked(): void {
+		if (!picked) return;
+		const peer = picked.peer;
+		const cap = pickedCaption;
+		picked = null;
+		pickedCaption = '';
+		if (active === peer) {
+			draft = cap;
+			drafts = setDraft(drafts, peer, draft, replyTo ? $state.snapshot(replyTo) : null);
+		} else {
+			drafts = setDraft(drafts, peer, cap, drafts[peer]?.reply ?? null);
+		}
+		if (!erasing) saveDrafts($state.snapshot(drafts));
+	}
+	/** The one place that changes `active`, swapping `draft`, `replyTo` and `editing` together so no effect sees a mixed pair. */
+	function switchChat(next: string | null): void {
+		if (next === active) return;
+		liveUpdate(null, '');
+		if (picked) {
+			const pPeer = picked.peer;
+			const pCap = pickedCaption;
+			const pReply = pPeer === active ? (replyTo ? $state.snapshot(replyTo) : null) : (drafts[pPeer]?.reply ?? null);
+			picked = null;
+			pickedCaption = '';
+			drafts = setDraft(drafts, pPeer, pCap, pReply);
+		} else if (active) {
+			drafts = setDraft(drafts, active, draft, replyTo ? $state.snapshot(replyTo) : null);
+		}
+		clearTimeout(draftSaveTimer);
+		draftSaveTimer = undefined;
+		if (ready && !erasing) saveDrafts($state.snapshot(drafts));
+		editing = null;
+		editText = '';
+		emojiOpen = false;
+		gifOpen = false;
+		clearDraftPreview();
+		previewTried = '';
+		const incoming = next ? drafts[next] : undefined;
+		active = next;
+		draft = incoming?.text ?? '';
+		replyTo = incoming?.reply ? { ...incoming.reply } : null;
+	}
+	$effect(() => {
+		const peer = active;
+		const text = draft;
+		const rep = replyTo;
+		if (!ready || erasing || !peer) return;
+		untrack(() => {
+			const cur = drafts[peer];
+			const sameText = (cur?.text ?? '') === text;
+			const sameReply = JSON.stringify(cur?.reply ?? null) === JSON.stringify(rep ?? null);
+			if (sameText && sameReply) return;
+			scheduleDraftSave();
+		});
+	});
+	$effect(() => {
+		const p = picked;
+		const cap = pickedCaption;
+		if (!ready || erasing || !p) return;
+		untrack(() => {
+			if ((drafts[p.peer]?.text ?? '') === cap) return;
+			scheduleDraftSave();
+		});
+	});
 	$effect(() => {
 		const text = draft;
 		const peer = active;
@@ -579,17 +706,18 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			if (!link) {
 				previewTried = '';
 				if (draftPreview) clearDraftPreview();
-			} else if (draftPreview && draftPreview.url !== link) clearDraftPreview();
+			} else if (draftPreview && (draftPreview.url !== link || draftPreview.peer !== peer)) clearDraftPreview();
 		});
-		if (!link || untrack(() => draftPreview?.url === link || previewTried === link)) return;
+		if (!link || !peer || untrack(() => (draftPreview?.url === link && draftPreview.peer === peer) || previewTried === link)) return;
 		// Wait for a pause in typing, so half-typed addresses are not fetched.
 		const timer = setTimeout(async () => {
 			previewTried = link;
 			const got: Fetched | null = await fetchLinkPreview(link);
-			if (!got || firstLink(draft) !== link || active !== peer || !linkPreviews || lowData.on) return;
+			if (!got || firstLink(draft) !== link || active !== peer || editing || !linkPreviews || lowData.on) return;
 			clearDraftPreview();
 			const { meta, image } = got;
 			draftPreview = {
+				peer,
 				url: link,
 				preview: { url: link, title: meta.title, desc: meta.desc, site: meta.site },
 				prepared: image,
@@ -624,7 +752,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (sheetOpen()) return dismissSheet(), true;
 		if (protectOpen) return true;
 		if (viewer) return (viewer = null), true;
-		if (picked) return (picked = null), true;
+		if (picked) return cancelPicked(), true;
 		if (chatSheet) return (chatSheet = null), true;
 		if (msgMenu || gMenu || newMenu || ctx || menuOpen) {
 			msgMenu = null;
@@ -648,7 +776,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			return true;
 		}
 		if (active) {
-			active = null;
+			switchChat(null);
 			return true;
 		}
 		return false;
@@ -666,7 +794,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let pendingSession: RestoredSession | null = null;
 	$effect(() => {
 		if (!platform.appHistory || !ready || erasing || pendingSession) return;
-		const snapshot = JSON.stringify({ active, draft: active ? draft : '' });
+		const snapshot = JSON.stringify({ active });
 		try {
 			localStorage.setItem(SESSION_KEY, snapshot);
 		} catch {
@@ -684,8 +812,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				(gc?.chats ?? []).map((g) => g.state.id)
 			);
 			if (target) {
-				active = target.active;
-				draft = target.draft;
+				switchChat(target.active);
 			} else if (isGid(saved.active)) {
 				pendingSession = saved;
 			}
@@ -747,7 +874,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** Picked, pasted or dropped files on the preview screen: nothing is sent or uploaded before its Send. */
 	let picked = $state.raw<{ peer: string; files: File[] } | null>(null);
 	$effect(() => {
-		if (picked && picked.peer !== active) picked = null;
+		if (picked && picked.peer !== active) cancelPicked();
 	});
 
 	// Navigation layers: sheet/picker/menu (1) > settings or other sub screen (1) > open chat (1) > list. One count drives the
@@ -1247,7 +1374,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 	function clearTheWay(): void {
 		viewer = null;
-		picked = null; // the caption stays in the text box
+		cancelPicked(); // the caption stays in that chat's draft
 		scanning = null;
 		menuOpen = false;
 	}
@@ -1284,6 +1411,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			muted = data.muted;
 			tombs = data.tombs;
 			hx = data.hx;
+			drafts = migrateSessionDraft(loadDrafts());
 			restoreSession();
 			notifyMode = loadNotifyMode();
 			bannerDismissed = loadNotifyBannerDismissed();
@@ -1295,12 +1423,15 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const onVisible = () => {
 			visible = pageShown();
 			if (visible) void refreshPermission();
+			if (document.visibilityState === 'hidden') flushDraftsNow();
 		};
+		const onPause = () => flushDraftsNow();
 		const onWindowFocus = () => {
 			if (pageShown()) void refreshPermission();
 		};
 		onVisible();
 		document.addEventListener('visibilitychange', onVisible);
+		window.addEventListener('miga-pause', onPause);
 		window.addEventListener('focus', onWindowFocus);
 		const onReports = (event: StorageEvent) => {
 			if (!event.key || event.key === 'miga.report-pending') {
@@ -1309,16 +1440,21 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			}
 		};
 		window.addEventListener('storage', onReports);
-		// Do not lose batched acks when the tab goes away.
-		const onHide = () => flushAcks();
+		// Do not lose batched acks or unsent drafts when the tab goes away.
+		const onHide = () => {
+			flushDraftsNow();
+			flushAcks();
+		};
 		window.addEventListener('pagehide', onHide);
 		return () => {
 			document.title = baseTitle;
 			platform.appLinks?.onArrive(null);
 			document.removeEventListener('visibilitychange', onVisible);
+			window.removeEventListener('miga-pause', onPause);
 			window.removeEventListener('focus', onWindowFocus);
 			window.removeEventListener('storage', onReports);
 			window.removeEventListener('pagehide', onHide);
+			clearTimeout(draftSaveTimer);
 			clearTimeout(ackTimer);
 			closed = true;
 			relay?.close();
@@ -1337,7 +1473,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	const REOPEN_MS = 30_000;
 	let reopenTimer: ReturnType<typeof setInterval> | undefined;
 	async function reopen(): Promise<void> {
-		if (!restoreOpen && !backupOpen && !auto.engine.busy && !draft && !uploadData.size && (await storeReadable())) location.reload();
+		if (!restoreOpen && !backupOpen && !auto.engine.busy && !draft && !editing && !uploadData.size && (await storeReadable())) location.reload();
 	}
 
 	function begin(): void {
@@ -1392,8 +1528,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				(gc?.chats ?? []).map((g) => g.state.id)
 			);
 			if (target) {
-				active = target.active;
-				draft = target.draft;
+				switchChat(target.active);
 			}
 		});
 		const handleWakeTag = (tag: string) => {
@@ -2083,8 +2218,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			}
 		}
 		const result = applyTombs(added, chats, contacts);
-		for (const t of added) if (t.s !== 'm') clearUnread(t.c);
-		if (active && result.goneContacts.includes(active)) active = null;
+		for (const t of added) if (t.s !== 'm') { clearUnread(t.c); clearDraftFor(t.c); }
+		if (active && result.goneContacts.includes(active)) switchChat(null);
 		persist(beforeBlobs);
 	}
 
@@ -2173,6 +2308,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		try {
 			localStorage.removeItem('miga.watchToken');
 			localStorage.removeItem(SESSION_KEY);
+			localStorage.removeItem(DRAFTS_KEY);
 		} catch {}
 		// Give the goodbye a moment to leave before the keys are gone.
 		setTimeout(() => void eraseAll().then(() => location.reload()), 400);
@@ -3274,18 +3410,17 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		message = captionOf(chatView.albums, message);
 		msgMenu = null;
 		if (!active || !message.mine || message.state !== 'sent' || isVoice(message.att)) return;
-		replyTo = null;
 		emojiOpen = false;
 		gifOpen = false;
 		editing = { peer: active, id: message.id, text: message.text };
-		draft = message.text;
+		editText = message.text;
 		tick().then(() => composerInput?.focus());
 	}
 
 	function cancelEdit(): void {
 		if (!editing) return;
 		editing = null;
-		draft = '';
+		editText = '';
 	}
 
 	function saveEdit(text: string): void {
@@ -3315,7 +3450,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (applyEdit(chats[edit.peer], { id: edit.id, mine: true, text, ts })) persist();
 		syncAll({ k: 'edit', peer: edit.peer, id: edit.id, mine: true, text, ts });
 		editing = null;
-		draft = '';
+		editText = '';
 	}
 
 	/** Opens the one panel on the given tab (loads its code on first use). */
@@ -3352,11 +3487,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** Backspace key of the panel: removes the character (or emoji) before the caret of the composer. */
 	function pickerBackspace(): void {
 		const input = composerInput;
-		const to = input?.selectionEnd ?? draft.length;
+		const cur = editing ? editText : draft;
+		const to = input?.selectionEnd ?? cur.length;
 		const from = input?.selectionStart ?? to;
 		if (!to && from === to) return;
-		const cut = from === to ? [...draft.slice(0, to)].slice(0, -1).join('').length : from;
-		draft = draft.slice(0, cut) + draft.slice(to);
+		const cut = from === to ? [...cur.slice(0, to)].slice(0, -1).join('').length : from;
+		const next = cur.slice(0, cut) + cur.slice(to);
+		if (editing) editText = next;
+		else draft = next;
 		tick().then(() => input?.setSelectionRange(cut, cut));
 	}
 
@@ -3367,7 +3505,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** One tap in the GIF panel: the file goes through the normal encrypted attachment path. */
 	function sendGif(file: File): void {
 		gifOpen = false;
-		void attachFiles([{ file, w: 4, h: 3 }], false, false);
+		if (!active) return;
+		void attachFiles(active, [{ file, w: 4, h: 3 }], false, false, draft);
 	}
 
 	function showGifNotice(text: string): void {
@@ -3383,10 +3522,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** Inserts at the caret (or replaces the selection) of the composer. */
 	function insertEmoji(emoji: string): void {
 		const input = composerInput;
-		const from = input?.selectionStart ?? draft.length;
-		const to = input?.selectionEnd ?? draft.length;
-		if (draft.length - (to - from) + emoji.length > MAX_TEXT) return;
-		draft = draft.slice(0, from) + emoji + draft.slice(to);
+		const cur = editing ? editText : draft;
+		const from = input?.selectionStart ?? cur.length;
+		const to = input?.selectionEnd ?? cur.length;
+		if (cur.length - (to - from) + emoji.length > MAX_TEXT) return;
+		const next = cur.slice(0, from) + emoji + cur.slice(to);
+		if (editing) editText = next;
+		else draft = next;
 		const caret = from + emoji.length;
 		tick().then(() => input?.setSelectionRange(caret, caret));
 	}
@@ -3416,7 +3558,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 	// An emptied or replaced draft (send, edit, emoji) must shrink the box again.
 	$effect(() => {
-		void draft;
+		void (editing ? editText : draft);
 		tick().then(growComposer);
 	});
 
@@ -3449,8 +3591,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 
 	/** The card for a message: the draft's preview if its link is in `text`, with its picture encrypted and uploaded. */
-	async function previewFor(text: string): Promise<Preview | undefined> {
-		const d = draftPreview;
+	async function previewFor(text: string, d: DraftPreview | null): Promise<Preview | undefined> {
 		if (!d || !linkPreviews || !linkify(text).some((p) => p.url === d.url)) return undefined;
 		const preview: Preview = { ...d.preview };
 		if (d.prepared) {
@@ -3472,10 +3613,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	async function sendMessage(event: SubmitEvent): Promise<void> {
 		event.preventDefault();
-		const text = draft.trim();
+		const text = (editing ? editText : draft).trim();
 		if (activeGroup) return void groupSend(text);
 		if (editing) return saveEdit(text);
-		if (!text || !active || !identity || previewSending) return;
+		if (!text || !active || !identity) return;
+		const peer = active;
+		if (previewSendingPeers.has(peer)) return;
 		if (text.length > MAX_TEXT) {
 			notice = t('n_too_long', { max: MAX_TEXT });
 			return;
@@ -3484,33 +3627,34 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			notice = t('n_too_large');
 			return;
 		}
-		const peer = active;
-		previewSending = true;
-		let preview: Preview | undefined;
-		try {
-			preview = await previewFor(text);
-		} finally {
-			previewSending = false;
-		}
-		if (!identity || active !== peer || draft.trim() !== text) return;
-		const id = randomId();
-		if (!chats[peer]) chats[peer] = [];
-		const reply = replyTo ?? undefined;
-		chats[peer].push({
-			id,
-			mine: true,
-			text,
-			ts: Date.now(),
-			state: 'pending',
-			...(reply ? { reply } : {}),
-			...(preview ? { preview } : {})
-		});
+		const reply = replyTo ? $state.snapshot(replyTo) : undefined;
+		const previewSnap = draftPreview && draftPreview.peer === peer ? draftPreview : null;
+		clearDraftFor(peer);
 		clearDraftPreview();
-		persist();
-		draft = '';
-		replyTo = null;
-		// When offline it stays "pending"; pumpRetries and the next connection send it.
-		pumpMessages(peer);
+		previewSendingPeers.add(peer);
+		let stored = false;
+		try {
+			const preview = await previewFor(text, previewSnap);
+			if (!identity || erasing) return;
+			const id = randomId();
+			if (!chats[peer]) chats[peer] = [];
+			chats[peer].push({
+				id,
+				mine: true,
+				text,
+				ts: Date.now(),
+				state: 'pending',
+				...(reply ? { reply } : {}),
+				...(preview ? { preview } : {})
+			});
+			persist();
+			stored = true;
+			// When offline it stays "pending"; pumpRetries and the next connection send it.
+			pumpMessages(peer);
+		} finally {
+			previewSendingPeers.delete(peer);
+			if (!stored && !erasing) restoreFailedDraft(peer, text, reply);
+		}
 	}
 
 	// ── Attachments ─────────────────────────────────────────────────────────────────────
@@ -3532,22 +3676,23 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const all = [...files];
 		const fit = all.filter((f) => f.size <= MAX_ATTACHMENT);
 		if (fit.length < all.length) showAttError('too_big');
-		if (fit.length) picked = { peer: active, files: fit };
+		if (fit.length) {
+			pickedCaption = draft;
+			picked = { peer: active, files: fit };
+		}
 	}
 
 	/** The composer text is the caption, it goes with the first file. `grouped`: enough of them go out as albums. `hd`: the quality switch of the preview. */
-	async function attachFiles(files: PickedFile[], grouped: boolean, hd: boolean): Promise<void> {
-		picked = null;
-		const peer = active;
+	async function attachFiles(peer: string, files: PickedFile[], grouped: boolean, hd: boolean, rawCaption: string): Promise<void> {
 		if (!peer || !identity || blocked.includes(peer)) return;
-		const caption = draft.trim().slice(0, MAX_TEXT);
+		const caption = rawCaption.trim().slice(0, MAX_TEXT);
 		if (!textFits(caption)) {
 			notice = t('n_too_large');
+			restoreFailedDraft(peer, rawCaption);
 			return;
 		}
-		const reply = replyTo ?? undefined;
-		draft = '';
-		replyTo = null;
+		const reply = peer === active ? (replyTo ? $state.snapshot(replyTo) : undefined) : (drafts[peer]?.reply ? $state.snapshot(drafts[peer].reply) : undefined);
+		clearDraftFor(peer);
 		const places = (grouped ? albumSizes(files.length) : files.map(() => 1)).flatMap((size) => {
 			const id = size > 1 ? randomId() : '';
 			return Array.from({ length: size }, (_, i) => (id ? { album: { id, i } } : {}));
@@ -3667,8 +3812,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** A recorded voice message takes the way of a photo. */
 	function sendVoice(peer: string, file: VoiceFile): void {
 		if (!identity || blocked.includes(peer)) return;
-		const reply = replyTo ?? undefined;
-		replyTo = null;
+		const reply = peer === active ? (replyTo ? $state.snapshot(replyTo) : undefined) : (drafts[peer]?.reply ? $state.snapshot(drafts[peer].reply) : undefined);
+		if (peer === active) {
+			replyTo = null;
+		} else if (reply) {
+			drafts = setDraft(drafts, peer, drafts[peer]?.text ?? '', null);
+			if (!erasing) saveDrafts($state.snapshot(drafts));
+		}
 		const key = randomId();
 		uploads.push({ key, peer, caption: '', ...(reply ? { reply } : {}), ts: Date.now(), state: 'sending', progress: 0, error: '', thumb: '', w: 1, h: 1, voice: { ms: file.ms, wave: file.wave } });
 		uploadData.set(key, { prepared: { bytes: file.data, mime: VOICE_MIME, w: 1, h: 1, thumb: '', dur: file.ms, wave: file.wave } });
@@ -3689,7 +3839,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (!item || (!item.caption && !item.reply)) return;
 		const next = item.batch && uploads.find((u) => u.batch === item.batch);
 		if (next) [next.caption, next.reply] = [item.caption, item.reply];
-		else if (item.peer === active && !draft.trim() && !replyTo) [draft, replyTo] = [item.caption, item.reply ?? null];
+		else restoreFailedDraft(item.peer, item.caption, item.reply);
 	}
 
 	function copyFailedNotice(): string {
@@ -3797,7 +3947,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		newName = '';
 		notice = '';
 		view = 'chat';
-		active = address;
+		switchChat(address);
 	}
 
 	function scanned(result: Scanned): void {
@@ -3942,6 +4092,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			syncPendingReports();
 			await auto.engine.disable().catch(() => {});
 			saveAutoBackupSkip(0);
+			try {
+				localStorage.removeItem(DRAFTS_KEY);
+			} catch {}
 		}
 		const mark = writeMark();
 		saveIdentity(identityFromSecret(secret));
@@ -4177,13 +4330,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			view = 'requests';
 			return;
 		}
-		replyTo = null;
-		editing = null;
-		emojiOpen = false;
-		gifOpen = false;
 		view = 'chat';
 		menuOpen = false;
-		active = address;
+		switchChat(address);
 	}
 
 	/** Moves a menu that was opened at the pointer back into the window, by its real size. */
@@ -4322,6 +4471,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		} catch {
 			// Already gone: nothing to tell anybody.
 		}
+		clearDraftFor(gid);
 		gc.tidy(gid);
 	}
 
@@ -4340,15 +4490,17 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 
 	/** Sends one group message (text, or a file already uploaded) and refreshes the screen. */
-	async function groupDeliver(gid: string, input: { text: string; att?: Att; reply?: Reply; mentions?: string[] }): Promise<void> {
-		if (!gc) return;
+	async function groupDeliver(gid: string, input: { text: string; att?: Att; reply?: Reply; mentions?: string[] }): Promise<boolean> {
+		if (!gc) return false;
 		try {
 			const m = await gc.engine.sendMessage(gid, input);
 			gc.last = { ...gc.last, [gid]: m };
 			await gc.reloadTimeline();
 			stickToBottom();
+			return true;
 		} catch (e) {
 			notice = t('g_err', { code: e instanceof GroupError ? e.code : 'send' });
+			return false;
 		}
 	}
 
@@ -4370,7 +4522,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			}
 			if (await gc.engine.sendEdit(gid, edit.id, text)) {
 				editing = null;
-				draft = '';
+				editText = '';
 				await gc.reloadTimeline();
 			}
 			return;
@@ -4384,22 +4536,21 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			notice = t('n_too_large');
 			return;
 		}
-		const reply = replyTo ?? undefined;
+		const reply = replyTo ? $state.snapshot(replyTo) : undefined;
 		const mentions = parseMentions(text, gCands);
-		draft = '';
-		replyTo = null;
-		await groupDeliver(gid, { text, reply, mentions });
+		clearDraftFor(gid);
+		const ok = await groupDeliver(gid, { text, reply, mentions });
+		if (!ok) restoreFailedDraft(gid, text, reply);
 	}
 
 	function startGroupEdit(message: GroupMessage): void {
 		message = captionOf(groupView.albums, message);
 		gMenu = null;
 		if (!active || !message.mine || message.sys) return;
-		replyTo = null;
 		emojiOpen = false;
 		gifOpen = false;
 		editing = { peer: active, id: message.id, text: message.text };
-		draft = message.text;
+		editText = message.text;
 		tick().then(() => composerInput?.focus());
 	}
 
@@ -4584,7 +4735,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			return;
 		}
 		gSettingsOpen = false;
-		active = null;
+		clearDraftFor(gid);
+		switchChat(null);
 		setGroupPhotoUrl(gid, null);
 		void clearGroupPhoto(gid);
 		gc.tidy(gid);
@@ -4593,7 +4745,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const gid = active;
 		if (!gid || !gc) return;
 		gSettingsOpen = false;
-		active = null;
+		clearDraftFor(gid);
+		switchChat(null);
 		setGroupPhotoUrl(gid, null);
 		await clearGroupPhoto(gid);
 		const msgs = await gc.store.listMessages(gid).catch(() => []);
@@ -4634,6 +4787,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		contacts = contacts.filter((c) => c.address !== address);
 		delete chats[address];
 		clearUnread(address);
+		clearDraftFor(address);
 		rememberDeletes([{ c: address, s: 'k', ts: Date.now() }]);
 		persist(goneMedia);
 	}
@@ -4650,6 +4804,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (!ok) return;
 		if (!blocked.includes(address)) {
 			blocked = [...blocked, address].slice(-MAX_BLOCKED);
+			clearDraftFor(address);
 			saveBlocked($state.snapshot(blocked));
 			syncAll({ k: 'state', blocked: $state.snapshot(blocked) });
 		}
@@ -4739,6 +4894,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			savePins($state.snapshot(pins));
 		}
 		clearUnread(address);
+		clearDraftFor(address);
 		rememberDeletes([{ c: address, s: 'c', ts: Date.now() }]);
 		persist(goneMedia);
 	}
@@ -4763,6 +4919,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			});
 			if (!ok) return;
 			blocked = [...blocked, address].slice(-MAX_BLOCKED);
+			clearDraftFor(address);
 		} else {
 			blocked = blocked.filter((a) => a !== address);
 		}
@@ -4789,6 +4946,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (!blocked.includes(address)) {
 			// Keep the newest entries: the address just blocked must not be the one dropped when the list is full.
 			blocked = [...blocked, address].slice(-MAX_BLOCKED);
+			clearDraftFor(address);
 			saveBlocked($state.snapshot(blocked));
 			syncAll({ k: 'state', blocked: $state.snapshot(blocked) });
 			denyRequest(address);
@@ -4819,9 +4977,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		contacts = contacts.filter((c) => c.address !== address);
 		delete chats[address];
 		clearUnread(address);
+		clearDraftFor(address);
 		rememberDeletes([{ c: address, s: 'k', ts: Date.now() }]);
 		persist(goneMedia);
-		if (active === address) active = null;
+		if (active === address) switchChat(null);
 	}
 
 	function openMsgMenu(x: number, y: number, message: Message, kind: 'sheet' | 'menu' = 'menu'): void {
@@ -5054,7 +5213,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 {#snippet composerArea(address: string, group: boolean)}
 	{@const isOff = !group && blocked.includes(address)}
-				{#if replyTo}
+				{#if replyTo && !editing}
 					<div class="replybar">
 						<div class="quote-text">
 							<strong>{replyTo.from === identity?.address ? t('replying_to_self') : t('replying_to', { name: quoteName(replyTo.from) })}</strong>
@@ -5118,7 +5277,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					<div class="prevbar"><LinkCard preview={draftPreview.preview} src={draftPreview.src} onremove={removeDraftPreview} /></div>
 				{/if}
 				{@const rec = recorderFor(address)}
-				<VoiceBar {rec} onsend={(file) => sendVoice(address, file)} />
+				{#key address}
+					<VoiceBar {rec} onsend={(file) => sendVoice(address, file)} />
+				{/key}
 				<form class="composer" style:display={rec.state === 'idle' ? null : 'none'} onsubmit={sendMessage}>
 					<div class="composer-pill">
 						<button type="button" class="attach-btn" aria-label={t('att_btn')} title={t('att_btn')} disabled={!!editing} onclick={pickFiles}>
@@ -5126,7 +5287,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 								<path d="M21 12.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6l8.2-8.2" />
 							</svg>
 						</button>
-						<textarea class="composer-input" rows="1" bind:this={composerInput} bind:value={draft} oninput={() => (growComposer(), group && trackCaret())} onkeyup={() => group && trackCaret()} onclick={() => group && trackCaret()} onkeydown={group ? onGroupComposerKey : onComposerKey} onfocus={() => (composerFocused = true)} onblur={() => (composerFocused = false)} onpaste={onPaste} placeholder={t('ph_message')} enterkeyhint="send" autocomplete="off" autocapitalize="sentences" maxlength={MAX_TEXT}></textarea>
+						<textarea class="composer-input" rows="1" bind:this={composerInput} bind:value={() => (editing ? editText : draft), (v) => { if (editing) editText = v; else draft = v; }} oninput={() => (growComposer(), group && trackCaret())} onkeyup={() => group && trackCaret()} onclick={() => group && trackCaret()} onkeydown={group ? onGroupComposerKey : onComposerKey} onfocus={() => (composerFocused = true)} onblur={() => (composerFocused = false)} onpaste={onPaste} placeholder={t('ph_message')} enterkeyhint="send" autocomplete="off" autocapitalize="sentences" maxlength={MAX_TEXT}></textarea>
 						<button
 							type="button"
 							class="emoji-btn"
@@ -5221,6 +5382,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 {#snippet contactRow(contact: Contact)}
 	{@const address = contact.address}
 	{@const last = chats[address]?.at(-1)}
+	{@const rowDraft = view === 'chat' && address === active ? '' : formatDraftPreview(drafts[address])}
 	<li>
 		<button
 			type="button"
@@ -5239,7 +5401,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				{#if last}<small class="when">{#if last.mine && last.state === 'sent'}{@render ticks(tickLevel(last))}{/if}{listTime(last.ts)}</small>{/if}
 			</span>
 			<span class="line2">
-				{#if typingIn[address]}{@render typingText(t('typing_now'))}{:else}<small>{last ? previewOf(last) : shortAddress(address)}</small>{/if}
+				{#if typingIn[address]}{@render typingText(t('typing_now'))}{:else if rowDraft}<small class="row-draft" data-draft>{t('draft_row', { text: rowDraft })}</small>{:else}<small>{last ? previewOf(last) : shortAddress(address)}</small>{/if}
 				{@render marks(address, muted.includes(address), unread[address] ?? 0)}
 			</span>
 		</button>
@@ -5251,6 +5413,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	{@const last = gc?.last[gid]}
 	{@const u = gUnreadOf(gid)}
 	{@const typers = (gc?.typing[gid] ?? []).map(gName)}
+	{@const rowDraft = view === 'chat' && gid === active ? '' : formatDraftPreview(drafts[gid])}
 	<li data-group={gid}>
 		<button
 			type="button"
@@ -5269,7 +5432,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				{#if last}<small class="when">{listTime(last.ts)}</small>{/if}
 			</span>
 			<span class="line2">
-				{#if typers.length}{@render typingText(t(typers.length > 1 ? 'g_typing_many' : 'g_typing_one', { name: typers.join(', ') }))}{:else}<small data-preview>{last ? gPreview(last) : t('g_members_n', { n: g.state.members.length })}</small>{/if}
+				{#if typers.length}{@render typingText(t(typers.length > 1 ? 'g_typing_many' : 'g_typing_one', { name: typers.join(', ') }))}{:else if rowDraft}<small class="row-draft" data-draft>{t('draft_row', { text: rowDraft })}</small>{:else}<small data-preview>{last ? gPreview(last) : t('g_members_n', { n: g.state.members.length })}</small>{/if}
 				{@render marks(gid, !!g.muted, u?.n ?? 0, !!u?.at)}
 			</span>
 		</button>
@@ -5981,7 +6144,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				{@const g = activeGroup}
 				{@const gst = g.state}
 				<header class="chat-head" data-group-head={gst.id}>
-					<button type="button" class="ibtn back" title={t('back')} aria-label={t('back')} onclick={() => (active = null)}><Icon name="back" /></button>
+					<button type="button" class="ibtn back" title={t('back')} aria-label={t('back')} onclick={() => switchChat(null)}><Icon name="back" /></button>
 					<button type="button" class="head-who" data-group-open title={t('g_settings')} onclick={() => (gSettingsOpen = true)}>
 						<span class="avatar" aria-hidden="true"><img class:px={!groupPhotoUrls[gst.id]} src={gAvSrc(gst.id)} alt="" /></span>
 						<span class="who">
@@ -6123,7 +6286,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				{@render composerArea(gst.id, true)}
 			{:else if activeContact}
 				<header class="chat-head">
-					<button type="button" class="ibtn back" title={t('back')} aria-label={t('back')} onclick={() => (active = null)}><Icon name="back" /></button>
+					<button type="button" class="ibtn back" title={t('back')} aria-label={t('back')} onclick={() => switchChat(null)}><Icon name="back" /></button>
 					<button type="button" class="head-who" data-info-open title={t('info')} onclick={() => (infoFor = activeContact.address)}>
 						<span class="avatar" aria-hidden="true"><img src={avSrc(activeContact.address)} alt="" class:px={!photoUrls[activeContact.address]} /></span>
 						<span class="who">
@@ -6628,7 +6791,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 {/if}
 
 {#if picked}
-	<PhotoPreview files={picked.files} bind:caption={draft} max={MAX_TEXT} error={attError} onsend={(...args) => void attachFiles(...args)} oncancel={() => (picked = null)} />
+	<PhotoPreview files={picked.files} bind:caption={pickedCaption} max={MAX_TEXT} error={attError} onsend={(...args) => { const p = picked; const cap = pickedCaption; picked = null; pickedCaption = ''; if (p) void attachFiles(p.peer, args[0], args[1], args[2], cap); }} oncancel={cancelPicked} />
 {/if}
 
 {#if viewer}
@@ -8948,6 +9111,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		font-size: var(--fs-row);
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.line2 > small.row-draft {
+		color: var(--accent-2);
 	}
 	.when {
 		display: inline-flex;

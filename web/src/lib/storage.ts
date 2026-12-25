@@ -578,6 +578,7 @@ export async function eraseAll(): Promise<void> {
 		'miga.pendingInvite',
 		'miga.heldInvite',
 		'miga.session',
+		'miga.drafts',
 		'miga.gifs-hidden',
 		'miga.picker',
 		'miga.watchToken',

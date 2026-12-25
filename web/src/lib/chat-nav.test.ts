@@ -41,11 +41,11 @@ Deno.test('item 7 (3): Android restoreSession accepts groups as well as contacts
 	const { cleanSession, resolveSessionTarget } = await import('./chat-nav.ts');
 	const gid = '0123456789abcdef0123456789abcdef';
 	const addr = 'a'.repeat(64);
-	assertEquals(cleanSession({ active: gid, draft: 'hello' }), { active: gid, draft: 'hello' });
+	assertEquals(cleanSession({ active: gid, draft: 'hello' }), { active: gid });
 	assertEquals(cleanSession({ active: 'bad', draft: 'x' }), null);
-	assertEquals(resolveSessionTarget({ active: gid, draft: 'hi' }, [addr], [gid]), { active: gid, draft: 'hi' });
-	assertEquals(resolveSessionTarget({ active: addr, draft: 'yo' }, [addr], []), { active: addr, draft: 'yo' });
-	assertEquals(resolveSessionTarget({ active: gid, draft: 'hi' }, [addr], []), null);
+	assertEquals(resolveSessionTarget({ active: gid }, [addr], [gid]), { active: gid });
+	assertEquals(resolveSessionTarget({ active: addr }, [addr], []), { active: addr });
+	assertEquals(resolveSessionTarget({ active: gid }, [addr], []), null);
 
 	const msgSrc = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
 	const restoreBlock = msgSrc.split('function restoreSession(): void {')[1]?.split('let replyTo')[0] ?? '';

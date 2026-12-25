@@ -51,9 +51,10 @@
 	}
 
 	async function send(): Promise<void> {
+		const deliver = onsend;
 		if (player.id === DRAFT) player.stop();
 		const out = await rec.finish();
-		if (out) onsend(out);
+		if (out) deliver(out);
 	}
 
 	function cut(side: 'from' | 'to', input: HTMLInputElement): void {

@@ -35,15 +35,14 @@ export function hasAnyChat(contactCount: number, groupCount: number, inviteCount
 	return contactCount > 0 || groupCount > 0 || inviteCount > 0;
 }
 
-export type RestoredSession = { active: string; draft: string };
+export type RestoredSession = { active: string };
 
 /** Validate a stored Android session snapshot from untrusted storage. */
 export function cleanSession(raw: unknown): RestoredSession | null {
 	if (!raw || typeof raw !== 'object') return null;
-	const v = raw as { active?: unknown; draft?: unknown };
+	const v = raw as { active?: unknown };
 	if (typeof v.active !== 'string' || (!isAddress(v.active) && !isGid(v.active))) return null;
-	const draft = typeof v.draft === 'string' ? v.draft.slice(0, 8000) : '';
-	return { active: v.active, draft };
+	return { active: v.active };
 }
 
 /** Resolve a validated session against available 1:1 contact keys and group ids. */
