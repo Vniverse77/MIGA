@@ -550,6 +550,20 @@ Deno.test('scanner starts the camera once and drops a stale open', async () => {
 	assertEquals(start.includes('stopped = false'), false);
 });
 
+Deno.test('scanner play rejection releases the current camera without retrying', async () => {
+	const scanner = await Deno.readTextFile(new URL('./app/Scanner.svelte', import.meta.url));
+	const start = scanner.split('async function startCamera')[1]?.split('async function fromFile')[0] ?? '';
+	const caught = start.split('} catch')[1]?.split('} finally')[0] ?? '';
+	assert(caught.includes('gen !== openGen'));
+	assert(caught.includes('getTracks()'));
+	assert(caught.includes('stream = null'));
+	assert(caught.includes('camera = false'));
+	assertEquals(caught.includes('stopped = true'), false);
+	assertEquals(caught.includes('startCamera'), false);
+	assert(caught.includes('stream === opened') || caught.includes('opened.getTracks') || caught.includes('opened?.getTracks'));
+	assert(scanner.includes('cameraFailed'));
+});
+
 Deno.test('Android session is not overwritten while the lock holds restore', async () => {
 	const app = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
 	const effect = app.split("const SESSION_KEY = 'miga.session';")[1]?.split('function restoreSession')[0] ?? '';
