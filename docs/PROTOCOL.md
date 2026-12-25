@@ -305,7 +305,8 @@ belongs to the account. JSON kinds:
 | `hxq` | New device to another device: `sid`, `q`, `after`. Asks for the next page of history after the cursor `after` (null = from the start). |
 | `hx` | The answer: `sid`, `q`, `chats` (one page), `next` (cursor for the next request, null = that was the last page), `total` (messages the sender holds). |
 | `tomb` | `items`: remembered deletes ("Tombstones" below), at most 100 per message. |
-| `read` | `peer`, `upTo` (ms): this chat is read up to its newest incoming message with `ts <= upTo` on the sending device. |
+| `read` | `peer`, `upTo` (ms) of the last incoming message reached. |
+| `gread` | `gid`, `upTo` (ms) of the last incoming group message reached. Only between the account’s devices. |
 | `msg` | A copy of one message just sent or received: `peer`, `message`, optional `name`. |
 | `del` | Old form of a message delete (`peer`, `items`). Still accepted and treated as a message tombstone; current clients send `tomb` instead. |
 | `edit` | `peer`, `id`, `mine`, `text`, `ts`: an edit one device already applied (own edit, or one received from the peer), so the others show the same text. |
@@ -379,10 +380,21 @@ its conversation, same rule); `ts` = when it was deleted. They are kept in Index
 
 ### Read state between devices
 
-When a chat is read on one device (opened on screen, or a message arrived while it was open), that
-device sends `read` with `upTo` = `ts` of the newest incoming message. The others lower that chat's
-unread counter to the number of incoming messages newer than `upTo` (0 clears it, removes the
-notification) and mark the older ones seen, so they do not send a second read receipt.
+The unread count selects the last N incoming messages. System lines, outgoing messages and
+missing `seen` flags in older history do not affect the count. The opening line starts at the first
+unread row (including a whole album), at most 500 incoming messages back. The normal page of 50
+grows to include it. When the unread part fits, the chat opens at the bottom. Otherwise the line
+sits just below the previous message. It stays until a local send or reopening. Explicit jumps
+take precedence. Removing an unread item also removes it from the count.
+
+A visible message advances the reader through that message, including earlier messages. Only
+the active, unlocked foreground page advances. The list and jump button show what remains.
+Opening dismisses the chat notification. Jumping to the bottom reaches the last message.
+
+The device sends `read` or `gread` through sealed device sync, using the incoming relay timestamp,
+independent of local clocks. The newest position wins. Groups never send read receipts to members.
+A group snapshot marks each `gmsg` with `history: true` so copies do not count. A live copy can
+count even when it arrives first via device sync. Older clients ignore unknown sync kinds.
 
 **Limits to know.** Removing a device is cooperative: it erases itself the next time it
 connects, but it did hold the account key. If a device is lost, the only real fix is a new
@@ -419,8 +431,8 @@ messages; the relay sees an ordinary message). A control message has **no `text`
   yours. Sent in batches about 1 second after storing (also for a re-delivery, in case the first
   ack was lost). At most 50 ids per message. Always sent, except to blocked addresses.
 - `{"v":0,"ts":<ms>,"seen":["<id>", ...]}`: the user looked at them. Sent only if the "read
-  receipts" setting is on, while the chat is open, the page is visible
-  (`document.visibilityState`) and scrolled to the end. With the setting off a client sends no
+  receipts" setting is on, for messages reached in the foreground chat.
+  Batches contain at most 50 ids and share the receipt pacer. With the setting off a client sends no
   `seen` and ignores incoming ones (the setting is symmetric and works both ways). The setting is synced
   between linked devices (`receipts`).
 

@@ -6,13 +6,13 @@ import { GroupEngine, type GroupEvent, type GroupTransport, type Notify } from '
 import { IdbGroupStore } from '../group-store';
 import type { Identity, Plain } from '../crypto';
 import type { GroupMessage, GroupRecord, GroupSync } from '../groups';
-import { notifyDataRemoved, notifyDataSaved, type Contact } from '../storage';
+import { cleanGroupUnread, GroupReads, type GroupUnread } from '../group-read';
+import { isPageWriter, notifyDataRemoved, notifyDataSaved, type Contact } from '../storage';
 import { inFront } from '../platform/front';
 import { TYPING_EXPIRE_MS } from '../typing';
 
 const KEY_UNREAD = 'miga.gunread';
 
-export type GroupUnread = { n: number; at: boolean };
 
 export type GroupHost = {
 	me: Identity;
@@ -39,8 +39,7 @@ export type GroupHost = {
 
 const readUnread = (): Record<string, GroupUnread> => {
 	try {
-		const raw = JSON.parse(localStorage.getItem(KEY_UNREAD) ?? '{}') as Record<string, GroupUnread>;
-		return Object.fromEntries(Object.entries(raw).filter(([k, v]) => /^[0-9a-f]{32}$/.test(k) && v && v.n > 0));
+		return cleanGroupUnread(JSON.parse(localStorage.getItem(KEY_UNREAD) ?? '{}'));
 	} catch {
 		return {};
 	}
@@ -89,7 +88,7 @@ export class GroupsController {
 			this.records = this.engine.list();
 			for (const rec of this.records) if (rec.status === 'left') this.tidy(rec.state.id);
 			if (this.open) await this.reloadTimeline();
-			await this.reloadLast();
+			await this.reloadLast(true);
 			this.loaded = true;
 			this.h.onMediaGone?.(undefined, true);
 		});
@@ -129,11 +128,16 @@ export class GroupsController {
 		return c?.name ?? this.sharedNames[address] ?? 'user ' + address.slice(0, 6);
 	};
 
-	private async reloadLast(): Promise<void> {
+	private async reloadLast(initial = false): Promise<void> {
 		const last: Record<string, GroupMessage | undefined> = {};
 		const names: Record<string, string> = {};
 		for (const rec of this.records) {
 			const list = await this.engine.timeline(rec.state.id);
+			if (initial && this.unread[rec.state.id]) {
+				const reads = new GroupReads(list, this.unread[rec.state.id]);
+				this.cursors.set(rec.state.id, reads);
+				this.unread[rec.state.id] = reads.state;
+			}
 			last[rec.state.id] = list.findLast((m) => !m.sys) ?? list.at(-1);
 			for (const m of list) if (m.name && !m.mine) names[m.from] = m.name;
 		}
@@ -158,7 +162,24 @@ export class GroupsController {
 		this.loadedGid = valid ? gid : null;
 	}
 
+	private cursors = new Map<string, GroupReads>();
+
+	private cursor(gid: string) {
+		let reads = this.cursors.get(gid);
+		if (!reads) this.cursors.set(gid, (reads = new GroupReads()));
+		return reads;
+	}
+
+	advance(gid: string, upTo: number, ids?: string[]) {
+		if (!isPageWriter() || !this.get(gid)) return;
+		const reads = this.cursor(gid);
+		reads.advance(upTo, ids);
+		this.unread[gid] = reads.state;
+		this.persistUnread();
+	}
+
 	private persistUnread(): void {
+		if (!isPageWriter()) return;
 		try {
 			localStorage.setItem(KEY_UNREAD, JSON.stringify($state.snapshot(this.unread)));
 		} catch {
@@ -168,6 +189,7 @@ export class GroupsController {
 
 	clearUnread(gid: string): void {
 		if (!this.unread[gid]) return;
+		this.cursors.delete(gid);
 		delete this.unread[gid];
 		this.persistUnread();
 	}
@@ -198,15 +220,19 @@ export class GroupsController {
 				const rec = this.get(e.gid);
 				if (rec && rec.status === 'active' && !e.message.mine) {
 					const seen = this.h.viewing(e.gid);
-					// Counted when not being read (a muted group counts quietly); announced unless silent.
-					if (!seen) {
-						const u = this.unread[e.gid] ?? { n: 0, at: false };
-						this.unread[e.gid] = { n: u.n + 1, at: u.at || !!e.message.mentionsMe };
+					// Only the viewport can mark a live message read, even in an open chat.
+					if (this.cursor(e.gid).add(e.message, e.history)) {
+						this.unread[e.gid] = this.cursor(e.gid).state;
 						this.persistUnread();
 					}
 					if (e.notify !== 'silent' && !(seen && inFront())) this.h.announce(rec, e.message, e.notify);
 				}
 			}
+		}
+		if (e.type === 'deleted' && this.unread[e.gid]?.n) {
+			this.cursor(e.gid).remove(e.ids);
+			this.unread[e.gid] = this.cursor(e.gid).state;
+			this.persistUnread();
 		}
 		if (this.open === e.gid) await this.reloadTimeline();
 		if (e.type === 'edited' || e.type === 'deleted') await this.reloadLast();

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { PAGE, opening, lineKey, readIndex, lowestVisible, afterDelete, reachedTime, cleanReadTime } from '../unread';
+	import { holdOpening } from '../read-viewport';
 	import { platform } from '../platform';
 	import { inFront, pageShown } from '../platform/front';
 	import { clipboardAvailable, copyText, imagesFrom, nativeImage } from '../clipboard';
@@ -280,7 +282,7 @@
 	function stickToBottom(): void {
 		void tick().then(() => {
 			const el = scroller;
-			if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 160) el.scrollTop = el.scrollHeight;
+			if (pageLive && el && !farFromBottom && !suppressAutoScroll) el.scrollTop = el.scrollHeight;
 		});
 	}
 	const ephTs = new Map<string, number>();
@@ -1710,7 +1712,7 @@
 		};
 		const onPause = () => flushDraftsNow();
 		const onWindowFocus = () => {
-			if (pageShown()) void refreshPermission();
+			if (pageShown()) { void refreshPermission(); checkSeen(); }
 		};
 		onVisible();
 		pageLock = createPageLock({
@@ -1995,7 +1997,10 @@
 					const items = plain.del.map((id) => ({ id, mine: false }));
 					const list = chats[m.from];
 					const goneMedia = list ? extractMessageMedia(list.filter((msg) => !msg.mine && plain.del!.includes(msg.id))) : [];
-					if (list && removeMessages(list, items)) persist(goneMedia);
+					if (list) {
+						setRemaining(m.from, afterDelete(list, unread[m.from] ?? 0, (x) => plain.del!.includes(x.id)));
+						if (removeMessages(list, items)) persist(goneMedia);
+					}
 					dropPins(m.from, items);
 					const now = Date.now();
 					rememberDeletes(items.map((i) => ({ c: m.from, s: 'm' as const, id: i.id, mine: false, ts: now })));
@@ -2361,23 +2366,14 @@
 				}
 				break;
 			}
-			case 'read': {
-				if (!isAddress(message.peer) || !Number.isFinite(Number(message.upTo))) break;
-				const upTo = Number(message.upTo);
-				const list = chats[message.peer] ?? [];
-				let newer = 0;
-				for (const x of list) {
-					if (x.mine) continue;
-					if (x.ts <= upTo) x.seen = true;
-					else newer++;
-				}
-				if (!appLock.held && (unread[message.peer] ?? 0) > newer) {
-					if (newer) unread[message.peer] = newer;
-					else delete unread[message.peer];
-					saveUnread($state.snapshot(unread));
-					if (!newer) platform.notifier.close('chat-' + message.peer);
-				}
-				persist();
+			case 'read':
+			case 'gread': {
+				const group = message.k === 'gread';
+				const peer = group ? message.gid : message.peer;
+				const upTo = cleanReadTime(message.upTo);
+				if (!upTo || (group ? !isGid(peer) : !isAddress(peer)) || !isPageWriter()) break;
+				linkedReads.set(peer, Math.max(linkedReads.get(peer) ?? 0, upTo));
+				applyLinkedReads();
 				break;
 			}
 			case 'msg': {
@@ -2551,6 +2547,10 @@
 			} else {
 				for (const id of extractMessageMedia(list)) beforeBlobs.add(id);
 			}
+		}
+		const deleted = tombFilter(added);
+		for (const peer of new Set(added.map((t) => t.c))) {
+			setRemaining(peer, afterDelete(chats[peer] ?? [], unread[peer] ?? 0, (m) => deleted(peer, m)));
 		}
 		const result = applyTombs(added, chats, contacts);
 		for (const t of added) if (t.s !== 'm') { clearUnread(t.c); clearDraftFor(t.c); cancelUploadsFor(t.c); }
@@ -2774,88 +2774,52 @@
 	let stopOpenPin: (() => void) | null = null;
 	let suppressAutoScroll = false;
 	let pinnedChatKey = '';
-	let prevTailSig = '';
 
 	function cancelOpenPin(): void {
 		stopOpenPin?.();
 		stopOpenPin = null;
 	}
 
-	function pinOpenToBottom(el: HTMLElement): void {
-		cancelOpenPin();
-		el.scrollTop = el.scrollHeight;
-		let raf1 = 0;
-		let raf2 = 0;
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		let ro: ResizeObserver | null = null;
-		const snap = () => {
-			if (scroller === el) el.scrollTop = el.scrollHeight;
-		};
-		const cleanup = () => {
-			cancelAnimationFrame(raf1);
-			cancelAnimationFrame(raf2);
-			clearTimeout(timer);
-			ro?.disconnect();
-			el.removeEventListener('wheel', cleanup);
-			el.removeEventListener('touchmove', cleanup);
-			el.removeEventListener('load', snap, true);
-			if (stopOpenPin === cleanup) stopOpenPin = null;
-		};
-		el.addEventListener('wheel', cleanup, { passive: true, once: true });
-		el.addEventListener('touchmove', cleanup, { passive: true, once: true });
-		el.addEventListener('load', snap, true);
-		stopOpenPin = cleanup;
-		raf1 = requestAnimationFrame(() => {
-			snap();
-			raf2 = requestAnimationFrame(snap);
-		});
-		if (typeof ResizeObserver !== 'undefined') {
-			ro = new ResizeObserver(snap);
-			ro.observe(el);
-		}
-		timer = setTimeout(cleanup, 600);
-	}
+	let lineIds = $state.raw<string[]>([]);
+	let positioned = false;
+	let previousTail = '';
+	const openKey = $derived(pageLive && view === 'chat' && active && (!activeGroup || gc?.loadedGid === active) ? active : '');
+	const belowCount = $derived(active ? (activeGroup ? gc?.unread[active]?.n : unread[active]) ?? 0 : 0);
 
 	$effect(() => {
 		const el = scroller;
-		const isChat = view === 'chat' && !!active;
-		const isGroup = !!activeGroup;
-		const gid = activeGroup?.state.id ?? null;
-		const readyToScroll = isChat && !!el && (!isGroup || gc?.loadedGid === gid);
-		if (!isChat) {
+		const key = openKey;
+		const tail = fullList.at(-1);
+		const id = tail ? itemKey(tail) : '';
+		if (!key || !el) {
 			pinnedChatKey = '';
-			prevTailSig = '';
 			cancelOpenPin();
 			return;
 		}
-		if (!readyToScroll) return;
-		const count = isGroup ? gTimeline.length : activeMessages.length;
-		const lastId = isGroup ? (gTimeline.at(-1)?.id ?? '') : (activeMessages.at(-1)?.id ?? '');
-		const lastMine = isGroup ? (gTimeline.at(-1)?.mine ?? false) : (activeMessages.at(-1)?.mine ?? false);
-		const tailSig = `${active}:${count}:${lastId}:${uploads.length}`;
-		const key = active ?? '';
+		const first = pinnedChatKey !== key;
+		const changed = previousTail !== id;
+		pinnedChatKey = key;
+		previousTail = id;
 		untrack(() => {
-			if (pinnedChatKey !== key) {
-				pinnedChatKey = key;
-				prevTailSig = tailSig;
-				if (suppressAutoScroll) return;
-				void tick().then(() => {
-					if (scroller === el && view === 'chat' && active === key && !suppressAutoScroll) {
-						pinOpenToBottom(el);
-					}
-				});
-				return;
-			}
-			if (tailSig === prevTailSig) return;
-			prevTailSig = tailSig;
 			if (suppressAutoScroll) return;
-			if (lastMine || !farFromBottom || nearBottom()) {
-				void tick().then(() => {
-					if (scroller === el && !suppressAutoScroll) el.scrollTop = el.scrollHeight;
-				});
+			const valid = () => scroller === el && openKey === key && !suppressAutoScroll;
+			if (first) {
+				positioned = true;
+				stopOpenPin = holdOpening(el, valid, updateReading);
+			} else if (changed && !farFromBottom) {
+				cancelOpenPin();
+				el.scrollTop = el.scrollHeight;
 			}
+			void tick().then(() => { if (valid()) updateReading(); });
 		});
 	});
+
+	function sentHere(peer: string) {
+		if (!pageLive || peer !== active) return;
+		cancelOpenPin();
+		lineIds = [];
+		void tick().then(() => { if (openKey === peer) jumpToLatest(); });
+	}
 
 	// ── Receipts ────────────────────────────────────────────────────────────────────────
 
@@ -2903,34 +2867,37 @@
 	}
 
 	let farFromBottom = $state(false);
-	/** Incoming messages that are below the visible part of the chat. */
-	const belowCount = $derived(farFromBottom ? activeMessages.filter((m) => !m.mine && !m.seen).length : 0);
-	// Only the newest part of a chat is drawn; older messages join as the reader scrolls up. Opening a chat costs the same
-	// with fifty messages as with fifty thousand.
-	const PAGE = 50;
+	// Draw one page, or enough to include the opening line and its context.
 	let shownCount = $state(PAGE);
 	let shownFor = '';
 	let shownLen = 0;
-	const fullList = $derived<readonly (Message | GroupMessage)[]>(activeGroup ? gTimeline : activeMessages);
+	const fullList = $derived<(Message | GroupMessage)[]>(activeGroup ? gTimeline : activeMessages);
 	$effect.pre(() => {
-		const key = active ?? '';
+		const key = openKey;
 		const len = fullList.length;
 		untrack(() => {
 			if (key !== shownFor) {
 				shownFor = key;
-				shownCount = PAGE;
-			} else if (farFromBottom && len > shownLen && len - shownLen < PAGE) {
-				// Reading older messages: what arrives below must not push the oldest drawn one out.
+				positioned = false;
+				cancelOpenPin();
+				const start = opening(fullList, key ? belowCount : 0);
+				shownCount = start.count;
+				lineIds = start.ids;
+			} else if ((farFromBottom || lineIds.length) && len > shownLen) {
 				shownCount += len - shownLen;
 			}
 			shownLen = len;
 		});
 	});
+
 	const shownMessages = $derived(activeMessages.slice(albumStart(activeMessages, Math.max(0, activeMessages.length - shownCount))));
 	const shownTimeline = $derived(gTimeline.slice(albumStart(gTimeline, Math.max(0, gTimeline.length - shownCount))));
 	// Albums take one row; `*Albums` holds their photos by the key of that row.
 	const chatView = $derived(albumRows(shownMessages));
 	const groupView = $derived(albumRows(shownTimeline));
+	const line = $derived(activeGroup ? lineKey(lineIds, groupView) : lineKey(lineIds, chatView));
+	const reached = $derived(readIndex<Message | GroupMessage>(fullList, untrack(() => belowCount),
+		activeGroup ? groupView.albums : chatView.albums));
 	const albumOf = <T extends Message | GroupMessage>(albums: Map<string, T[]>, m: T): T[] => [...albums.values()].find((a) => a.some((x) => itemKey(x) === itemKey(m))) ?? [m];
 	/** An album shows one caption: an edit of any of its photos means that one. */
 	const captionOf = <T extends Message | GroupMessage>(albums: Map<string, T[]>, m: T): T => albumOf(albums, m).find((x) => x.text) ?? m;
@@ -2946,7 +2913,7 @@
 		await tick();
 		// Keep the same message under the reader's eyes (browsers with scroll anchoring already did).
 		const want = top + (el.scrollHeight - height);
-		if (Math.abs(el.scrollTop - want) > 2) el.scrollTop = want;
+		if (pageLive && el === scroller && Math.abs(el.scrollTop - want) > 2) el.scrollTop = want;
 		growing = false;
 	}
 	/** The drawn bubble of a message; draws the older part of the chat first when it is not there yet. */
@@ -2961,62 +2928,98 @@
 		return Array.from(scroller?.children ?? []).find((el) => (el as HTMLElement).dataset.key === key || el.querySelector(`[data-photo="${key}"]`)) as HTMLElement | undefined;
 	}
 
-	function onMessagesScroll(): void {
+	function updateReading() {
+		if (!openKey || !scroller || !positioned || suppressAutoScroll) return;
+		farFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 2;
 		checkSeen();
-		if (scroller && scroller.scrollTop < 900) void showOlder();
-		farFromBottom = !!scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 160;
+	}
+
+	function onMessagesScroll(): void {
+		updateReading();
+		if (openKey && positioned && scroller && scroller.scrollTop < 70 && !suppressAutoScroll) void showOlder();
 	}
 	function jumpToLatest(): void {
+		if (!openKey || !scroller) return;
 		cancelOpenPin();
-		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+		scroller.scrollTop = scroller.scrollHeight;
+		updateReading();
 	}
-	$effect(() => {
+	$effect.pre(() => {
 		void active;
 		farFromBottom = false;
 		infoFor = null;
 		gSettingsOpen = false;
 	});
-	function nearBottom(): boolean {
-		return !!scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+
+	function setRemaining(peer: string, n: number) {
+		if (!isPageWriter() || (unread[peer] ?? 0) === n) return;
+		if (n) unread[peer] = n;
+		else delete unread[peer];
+		saveUnread($state.snapshot(unread));
 	}
 
-	/**
-	 * The open chat is visible and scrolled to the end: its incoming messages count as read. With
-	 * read receipts off they are only marked locally; nothing is sent.
-	 */
-	function checkSeen(): void {
-		if (appLock.held || !active || view !== 'chat' || !visible || !ready || !nearBottom()) return;
-		const peer = active;
-		const list = chats[peer];
-		if (!list) return;
-		const todo = list.filter((m) => !m.mine && !m.seen);
-		if (!todo.length) return;
-		if (!receipts || blocked.includes(peer)) {
-			for (const m of todo) m.seen = true;
-			persist();
-			return;
-		}
-		if (!identity || !relay) return;
-		seenWaiting = false;
-		for (let i = 0; i < todo.length; i += MAX_DELETE) {
-			const chunk = todo.slice(i, i + MAX_DELETE);
-			if (!sendReceipt(peer, (mid) => encryptReceipt(identity!, peer, mid, 'seen', chunk.map((m) => m.id)))) {
-				seenWaiting = true;
-				return;
+	const linkedReads = new Map<string, number>();
+	function applyLinkedReads() {
+		if (!pageLive || !ready || !isPageWriter()) return;
+		for (const [peer, upTo] of linkedReads) {
+			if (isGid(peer)) {
+				if (!gc?.loaded) continue;
+				gc.advance(peer, upTo);
+				if (!gc.unread[peer]?.n) platform.notifier.close('chat-' + peer);
+			} else {
+				const n = afterDelete(chats[peer] ?? [], unread[peer] ?? 0, (m) => m.ts <= upTo);
+				setRemaining(peer, n);
+				if (!n) platform.notifier.close('chat-' + peer);
 			}
-			for (const m of chunk) m.seen = true;
-			persist();
+			linkedReads.delete(peer);
+		}
+	}
+
+	const seenQueue = new Map<string, Set<string>>();
+	function flushSeen() {
+		if (!pageLive || !isPageWriter() || !pageShown() || !inFront() || !identity) return;
+		for (const [peer, ids] of seenQueue) {
+			if (receipts && !blocked.includes(peer)) {
+				const all = [...ids];
+				for (let i = 0; i < all.length; i += MAX_DELETE) {
+					const chunk = all.slice(i, i + MAX_DELETE);
+					if (!sendReceipt(peer, (mid) => encryptReceipt(identity!, peer, mid, 'seen', chunk))) return;
+					for (const id of chunk) ids.delete(id);
+				}
+			}
+			seenQueue.delete(peer);
+		}
+	}
+
+	function checkSeen(): void {
+		const peer = openKey;
+		if (!peer || !ready || !isPageWriter() || !visible || !pageShown() || !inFront() ||
+			!positioned || suppressAutoScroll || !scroller?.clientHeight || !belowCount) return;
+		const messages = reached(lowestVisible(scroller), belowCount);
+		const upTo = reachedTime(messages);
+		if (!upTo) return;
+		if (activeGroup) {
+			gc?.advance(peer, upTo, messages.map((m) => m.id));
+			syncAll({ k: 'gread', gid: peer, upTo });
+		} else {
+			setRemaining(peer, belowCount - messages.length);
+			syncAll({ k: 'read', peer, upTo });
+			if (receipts && !blocked.includes(peer)) {
+				const ids = seenQueue.get(peer) ?? new Set<string>();
+				for (const m of messages) ids.add(m.id);
+				seenQueue.set(peer, ids);
+				flushSeen();
+			}
 		}
 	}
 
 	$effect(() => {
-		void active;
-		void activeMessages.length;
-		void uploads.length;
-		void visible;
-		void view;
-		void receipts;
-		void appLock.held;
+		void gc?.loaded;
+		void pageLive;
+		void ready;
+		untrack(applyLinkedReads);
+		if (!openKey || !visible || !pageShown()) return;
+		platform.notifier.close('chat-' + openKey);
 		void tick().then(checkSeen);
 	});
 
@@ -3174,13 +3177,7 @@
 
 	function noteIncoming(peer: string, message: Message, notify: boolean): void {
 		const reading = chatInView(peer);
-		if (!reading) {
-			unread[peer] = (unread[peer] ?? 0) + 1;
-			saveUnread($state.snapshot(unread));
-		} else if (notify) {
-			// Read right here as it arrived: my other devices must not count it as unread.
-			sendRead(peer);
-		}
+		setRemaining(peer, (unread[peer] ?? 0) + 1);
 		if (!notify || muted.includes(peer) || blocked.includes(peer)) return;
 		// Reading with the window in front of the user: no alert. A held lock screen still alerts.
 		if (reading && inFront() && !appLock.held) return;
@@ -3214,23 +3211,6 @@
 				appLock.gate(() => (view = 'requests'));
 			}
 		});
-	}
-
-	// Opening a chat that is on screen clears its counter and removes its notification.
-	$effect(() => {
-		if (appLock.held || !active || view !== 'chat' || !visible || !unread[active]) return;
-		const peer = active;
-		delete unread[peer];
-		saveUnread($state.snapshot(unread));
-		platform.notifier.close('chat-' + peer);
-		sendRead(peer);
-	});
-
-	/** Tells my other devices this chat is read up to its newest incoming message. */
-	function sendRead(peer: string): void {
-		let upTo = 0;
-		for (const x of chats[peer] ?? []) if (!x.mine && x.ts > upTo) upTo = x.ts;
-		if (upTo) syncAll({ k: 'read', peer, upTo });
 	}
 
 	function openNotificationSettings(): void {
@@ -3639,8 +3619,6 @@
 	/** While groups send first: how much of the pace they leave to the 1:1 chats. */
 	let keepForChats = 0;
 	let groupsRoundUp = false;
-	/** Read receipts that did not fit into the pace; the next pump sends them, batched. */
-	let seenWaiting = false;
 
 	/** Last capabilities ping per peer (memory only): at most one every 5 minutes. */
 	const helloAt = new Map<string, number>();
@@ -3771,7 +3749,7 @@
 		if (relay?.isReady) {
 			controls.flush();
 			if (ackQueue.size) flushAcks();
-			if (seenWaiting) checkSeen();
+			if (seenQueue.size) flushSeen();
 			const half = relay.pacer.free(Date.now()) / 2;
 			groupsRoundUp = !groupsRoundUp;
 			keepForChats = groupsRoundUp ? Math.floor(half) : Math.ceil(half);
@@ -4115,6 +4093,7 @@
 			});
 			persist();
 			stored = true;
+			sentHere(peer);
 			if ((active !== peer || (!draft.trim() && !replyTo)) && draftDirtyPeer !== peer && !(picked?.peer === peer && pickedCaption.trim())) {
 				clearStoredDraftFor(peer);
 			}
@@ -4317,6 +4296,7 @@
 		const id = randomId();
 		if (!chats[peer]) chats[peer] = [];
 		pendingMediaBlobs.add(att.blob);
+		sentHere(peer);
 		chats[peer].push({ id, mine: true, text: item.caption, ts: Date.now(), state: 'pending', att, ...(item.reply ? { reply: item.reply } : {}) });
 		persist();
 		// Our own copy of the file, so it shows at once and survives a reload.
@@ -4925,8 +4905,11 @@
 		setTimeout(async () => {
 			const target = await bubbleOf(key);
 			suppressAutoScroll = false;
+			if (openKey !== address) return;
+			positioned = true;
 			if (!target) return;
 			target.scrollIntoView({ block: 'center' });
+			updateReading();
 			highlighted = key;
 			setTimeout(() => highlighted === key && (highlighted = ''), 2000);
 		}, 120);
@@ -5020,16 +5003,6 @@
 		});
 	});
 
-	// A group chat on screen is read: its counter and "@" mark go away.
-	$effect(() => {
-		if (appLock.held || !gc || !activeGroup || view !== 'chat' || !visible || !gc.unread[activeGroup.state.id]) return;
-		const gid = activeGroup.state.id;
-		untrack(() => {
-			gc?.clearUnread(gid);
-			platform.notifier.close('chat-' + gid);
-		});
-	});
-
 	function sysText(s: SysLine): string {
 		return t(`g_sys_${s.k}` as MessageKey, { by: s.by ? gName(s.by) : '', who: s.who ? gName(s.who) : '', name: s.name ?? '' });
 	}
@@ -5114,6 +5087,7 @@
 			showNotice(t('g_err', { code: e instanceof GroupError ? e.code : 'send' }), 'long');
 			return false;
 		}
+		sentHere(gid);
 		gc.last = { ...gc.last, [gid]: m };
 		try {
 			await gc.reloadTimeline();
@@ -5641,7 +5615,10 @@
 		const items = list.map((m) => ({ id: m.id, mine: m.mine }));
 		if (!items.length) return;
 		const goneMedia = extractMessageMedia(list);
-		if (chats[peer] && removeMessages(chats[peer], items)) persist(goneMedia);
+		if (chats[peer]) {
+			setRemaining(peer, afterDelete(chats[peer], unread[peer] ?? 0, (x) => items.some((i) => !i.mine && i.id === x.id)));
+			if (removeMessages(chats[peer], items)) persist(goneMedia);
+		}
 		dropPins(peer, items);
 		rememberDeletes(items.map((i) => ({ c: peer, s: 'm' as const, id: i.id, mine: i.mine, ts: Date.now() })));
 	}
@@ -5704,8 +5681,8 @@
 	async function jumpToKey(key: string): Promise<void> {
 		cancelOpenPin();
 		const target = await bubbleOf(key);
-		if (!target) return;
-		target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+		if (!openKey || !target?.isConnected) return;
+		target.scrollIntoView({ block: 'center' });
 		highlighted = key;
 		setTimeout(() => highlighted === key && (highlighted = ''), 1500);
 	}
@@ -5838,6 +5815,21 @@
 	const tickLevel = (m: Message): 'sent' | 'delivered' | 'read' =>
 		m.delivery === 'read' && receipts ? 'read' : m.delivery ? 'delivered' : 'sent';
 </script>
+
+{#snippet unreadLine()}
+	<div class="unread-line" data-unread-line role="separator" aria-label={t('unread_messages')}>{t('unread_messages')}</div>
+{/snippet}
+
+{#snippet jumpButton()}
+	{#if farFromBottom}
+		<div class="jump-wrap">
+			<button type="button" class="jump" title={t('jump_latest')} aria-label={belowCount ? t('jump_latest') + ', ' + t('unread_count', { n: belowCount }) : t('jump_latest')} onclick={jumpToLatest}>
+				<Icon name="chevron-down" size={22} />
+				{#if belowCount}<span class="jump-count" aria-hidden="true">{belowCount > 99 ? '99+' : belowCount}</span>{/if}
+			</button>
+		</div>
+	{/if}
+{/snippet}
 
 <svelte:head>
 	<title>MIGA</title>
@@ -6874,6 +6866,7 @@
 						{#if !prev || !sameDay(prev.ts, message.ts)}
 							<div class="date-sep" data-date-sep><span>{dateLabel(message.ts)}</span></div>
 						{/if}
+						{#if line === itemKey(message)}{@render unreadLine()}{/if}
 						{#if message.sys}
 							<div class="sysline" data-sys={message.sys.k}><span>{sysText(message.sys)}</span></div>
 						{:else}
@@ -6971,11 +6964,7 @@
 					{#if gTypingNames.length}
 						<div class="typing-row" data-typing-row role="status"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="sr">{t(gTypingNames.length > 1 ? 'g_typing_many' : 'g_typing_one', { name: gTypingNames.join(', ') })}</span></div>
 					{/if}
-					{#if farFromBottom}
-						<div class="jump-wrap">
-							<button type="button" class="jump" title={t('jump_latest')} aria-label={t('jump_latest')} onclick={jumpToLatest}><Icon name="chevron-down" size={22} /></button>
-						</div>
-					{/if}
+					{@render jumpButton()}
 				</div>
 				{@render composerArea(gst.id, true)}
 			{:else if activeContact}
@@ -7084,6 +7073,7 @@
 						{#if !prev || !sameDay(prev.ts, message.ts)}
 							<div class="date-sep" data-date-sep><span>{dateLabel(message.ts)}</span></div>
 						{/if}
+						{#if line === itemKey(message)}{@render unreadLine()}{/if}
 						<div
 							class="bubble"
 							class:mine={message.mine}
@@ -7179,14 +7169,7 @@
 					{#if active && typingIn[active] && !(liveIn && liveIn.peer === active)}
 						<div class="typing-row" data-typing-row role="status"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="sr">{t('typing_now')}</span></div>
 					{/if}
-					{#if farFromBottom}
-						<div class="jump-wrap">
-							<button type="button" class="jump" title={t('jump_latest')} aria-label={t('jump_latest')} onclick={jumpToLatest}>
-								<Icon name="chevron-down" size={22} />
-								{#if belowCount}<span class="jump-count" aria-hidden="true">{belowCount > 99 ? '99+' : belowCount}</span>{/if}
-							</button>
-						</div>
-					{/if}
+					{@render jumpButton()}
 				</div>
 
 				{@render composerArea(activeContact.address, false)}
@@ -9339,6 +9322,22 @@
 	/* Jump to latest: a round button pinned to the bottom of the scrolling chat, with the unread count when there is one. */
 	.messages {
 		overflow-x: hidden;
+	}
+	.unread-line {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: 0.65rem;
+		margin: 0.65rem 0 0.25rem;
+		font-size: 0.875rem;
+		font-weight: 600;
+		color: var(--accent);
+	}
+	.unread-line::before, .unread-line::after {
+		content: '';
+		flex: 1;
+		height: 1px;
+		background: currentColor;
 	}
 	.jump-wrap {
 		position: sticky;

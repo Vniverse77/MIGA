@@ -1,0 +1,88 @@
+import { assertEquals } from 'jsr:@std/assert@1';
+import { albumRows, itemKey } from './album.ts';
+import type { GroupMessage } from './groups.ts';
+import { GroupReads, cleanGroupUnread } from './group-read.ts';
+import { afterDelete, cleanReadTime, lineKey, opening, reachedTime, readIndex, unreadTail } from './unread.ts';
+
+const gid = 'a'.repeat(32);
+const messages = (n: number): GroupMessage[] => Array.from({ length: n }, (_, i) => ({
+	gid, id: i.toString(16).padStart(32, '0'), text: 'hello', mine: false, from: 'b'.repeat(64), ts: i + 1
+}));
+
+for (const n of [0, 1, 60, 500, 600]) {
+	Deno.test('opening with ' + n + ' unread and no seen flags', () => {
+		const list = messages(615);
+		const start = opening(list, n);
+		assertEquals(start.ids.length, Math.min(500, n));
+		assertEquals(start.ids[0], n ? itemKey(list[615 - Math.min(500, n)]) : undefined);
+		assertEquals(start.count, Math.max(50, Math.min(500, n) + 2));
+	});
+}
+
+Deno.test('lowest reached row advances once, skips outgoing and system lines and uses relay clocks', () => {
+	const list = messages(12);
+	list[8].mine = true;
+	list[8].ts = 9_999_999;
+	list[10].sys = { k: 'created' };
+	const read = readIndex(list, 4, new Map());
+	assertEquals(read(itemKey(list[5]), 4), []);
+	const reached = read(itemKey(list[8]), 4);
+	assertEquals(reached.map((m) => m.ts), [7, 8]);
+	assertEquals(reachedTime([...reached, list[8]]), 8);
+	assertEquals(read(itemKey(list[8]), 2), []);
+	assertEquals(read(itemKey(list[11]), 2).map((m) => m.ts), [10, 12]);
+	assertEquals(unreadTail(list, 2)[0], list[9]);
+});
+
+Deno.test('album starts before the unread tile, caption row reads the entire album', () => {
+	const list = messages(62);
+	for (let i = 0; i < 4; i++) {
+		list[i].att = { album: { id: gid, i } } as GroupMessage['att'];
+		if (i !== 1) list[i].text = '';
+	}
+	const start = opening(list, 60);
+	const view = albumRows(list);
+	assertEquals(start.count >= list.length, true);
+	assertEquals(lineKey(start.ids, view), itemKey(list[1]));
+	assertEquals(readIndex(list, 60, view.albums)(itemKey(list[1]), 60).length, 2);
+});
+
+Deno.test('deleting read, unread, duplicate or missing messages keeps a stable surviving line', () => {
+	const list = messages(8);
+	const start = opening(list, 3);
+	const deleted = [list[1], list[5], list[5], ...messages(1)];
+	assertEquals(afterDelete(list, 3, (m) => deleted.includes(m as GroupMessage)), 2);
+	assertEquals(lineKey(start.ids, albumRows(list.slice(6))), itemKey(list[6]));
+	assertEquals(lineKey(start.ids, albumRows(list.slice(0, 5))), '');
+});
+
+Deno.test('group history is quiet, live sync counts, deleting a mention clears its mark', () => {
+	const list = messages(4);
+	const cursor = new GroupReads();
+	assertEquals(cursor.add(list[0], true), false);
+	assertEquals(cursor.add(list[1]), true);
+	assertEquals(cursor.add(list[1]), false);
+	cursor.add({ ...list[2], mentionsMe: true });
+	assertEquals(cursor.state, { n: 2, at: true, upTo: 0 });
+	cursor.remove([list[2].id, list[2].id]);
+	assertEquals(cursor.state, { n: 1, at: false, upTo: 0 });
+});
+
+Deno.test('group read never regresses, including after restart or a delayed live copy', () => {
+	const list = messages(6);
+	const cursor = new GroupReads(list, { n: 5, upTo: 0, at: false });
+	cursor.advance(4);
+	cursor.advance(2);
+	assertEquals(cursor.state, { n: 2, at: false, upTo: 4 });
+	const again = new GroupReads(list, cursor.state);
+	assertEquals(again.add(list[2]), false);
+	again.advance(6);
+	assertEquals(again.state.n, 0);
+	assertEquals(again.add(list[3]), false);
+});
+
+Deno.test('untrusted cursor and counter fields are strictly typed', () => {
+	for (const x of [-1, 1.2, NaN, Infinity, '1', null, {}, Number.MAX_SAFE_INTEGER]) assertEquals(cleanReadTime(x), 0);
+	assertEquals(cleanGroupUnread({ bad: { n: 1 }, [gid]: { n: '2' } }), {});
+	assertEquals(cleanGroupUnread({ [gid]: { n: 2, at: 1, upTo: '10' } }), { [gid]: { n: 2, at: false, upTo: 0 } });
+});

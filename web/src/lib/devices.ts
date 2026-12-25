@@ -62,6 +62,7 @@ export type SyncMessage =
 	| { k: 'tomb'; items: Tomb[] }
 	/** This chat was read up to `upTo` (ms) on the sending device. */
 	| { k: 'read'; peer: string; upTo: number }
+	| { k: 'gread'; gid: string; upTo: number }
 	| { k: 'msg'; peer: string; message: Message; name?: string; req?: boolean }
 	/** This device accepted a message request: the chat moves from Requests to chats everywhere. */
 	| { k: 'accept'; peer: string }

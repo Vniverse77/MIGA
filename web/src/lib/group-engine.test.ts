@@ -535,6 +535,7 @@ Deno.test('linked device: group, messages, edits, deletes and settings follow th
 	await a.engine.sendMessage(gid, { text: 'to the account' });
 	await net.pump();
 	const snap = await b.engine.snapshot();
+	assert(snap.every((s) => s.k !== 'gmsg' || s.history === true), 'history must be distinguishable from live messages');
 	assert(snap.some((s) => s.k === 'grp'));
 	assertEquals(snap.filter((s) => s.k === 'gmsg' && !s.message.sys).length, 2);
 	for (const s of snap) await b2.engine.applySync(s);

@@ -44,7 +44,7 @@ export type GroupEvent =
 	| { type: 'group'; gid: string; record: GroupRecord }
 	| { type: 'request'; gid: string }
 	| { type: 'filtered'; gid: string }
-	| { type: 'message'; gid: string; message: GroupMessage; notify: Notify }
+	| { type: 'message'; gid: string; message: GroupMessage; notify: Notify; history?: boolean }
 	| { type: 'edited' | 'deleted'; gid: string; ids: string[]; blobs?: string[] }
 	| { type: 'photo'; gid: string; att: Att | null; by?: string }
 	| { type: 'typing'; gid: string; from: string; on: boolean }
@@ -552,7 +552,10 @@ export class GroupEngine {
 			const list = cleanMsgIds(ids);
 			for (const id of list) await this.d.store.deleteMessage(gid, id);
 			await this.remember(gid, list);
-			if (list.length) this.d.transport.syncAll({ k: 'gdel', gid, ids: list });
+			if (list.length) {
+				this.d.transport.syncAll({ k: 'gdel', gid, ids: list });
+				this.onEvent({ type: 'deleted', gid, ids: list });
+			}
 		});
 	}
 
@@ -833,7 +836,7 @@ export class GroupEngine {
 					return;
 				}
 				await this.d.store.putMessage(msg);
-				this.onEvent({ type: 'message', gid: msg.gid, message: msg, notify: 'silent' });
+				this.onEvent({ type: 'message', gid: msg.gid, message: msg, notify: 'silent', history: m.history === true });
 			} else if (m.k === 'gdel') {
 				if (!isGid(m.gid)) return;
 				const ids = cleanMsgIds(m.ids);
@@ -873,7 +876,7 @@ export class GroupEngine {
 		return this.run(async () => {
 			const items: GroupSync[] = this.list().map((rec) => ({ k: 'grp' as const, rec }));
 			for (const rec of this.list()) {
-				for (const message of await this.d.store.listMessages(rec.state.id)) items.push({ k: 'gmsg', gid: rec.state.id, message });
+				for (const message of await this.d.store.listMessages(rec.state.id)) items.push({ k: 'gmsg', gid: rec.state.id, message, history: true });
 			}
 			return items;
 		});

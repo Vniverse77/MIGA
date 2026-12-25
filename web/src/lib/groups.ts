@@ -135,7 +135,7 @@ export function cleanSys(value: unknown, known: string[]): SysLine | undefined {
 /** Sync between my own devices (sealed with the account sync key, like the other kinds). */
 export type GroupSync =
 	| { k: 'grp'; rec: GroupRecord }
-	| { k: 'gmsg'; gid: string; message: GroupMessage }
+	| { k: 'gmsg'; gid: string; message: GroupMessage; history?: true }
 	| { k: 'gdel'; gid: string; ids: string[] }
 	| { k: 'gedit'; gid: string; id: string; text: string; ts: number }
 	| { k: 'gphoto'; gid: string; att: Att | null; ts: number; by?: string };
