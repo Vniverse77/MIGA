@@ -1,8 +1,10 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { t } from '../i18n.svelte';
 	import Logo from '../Logo.svelte';
 	import type { LockRuntime } from './lock.svelte';
 	import { loadBackupInfo } from '../storage';
+	import { nextLockScreenMode } from '../app-lock';
 
 	let {
 		lock,
@@ -21,21 +23,22 @@
 	let fileBytes = $state<Uint8Array | null>(null);
 	let mode = $state<'unlock' | 'forgot' | 'renew' | 'erase1' | 'erase2'>('unlock');
 	let tick = $state(0);
+	let wasDamaged = false;
 	const backup = loadBackupInfo();
 
 	$effect(() => {
-		if (lock.mustRenew) {
-			mode = 'renew';
-			return;
-		}
-		if (mode === 'renew') {
-			mode = lock.view.state === 'damaged' ? 'forgot' : 'unlock';
+		const mustRenew = lock.mustRenew;
+		const state = lock.view.state;
+		const current = untrack(() => mode);
+		const next = nextLockScreenMode(current, mustRenew, state, wasDamaged);
+		wasDamaged = state === 'damaged';
+		if (next === current) return;
+		mode = next;
+		if (current === 'renew') {
 			code = '';
 			again = '';
 			notice = '';
-			return;
 		}
-		if (lock.view.state === 'damaged') mode = 'forgot';
 	});
 
 	$effect(() => {
