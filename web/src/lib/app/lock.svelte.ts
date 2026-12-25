@@ -14,6 +14,7 @@ import {
 	monoClock,
 	persistWait,
 	pickLockRecord,
+	sameLock,
 	readLock,
 	readLockState,
 	shouldLockAfterHide,
@@ -226,11 +227,9 @@ export function createLockRuntime() {
 			writeLockChecked(store, picked.record);
 			lastWritten = JSON.stringify(picked.record);
 		}
-		if (picked.record === null) {
-			record = readLockState(store, independentMark());
-			return;
-		}
-		record = picked.record;
+		const next = picked.record === null ? readLockState(store, independentMark()) : picked.record;
+		if (sameLock(record, next)) return;
+		record = next;
 	}
 
 	function load(): void {
