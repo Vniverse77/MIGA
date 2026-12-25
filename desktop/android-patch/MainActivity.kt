@@ -67,6 +67,7 @@ class MainActivity : TauriActivity() {
   // in app cache that is always deleted afterwards (also on cancel or error).
   private var pendingSave: ByteArray? = null
   private var pendingSaveFile: java.io.File? = null
+  private var pendingSaveId: String? = null
   private val saveStagingLock = Any()
   private var stagingSaveFile: java.io.File? = null
   private var stagingSaveStream: java.io.FileOutputStream? = null
@@ -115,7 +116,17 @@ class MainActivity : TauriActivity() {
     Thread { deleteStaleSaveFiles(keepActive) }.start()
   }
 
+  private fun answerSave(result: String, saveId: String?) {
+    val r = org.json.JSONObject.quote(result)
+    val sid = org.json.JSONObject.quote(saveId ?: "")
+    runOnUiThread {
+      web?.evaluateJavascript("window.__migaSaved && window.__migaSaved($r, $sid)", null)
+    }
+  }
+
   private fun finishDocumentSave(uri: Uri?, ok: Boolean) {
+    val saveId = pendingSaveId
+    pendingSaveId = null
     val bytes = pendingSave
     pendingSave = null
     val file = synchronized(saveStagingLock) {
@@ -126,7 +137,7 @@ class MainActivity : TauriActivity() {
     }
     if (!ok || uri == null) {
       try { file?.delete() } catch (_: Exception) {}
-      web?.evaluateJavascript("window.__migaSaved && window.__migaSaved('cancelled')", null)
+      answerSave("cancelled", saveId)
       return
     }
     Thread {
@@ -156,9 +167,7 @@ class MainActivity : TauriActivity() {
         try { file?.delete() } catch (_: Exception) {}
         if (file != null) synchronized(saveStagingLock) { writingSaveFiles.remove(file) }
       }
-      runOnUiThread {
-        web?.evaluateJavascript("window.__migaSaved && window.__migaSaved('$answer')", null)
-      }
+      answerSave(answer, saveId)
     }.start()
   }
 
@@ -966,11 +975,15 @@ class MainActivity : TauriActivity() {
 
     // platform.saveFile: base64 bytes of a file; the answer comes back through window.__migaSaved.
     @JavascriptInterface
-    fun saveFile(name: String, base64: String, mime: String) {
+    fun saveFile(name: String, base64: String, mime: String, saveId: String) {
       runOnUiThread {
+        val replaced = pendingSaveId
+        pendingSaveId = null
+        if (replaced != null && replaced != saveId) answerSave("error", replaced)
         try {
           dropPendingSaveFile()
           pendingSave = Base64.decode(base64, Base64.DEFAULT)
+          pendingSaveId = saveId
           val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = mime
@@ -979,7 +992,8 @@ class MainActivity : TauriActivity() {
           createDocument.launch(intent)
         } catch (e: Exception) {
           pendingSave = null
-          web?.evaluateJavascript("window.__migaSaved && window.__migaSaved('error')", null)
+          pendingSaveId = null
+          answerSave("error", saveId)
         }
       }
     }
@@ -1040,7 +1054,7 @@ class MainActivity : TauriActivity() {
     }
 
     @JavascriptInterface
-    fun saveCommit(id: String, name: String, mime: String) {
+    fun saveCommit(id: String, name: String, mime: String, saveId: String) {
       var prevPending: java.io.File? = null
       val staged: java.io.File? = synchronized(saveStagingLock) {
         if (id.isEmpty() || id != stagingSaveId) return@synchronized null
@@ -1062,13 +1076,17 @@ class MainActivity : TauriActivity() {
       }
       try { prevPending?.delete() } catch (_: Exception) {}
       runOnUiThread {
+        val replaced = pendingSaveId
+        pendingSaveId = null
+        if (replaced != null && replaced != saveId) answerSave("error", replaced)
         if (staged == null || !staged.exists()) {
           dropPendingSaveFile()
-          web?.evaluateJavascript("window.__migaSaved && window.__migaSaved('error')", null)
+          answerSave("error", saveId)
           return@runOnUiThread
         }
         try {
           pendingSave = null
+          pendingSaveId = saveId
           val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = mime
@@ -1076,9 +1094,10 @@ class MainActivity : TauriActivity() {
           }
           createDocument.launch(intent)
         } catch (e: Exception) {
+          pendingSaveId = null
           dropPendingSaveFile()
           try { staged.delete() } catch (_: Exception) {}
-          web?.evaluateJavascript("window.__migaSaved && window.__migaSaved('error')", null)
+          answerSave("error", saveId)
         }
       }
     }

@@ -3,6 +3,44 @@
 export const SAVE_CHUNK_BYTES = 512 * 1024;
 export const SAVE_SINGLE_MAX = 512 * 1024;
 
+export type SaveResult = 'saved' | 'cancelled';
+
+/** Tracks in-flight native save requests by local id so a slow earlier save cannot settle a newer one. */
+export function createSaveTracker() {
+	let seq = 0;
+	const pending = new Map<string, { resolve: (r: SaveResult) => void; reject: (e: Error) => void }>();
+	return {
+		begin(launch: (saveId: string) => void): Promise<SaveResult> {
+			const saveId = `s${++seq}`;
+			return new Promise<SaveResult>((resolve, reject) => {
+				pending.set(saveId, { resolve, reject });
+				try {
+					launch(saveId);
+				} catch (e) {
+					pending.delete(saveId);
+					reject(e instanceof Error ? e : new Error('save failed'));
+				}
+			});
+		},
+		answer(result: string, saveId?: string): void {
+			let targetId = saveId;
+			if (!targetId) {
+				if (pending.size !== 1) return;
+				targetId = pending.keys().next().value;
+			}
+			if (!targetId) return;
+			const waiting = pending.get(targetId);
+			if (!waiting) return;
+			pending.delete(targetId);
+			if (result === 'saved' || result === 'cancelled') waiting.resolve(result);
+			else waiting.reject(new Error('save failed'));
+		},
+		get size(): number {
+			return pending.size;
+		}
+	};
+}
+
 export type SaveBridge = {
 	single(name: string, base64: string, mime: string): Promise<'saved' | 'cancelled'>;
 	start?: () => string;

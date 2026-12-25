@@ -24,7 +24,7 @@ import {
 } from './types';
 import { QuietLast } from '../album';
 import { browserDownload } from './download';
-import { saveViaBridge } from '../save-file';
+import { createSaveTracker, saveViaBridge } from '../save-file';
 import { webNotifier } from './webnotify';
 import { browserBackupTarget } from './backup-web';
 
@@ -32,10 +32,10 @@ type Native = {
 	setChrome(c: string, l: boolean): void;
 	setBottom(c: string): void;
 	setCanGoBack(can: boolean): void;
-	saveFile?(name: string, base64: string, mime: string): void;
+	saveFile?(name: string, base64: string, mime: string, saveId: string): void;
 	saveStart?(): string;
 	saveChunk?(id: string, base64: string): boolean;
-	saveCommit?(id: string, name: string, mime: string): void;
+	saveCommit?(id: string, name: string, mime: string, saveId: string): void;
 	saveAbort?(id: string): void;
 	clearSaveCache?(): void;
 	notifyPermission?(): string;
@@ -83,7 +83,7 @@ type Native = {
 // MainActivity.kt registers this object; it is absent in a plain browser.
 const native = () => (typeof window === 'undefined' ? undefined : (window as unknown as { MigaNative?: Native }).MigaNative);
 
-let saving: { resolve: (r: 'saved' | 'cancelled') => void; reject: (e: Error) => void } | null = null;
+const saveTracker = createSaveTracker();
 let sharing: ((r: 'done' | 'unavailable') => void) | null = null;
 // MainActivity.kt answers here after the system share sheet closed or could not open.
 function answerShare(result: string): void {
@@ -106,35 +106,23 @@ function shareText(text: string): Promise<'done' | 'busy' | 'unavailable'> {
 	});
 }
 // MainActivity.kt answers here after the system "create document" screen closed: 'saved', 'cancelled' or 'error'.
-function answerSave(result: string): void {
-	const waiting = saving;
-	saving = null;
-	if (result === 'saved' || result === 'cancelled') waiting?.resolve(result);
-	else waiting?.reject(new Error('save failed'));
+function answerSave(result: string, saveId?: string): void {
+	saveTracker.answer(result, saveId);
 }
 
 function saveFile(name: string, data: Uint8Array, mime: string): Promise<'saved' | 'cancelled'> {
 	const n = native();
 	if (!n?.saveFile && !n?.saveStart) return browserDownload(name, data, mime);
-	(window as unknown as { __migaSaved?: (result: string) => void }).__migaSaved = answerSave;
-	const waitResult = (launch: () => void) =>
-		new Promise<'saved' | 'cancelled'>((resolve, reject) => {
-			saving = { resolve, reject };
-			try {
-				launch();
-			} catch (e) {
-				saving = null;
-				reject(e instanceof Error ? e : new Error('save failed'));
-			}
-		});
+	(window as unknown as { __migaSaved?: (result: string, saveId?: string) => void }).__migaSaved = answerSave;
+	const waitResult = (launch: (saveId: string) => void) => saveTracker.begin(launch);
 	return saveViaBridge(name, data, mime, {
 		single: (fileName, b64, fileMime) => {
 			if (!n.saveFile) return Promise.reject(new Error('saveFile unavailable'));
-			return waitResult(() => n.saveFile!(fileName, b64, fileMime));
+			return waitResult((saveId) => n.saveFile!(fileName, b64, fileMime, saveId));
 		},
 		start: n.saveStart ? () => n.saveStart!() : undefined,
 		chunk: n.saveChunk ? (id, b64) => n.saveChunk!(id, b64) : undefined,
-		commit: n.saveCommit ? (id, fileName, fileMime) => waitResult(() => n.saveCommit!(id, fileName, fileMime)) : undefined,
+		commit: n.saveCommit ? (id, fileName, fileMime) => waitResult((saveId) => n.saveCommit!(id, fileName, fileMime, saveId)) : undefined,
 		abort: n.saveAbort ? (id) => n.saveAbort!(id) : undefined
 	});
 }

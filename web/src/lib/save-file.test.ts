@@ -174,3 +174,87 @@ Deno.test('Item 2: finishDocumentSave deletes empty document and answers error w
 		'Missing pending data on RESULT_OK must drop the empty document and answer error'
 	);
 });
+
+Deno.test('Finding 7: Android saves use per-save IDs so a slow first save never settles a second save', async () => {
+	const saveMod = await import('./save-file.ts');
+	assertEquals(typeof (saveMod as Record<string, unknown>).createSaveTracker, 'function', 'save-file.ts must export createSaveTracker');
+	const tracker = (
+		saveMod as {
+			createSaveTracker: () => {
+				begin: (launch: (saveId: string) => void) => Promise<'saved' | 'cancelled'>;
+				answer: (result: string, saveId?: string) => void;
+				size: number;
+			};
+		}
+	).createSaveTracker();
+
+	const ids: string[] = [];
+	let s1Done = '';
+	let s2Done = '';
+	const p1 = tracker.begin((id) => ids.push(id)).then((r) => (s1Done = r));
+	const p2 = tracker.begin((id) => ids.push(id)).then((r) => (s2Done = r));
+	assertEquals(ids.length, 2);
+	assertEquals(ids[0] !== ids[1], true, 'each save must get a distinct saveId');
+
+	// Save 1 finishes while Save 2 picker is still open.
+	tracker.answer('saved', ids[0]);
+	await p1;
+	await Promise.resolve();
+	assertEquals(s1Done, 'saved');
+	assertEquals(s2Done, '', 'a slow Save 1 answer must never settle Save 2');
+	assertEquals(tracker.size, 1);
+
+	// Duplicate answer for Save 1 must also be ignored.
+	tracker.answer('saved', ids[0]);
+	await Promise.resolve();
+	assertEquals(s2Done, '');
+
+	// Save 2 cancels cleanly.
+	tracker.answer('cancelled', ids[1]);
+	await p2;
+	assertEquals(s2Done, 'cancelled');
+	assertEquals(tracker.size, 0);
+
+	// Real mobile.ts platform.saveFile test with mock window.MigaNative.
+	const origWindow = (globalThis as Record<string, unknown>).window;
+	const calls: { name: string; saveId: string | undefined }[] = [];
+	const mockWin: Record<string, unknown> = {
+		MigaNative: {
+			saveFile(name: string, _b64: string, _mime: string, saveId?: string) {
+				calls.push({ name, saveId });
+			}
+		}
+	};
+	Object.defineProperty(globalThis, 'window', { value: mockWin, configurable: true, writable: true });
+	try {
+		const { platform: mobile } = await import('./platform/mobile.ts');
+		let r1 = '';
+		let r2 = '';
+		const m1 = mobile.saveFile('first.jpg', new Uint8Array([1, 2]), 'image/jpeg').then((r) => (r1 = r));
+		const m2 = mobile.saveFile('backup.miga', new Uint8Array([3, 4]), 'application/octet-stream').then((r) => (r2 = r));
+		assertEquals(calls.length, 2);
+		assertEquals(typeof calls[0].saveId, 'string');
+		assertEquals(typeof calls[1].saveId, 'string');
+		assertEquals(calls[0].saveId !== calls[1].saveId, true);
+
+		const cb = mockWin.__migaSaved as (result: string, saveId?: string) => void;
+		cb('saved', calls[0].saveId);
+		await m1;
+		await Promise.resolve();
+		assertEquals(r1, 'saved');
+		assertEquals(r2, '', 'mobile.saveFile must not settle second save when first finishes');
+
+		cb('cancelled', calls[1].saveId);
+		await m2;
+		assertEquals(r2, 'cancelled');
+	} finally {
+		Object.defineProperty(globalThis, 'window', { value: origWindow, configurable: true, writable: true });
+	}
+
+	// MainActivity.kt must accept saveId and pass it back to window.__migaSaved.
+	const kt = await Deno.readTextFile(new URL('../../../desktop/android-patch/MainActivity.kt', import.meta.url));
+	assertEquals(kt.includes('private var pendingSaveId'), true, 'MainActivity.kt must track pendingSaveId');
+	assertEquals(kt.includes('fun saveFile(name: String, base64: String, mime: String, saveId: String)'), true);
+	assertEquals(kt.includes('fun saveCommit(id: String, name: String, mime: String, saveId: String)'), true);
+	assertEquals(kt.includes('window.__migaSaved(') && kt.includes('pendingSaveId'), true);
+});
