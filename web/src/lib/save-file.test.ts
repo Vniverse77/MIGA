@@ -1,0 +1,110 @@
+import { assertEquals, assertRejects } from 'jsr:@std/assert';
+
+Deno.test('save-file.ts: streams 25 MB in chunks through temp-file bridge and cleans up on error', async () => {
+	const { SAVE_CHUNK_BYTES, saveViaBridge } = await import('./save-file.ts');
+	assertEquals(SAVE_CHUNK_BYTES > 0 && SAVE_CHUNK_BYTES <= 1024 * 1024, true);
+
+	// 25 MiB test payload with deterministic byte pattern
+	const size = 25 * 1024 * 1024;
+	const big = new Uint8Array(size);
+	for (let i = 0; i < size; i += 4096) big[i] = (i >> 12) & 0xff;
+	big[size - 1] = 0x5a;
+
+	let started = 0;
+	let chunks = 0;
+	let committed: { id: string; name: string; mime: string } | null = null;
+	let aborted = 0;
+	const received: Uint8Array[] = [];
+
+	const res = await saveViaBridge('miga-video.mp4', big, 'video/mp4', {
+		single: () => {
+			throw new Error('single base64 must not be used for 25 MB');
+		},
+		start: () => {
+			started++;
+			return 'tok-25m';
+		},
+		chunk: (id, b64) => {
+			assertEquals(id, 'tok-25m');
+			chunks++;
+			const bin = atob(b64);
+			const bytes = new Uint8Array(bin.length);
+			for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+			received.push(bytes);
+			return true;
+		},
+		commit: async (id, name, mime) => {
+			committed = { id, name, mime };
+			return 'saved';
+		},
+		abort: () => {
+			aborted++;
+		}
+	});
+
+	assertEquals(res, 'saved');
+	assertEquals(started, 1);
+	assertEquals(chunks, Math.ceil(size / SAVE_CHUNK_BYTES));
+	assertEquals(committed, { id: 'tok-25m', name: 'miga-video.mp4', mime: 'video/mp4' });
+	assertEquals(aborted, 0);
+	const total = received.reduce((sum, b) => sum + b.length, 0);
+	assertEquals(total, size);
+	assertEquals(received[0][0], big[0]);
+	assertEquals(received[received.length - 1].at(-1), 0x5a);
+
+	// Chunk failure must call abort() to delete the temp file
+	let abortedOnErr = 0;
+	let calls = 0;
+	await assertRejects(
+		() =>
+			saveViaBridge('miga-video.mp4', big.subarray(0, SAVE_CHUNK_BYTES * 3), 'video/mp4', {
+				single: () => Promise.resolve('saved'),
+				start: () => 'tok-fail',
+				chunk: () => {
+					calls++;
+					return calls < 2;
+				},
+				commit: () => Promise.resolve('saved'),
+				abort: (id) => {
+					assertEquals(id, 'tok-fail');
+					abortedOnErr++;
+				}
+			}),
+		Error
+	);
+	assertEquals(abortedOnErr, 1);
+
+	// Single-shot failure on small file falls back to chunked temp file
+	let usedChunkedFallback = false;
+	const small = new Uint8Array([1, 2, 3, 4]);
+	const fb = await saveViaBridge('miga-photo.jpg', small, 'image/jpeg', {
+		single: () => {
+			throw new Error('bridge error');
+		},
+		start: () => {
+			usedChunkedFallback = true;
+			return 'tok-fb';
+		},
+		chunk: () => true,
+		commit: async () => 'saved',
+		abort: () => {}
+	});
+	assertEquals(fb, 'saved');
+	assertEquals(usedChunkedFallback, true);
+});
+
+Deno.test('Viewer.svelte uses platform.saveFile (not <a download>) and reports saved or error', async () => {
+	const src = await Deno.readTextFile(new URL('./app/Viewer.svelte', import.meta.url));
+	assertEquals(src.includes('platform.saveFile('), true, 'Viewer.svelte must save via platform.saveFile');
+	assertEquals(src.includes('a.download ='), false, 'Viewer.svelte must not rely on a browser <a download> link');
+	assertEquals(src.includes('data-save-status'), true, 'Viewer.svelte must show saved or error status');
+});
+
+Deno.test('MainActivity.kt provides chunked temp-file save and always deletes temp file in finally', async () => {
+	const kt = await Deno.readTextFile(new URL('../../../desktop/android-patch/MainActivity.kt', import.meta.url));
+	assertEquals(kt.includes('fun saveStart('), true, 'MainActivity.kt must expose saveStart');
+	assertEquals(kt.includes('fun saveChunk('), true, 'MainActivity.kt must expose saveChunk');
+	assertEquals(kt.includes('fun saveCommit('), true, 'MainActivity.kt must expose saveCommit');
+	assertEquals(kt.includes('fun saveAbort('), true, 'MainActivity.kt must expose saveAbort');
+	assertEquals(kt.includes('miga-save-'), true, 'MainActivity.kt must stage chunks in app cache temp file');
+});

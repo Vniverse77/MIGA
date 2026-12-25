@@ -8,6 +8,7 @@
 	import { extFor, type Att } from '../attach';
 	import { t } from '../i18n.svelte';
 	import { AttachError, fetchMedia, loadMedia } from '../media';
+	import { platform } from '../platform';
 	import { lockAxis, shouldCommit, velocity } from './gestures';
 	import PlayMark from './PlayMark.svelte';
 	import { clampView, FIT, isDoubleTap, pan, pinch, TAP_SLOP, toggle, wheelFactor, zoomAt, type Point, type Size, type Tap, type View } from './zoom';
@@ -27,8 +28,25 @@
 	let opened = $state(true);
 	const own: string[] = [];
 	let gone = false;
+	let saving = $state(false);
+	let saveStatus = $state<{ text: string; err: boolean } | null>(null);
+	let saveTimer: ReturnType<typeof setTimeout> | undefined;
+	function showSaveStatus(text: string, err: boolean): void {
+		clearTimeout(saveTimer);
+		saveStatus = { text, err };
+		saveTimer = setTimeout(() => {
+			saveStatus = null;
+			saveTimer = undefined;
+		}, err ? 8000 : 4000);
+	}
+	function clearSaveStatus(): void {
+		clearTimeout(saveTimer);
+		saveTimer = undefined;
+		saveStatus = null;
+	}
 	onDestroy(() => {
 		gone = true;
+		clearTimeout(saveTimer);
 		for (const u of own) URL.revokeObjectURL(u);
 	});
 	function keep(i: number, blob: Blob): void {
@@ -76,6 +94,7 @@
 	$effect(() => {
 		void at;
 		view = FIT;
+		clearSaveStatus();
 	});
 	$effect(() => {
 		strip?.children[at]?.scrollIntoView({ block: 'nearest', inline: 'center' });
@@ -163,13 +182,25 @@
 		if (twice) view = toggle(view, tap, ...sizes());
 	}
 
-	function save(): void {
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = `miga-${video ? 'video' : 'photo'}.${extFor(items[at].mime)}`;
-		document.body.appendChild(a);
-		a.click();
-		a.remove();
+	async function save(): Promise<void> {
+		if (saving) return;
+		const item = items[at];
+		const u = urls[at];
+		if (!item || !u) return;
+		saving = true;
+		clearSaveStatus();
+		try {
+			const stored: Blob | null = await loadMedia(item.blob).catch(() => null);
+			const blob: Blob = stored ?? (await fetch(u).then((r) => r.blob()));
+			const bytes = new Uint8Array(await blob.arrayBuffer());
+			const name = `miga-${isVideo(item) ? 'video' : 'photo'}.${extFor(item.mime)}`;
+			const result = await platform.saveFile(name, bytes, item.mime);
+			if (!gone && result === 'saved') showSaveStatus(t('att_saved'), false);
+		} catch {
+			if (!gone) showSaveStatus(t('att_save_failed'), true);
+		} finally {
+			saving = false;
+		}
 	}
 
 	function onKey(e: KeyboardEvent): void {
@@ -200,7 +231,7 @@
 <div class="viewer" role="dialog" aria-modal="true" aria-label={t('att_img_alt')} onwheel={onWheel}>
 	<div class="bar">
 		{#if items.length > 1}<span class="count" data-count aria-live="polite">{at + 1} / {items.length}</span>{/if}
-		<button type="button" class="save" disabled={!url} onclick={save} aria-label={t('att_save')} title={t('att_save')}><Icon name="download" /></button>
+		<button type="button" class="save" disabled={!url || saving} onclick={() => void save()} aria-label={t('att_save')} title={t('att_save')}><Icon name="download" /></button>
 		<button type="button" class="close" bind:this={closeBtn} onclick={onclose} aria-label={t('att_close')} title={t('att_close')}><Icon name="close" /></button>
 	</div>
 	<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
@@ -250,6 +281,11 @@
 		</div>
 	{:else if !video}
 		<p class="hint">{touch ? t('att_zoom_hint_touch') : t('att_zoom_hint')}</p>
+	{/if}
+	{#if saveStatus}
+		<div class="save-toast-wrap" role={saveStatus.err ? 'alert' : 'status'} aria-live={saveStatus.err ? 'assertive' : 'polite'}>
+			<button type="button" class="save-toast" class:err={saveStatus.err} data-save-status={saveStatus.err ? 'error' : 'saved'} title={t('close')} aria-label="{saveStatus.text}. {t('close')}" onclick={clearSaveStatus}>{saveStatus.text}</button>
+		</div>
 	{/if}
 </div>
 
@@ -411,5 +447,29 @@
 		color: rgba(255, 255, 255, 0.55);
 		font-size: 0.8em;
 		text-align: center;
+	}
+	.save-toast-wrap {
+		position: absolute;
+		left: 50%;
+		bottom: calc(1.25rem + env(safe-area-inset-bottom));
+		z-index: 3;
+		transform: translateX(-50%);
+		max-width: calc(100% - 2rem);
+		pointer-events: none;
+	}
+	.save-toast {
+		pointer-events: auto;
+		padding: 0.5rem 0.9rem;
+		border: 1px solid rgba(255, 255, 255, 0.28);
+		border-radius: var(--radius);
+		background: rgba(20, 20, 24, 0.92);
+		color: #f2f2f2;
+		font: inherit;
+		font-size: 0.88rem;
+		cursor: pointer;
+	}
+	.save-toast.err {
+		border-color: rgba(240, 82, 82, 0.7);
+		color: #ffb4b4;
 	}
 </style>

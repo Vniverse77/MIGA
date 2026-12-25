@@ -24,6 +24,7 @@ import {
 } from './types';
 import { QuietLast } from '../album';
 import { browserDownload } from './download';
+import { saveViaBridge } from '../save-file';
 import { webNotifier } from './webnotify';
 import { browserBackupTarget } from './backup-web';
 
@@ -32,6 +33,10 @@ type Native = {
 	setBottom(c: string): void;
 	setCanGoBack(can: boolean): void;
 	saveFile?(name: string, base64: string, mime: string): void;
+	saveStart?(): string;
+	saveChunk?(id: string, base64: string): boolean;
+	saveCommit?(id: string, name: string, mime: string): void;
+	saveAbort?(id: string): void;
 	notifyPermission?(): string;
 	requestNotifyPermission?(): void;
 	notify?(tag: string, title: string, body: string): void;
@@ -101,13 +106,27 @@ function answerSave(result: string): void {
 
 function saveFile(name: string, data: Uint8Array, mime: string): Promise<'saved' | 'cancelled'> {
 	const n = native();
-	if (!n?.saveFile) return browserDownload(name, data, mime);
-	let binary = '';
-	for (let i = 0; i < data.length; i += 0x8000) binary += String.fromCharCode(...data.subarray(i, i + 0x8000));
+	if (!n?.saveFile && !n?.saveStart) return browserDownload(name, data, mime);
 	(window as unknown as { __migaSaved?: (result: string) => void }).__migaSaved = answerSave;
-	return new Promise((resolve, reject) => {
-		saving = { resolve, reject };
-		n.saveFile!(name, btoa(binary), mime);
+	const waitResult = (launch: () => void) =>
+		new Promise<'saved' | 'cancelled'>((resolve, reject) => {
+			saving = { resolve, reject };
+			try {
+				launch();
+			} catch (e) {
+				saving = null;
+				reject(e instanceof Error ? e : new Error('save failed'));
+			}
+		});
+	return saveViaBridge(name, data, mime, {
+		single: (fileName, b64, fileMime) => {
+			if (!n.saveFile) return Promise.reject(new Error('saveFile unavailable'));
+			return waitResult(() => n.saveFile!(fileName, b64, fileMime));
+		},
+		start: n.saveStart ? () => n.saveStart!() : undefined,
+		chunk: n.saveChunk ? (id, b64) => n.saveChunk!(id, b64) : undefined,
+		commit: n.saveCommit ? (id, fileName, fileMime) => waitResult(() => n.saveCommit!(id, fileName, fileMime)) : undefined,
+		abort: n.saveAbort ? (id) => n.saveAbort!(id) : undefined
 	});
 }
 

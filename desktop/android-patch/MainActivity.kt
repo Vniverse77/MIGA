@@ -62,25 +62,78 @@ class MainActivity : TauriActivity() {
   }
   private val backdrop = TwoTone()
 
-  // Saving a key backup: the system "create document" screen lets the person pick where the file goes, so the
-  // app needs no storage permission. The bytes wait here until a location is chosen; nothing is uploaded.
+  // Saving a file: the system "create document" screen lets the person pick where the file goes, so the
+  // app needs no storage permission. Small files wait in memory; large files stream in chunks into a temp file
+  // in app cache that is always deleted afterwards (also on cancel or error).
   private var pendingSave: ByteArray? = null
-  private val createDocument = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+  private var pendingSaveFile: java.io.File? = null
+  private val saveStagingLock = Any()
+  private var stagingSaveFile: java.io.File? = null
+  private var stagingSaveStream: java.io.FileOutputStream? = null
+  private var stagingSaveId: String? = null
+  private var stagingSaveBytes: Long = 0L
+  private val maxSaveBytes: Long = 100L * 1024L * 1024L
+
+  private fun dropSaveStaging() {
+    synchronized(saveStagingLock) {
+      try { stagingSaveStream?.close() } catch (_: Exception) {}
+      stagingSaveStream = null
+      try { stagingSaveFile?.delete() } catch (_: Exception) {}
+      stagingSaveFile = null
+      stagingSaveId = null
+      stagingSaveBytes = 0L
+    }
+  }
+
+  private fun dropPendingSaveFile() {
+    val file = pendingSaveFile
+    pendingSaveFile = null
+    try { file?.delete() } catch (_: Exception) {}
+  }
+
+  private fun finishDocumentSave(uri: Uri?, ok: Boolean) {
     val bytes = pendingSave
     pendingSave = null
-    val uri: Uri? = result.data?.data
-    val answer = when {
-      bytes == null || result.resultCode != RESULT_OK || uri == null -> "cancelled"
-      else -> try {
-        contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: throw java.io.IOException("no stream")
+    val file = pendingSaveFile
+    pendingSaveFile = null
+    if (!ok || uri == null || (bytes == null && file == null)) {
+      try { file?.delete() } catch (_: Exception) {}
+      web?.evaluateJavascript("window.__migaSaved && window.__migaSaved('cancelled')", null)
+      return
+    }
+    Thread {
+      val answer = try {
+        contentResolver.openOutputStream(uri, "wt")?.use { out ->
+          if (file != null) {
+            java.io.FileInputStream(file).use { input ->
+              val buf = ByteArray(65536)
+              while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+              }
+            }
+          } else if (bytes != null) {
+            out.write(bytes)
+          }
+          out.flush()
+        } ?: throw java.io.IOException("no stream")
         "saved"
       } catch (e: Exception) {
-        // The save screen already created the document; an empty file named like a backup only misleads later.
+        // The save screen already created the document; an empty file only misleads later.
         dropIfEmpty(uri)
         "error"
+      } finally {
+        try { file?.delete() } catch (_: Exception) {}
       }
-    }
-    web?.evaluateJavascript("window.__migaSaved && window.__migaSaved('$answer')", null)
+      runOnUiThread {
+        web?.evaluateJavascript("window.__migaSaved && window.__migaSaved('$answer')", null)
+      }
+    }.start()
+  }
+
+  private val createDocument = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    finishDocumentSave(result.data?.data, result.resultCode == RESULT_OK)
   }
 
   // Automatic backup: the person picks the backup document once; the grant is persisted so the page can rewrite the same
@@ -324,6 +377,8 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    dropSaveStaging()
+    dropPendingSaveFile()
     watchMicrophone(false)
     main.removeCallbacks(sleepAgain)
     unregisterReceiver(wakePage)
@@ -672,6 +727,7 @@ class MainActivity : TauriActivity() {
     fun saveFile(name: String, base64: String, mime: String) {
       runOnUiThread {
         try {
+          dropPendingSaveFile()
           pendingSave = Base64.decode(base64, Base64.DEFAULT)
           val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -681,6 +737,95 @@ class MainActivity : TauriActivity() {
           createDocument.launch(intent)
         } catch (e: Exception) {
           pendingSave = null
+          web?.evaluateJavascript("window.__migaSaved && window.__migaSaved('error')", null)
+        }
+      }
+    }
+
+    // Chunked save into app cache temp file for large files (25 MB+); temp file is always deleted after save, cancel or error.
+    @JavascriptInterface
+    fun saveStart(): String {
+      return synchronized(saveStagingLock) {
+        dropSaveStaging()
+        try {
+          val file = java.io.File.createTempFile("miga-save-", ".tmp", cacheDir)
+          stagingSaveFile = file
+          stagingSaveStream = java.io.FileOutputStream(file)
+          val id = java.util.UUID.randomUUID().toString()
+          stagingSaveId = id
+          stagingSaveBytes = 0L
+          id
+        } catch (e: Exception) {
+          dropSaveStaging()
+          ""
+        }
+      }
+    }
+
+    @JavascriptInterface
+    fun saveChunk(id: String, base64: String): Boolean {
+      return synchronized(saveStagingLock) {
+        val stream = stagingSaveStream
+        if (id.isEmpty() || id != stagingSaveId || stream == null) return false
+        try {
+          val bytes = Base64.decode(base64, Base64.DEFAULT)
+          if (stagingSaveBytes + bytes.size > maxSaveBytes) {
+            dropSaveStaging()
+            return false
+          }
+          stream.write(bytes)
+          stagingSaveBytes += bytes.size
+          true
+        } catch (e: Exception) {
+          dropSaveStaging()
+          false
+        }
+      }
+    }
+
+    @JavascriptInterface
+    fun saveAbort(id: String) {
+      synchronized(saveStagingLock) {
+        if (id.isEmpty() || id == stagingSaveId) dropSaveStaging()
+      }
+    }
+
+    @JavascriptInterface
+    fun saveCommit(id: String, name: String, mime: String) {
+      val staged: java.io.File? = synchronized(saveStagingLock) {
+        if (id.isEmpty() || id != stagingSaveId) return@synchronized null
+        try {
+          stagingSaveStream?.flush()
+          stagingSaveStream?.close()
+        } catch (_: Exception) {
+          dropSaveStaging()
+          return@synchronized null
+        }
+        val f = stagingSaveFile
+        stagingSaveStream = null
+        stagingSaveFile = null
+        stagingSaveId = null
+        stagingSaveBytes = 0L
+        f
+      }
+      runOnUiThread {
+        if (staged == null || !staged.exists()) {
+          web?.evaluateJavascript("window.__migaSaved && window.__migaSaved('error')", null)
+          return@runOnUiThread
+        }
+        try {
+          pendingSave = null
+          dropPendingSaveFile()
+          pendingSaveFile = staged
+          val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mime
+            putExtra(Intent.EXTRA_TITLE, name)
+          }
+          createDocument.launch(intent)
+        } catch (e: Exception) {
+          dropPendingSaveFile()
+          try { staged.delete() } catch (_: Exception) {}
           web?.evaluateJavascript("window.__migaSaved && window.__migaSaved('error')", null)
         }
       }
