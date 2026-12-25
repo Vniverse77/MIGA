@@ -3919,17 +3919,19 @@
 		let before: Promise<unknown> = Promise.resolve();
 		for (const [n, item] of items.entries()) {
 			const mine = () => uploads.find((u) => u.key === item.key);
-			if (!mine() || !canDeliverTo(peer) || sendEpochOf(peer) !== epoch) {
-				if (mine()) cancelUploadsFor(peer);
+			if (!canDeliverTo(peer) || sendEpochOf(peer) !== epoch) {
+				cancelUploadsFor(peer);
 				break;
 			}
+			if (!mine()) continue;
 			try {
 				const prepared = await prepare(files[n].file, { quality: lowData.on ? (hd ? 'standard' : 'small') : hd ? 'hd' : 'standard' });
-				const live = mine();
-				if (!live || !canDeliverTo(peer) || sendEpochOf(peer) !== epoch) {
-					if (live) cancelUploadsFor(peer);
+				if (!canDeliverTo(peer) || sendEpochOf(peer) !== epoch) {
+					cancelUploadsFor(peer);
 					break;
 				}
+				const live = mine();
+				if (!live) continue;
 				live.thumb = prepared.thumb;
 				live.w = prepared.w;
 				live.h = prepared.h;
@@ -3940,6 +3942,7 @@
 					cancelUploadsFor(peer);
 					break;
 				}
+				if (!mine()) continue;
 				dropUpload(item.key);
 				showAttError(e instanceof AttachError ? e.code : 'decode');
 			}

@@ -1,4 +1,13 @@
 import { assertEquals } from 'jsr:@std/assert';
+import { stripTypeScriptTypes } from 'node:module';
+
+function extractMessengerFn(src: string, name: string): string {
+	const idx = src.search(new RegExp(`\\n\\t(?:async )?function ${name}\\(`));
+	if (idx < 0) throw new Error(`function ${name} not found in Messenger.svelte`);
+	const end = src.indexOf('\n\t}\n', idx);
+	if (end < 0) throw new Error(`end of function ${name} not found in Messenger.svelte`);
+	return stripTypeScriptTypes(src.slice(idx + 1, end + 3));
+}
 
 Deno.test('send-guard.ts: rejects delivery after delete, block, erase or non-writable group', async () => {
 	const { canDeliverToPeer } = await import('./send-guard.ts');
@@ -129,4 +138,88 @@ Deno.test('Item 4: Messenger.svelte guards late preview and photo sends on delet
 	assertEquals(byeBlock.includes('cancelUploadsFor()'), true, 'remote bye must cancel all in-flight uploads');
 	const tombsBlock = src.split('function applyRemoteTombs(')[1]?.split('\n\t}\n')[0] ?? '';
 	assertEquals(tombsBlock.includes('cancelUploadsFor('), true, 'applyRemoteTombs must cancel in-flight uploads for deleted peers');
+});
+
+Deno.test('attachFiles: cancelling one photo in an album still sends later photos, while peer loss aborts the rest', async () => {
+	const src = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const attachCode = extractMessengerFn(src, 'attachFiles');
+	const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+
+	async function runAlbum(onPrepare: (name: string, api: { dropByUrl: (url: string) => void; setDeliverable: (v: boolean) => void; bumpEpoch: () => void }) => void) {
+		const sent: string[] = [];
+		const files = ['1', '2', '3', '4', '5'].map((n) => ({ file: { type: 'image/jpeg', name: n }, w: 1, h: 1, url: 'u' + n }));
+		const harness = `
+			let uploads = [];
+			const uploadData = new Map();
+			let n = 0;
+			let deliverable = true;
+			let epoch = 0;
+			const randomId = () => 'id' + (++n);
+			let draft = '', replyTo = null, picked = null, active = 'p', drafts = {}, identity = {}, blocked = [];
+			const MAX_TEXT = 9999;
+			const canDeliverTo = () => deliverable;
+			const sendEpochOf = () => epoch;
+			const textFits = () => true;
+			const clearDraftFor = () => {};
+			const cancelUploadsFor = (peer) => { uploads = uploads.filter((u) => peer && u.peer !== peer); };
+			const albumSizes = (k) => [k];
+			const t = () => '';
+			const lowData = { on: false };
+			const showAttError = () => {};
+			const showNotice = () => {};
+			class AttachError extends Error {}
+			const $state = { snapshot: (x) => x };
+			const dropUpload = (k) => { uploads = uploads.filter((u) => u.key !== k); };
+			const api = {
+				dropByUrl: (url) => { const u = uploads.find((x) => x.url === url); if (u) dropUpload(u.key); },
+				setDeliverable: (v) => { deliverable = v; },
+				bumpEpoch: () => { epoch++; }
+			};
+			const prepare = async (f) => {
+				await new Promise((r) => setTimeout(r, 2));
+				onPrepare(f.name, api);
+				return { thumb: 't', w: 10, h: 10 };
+			};
+			const sendUpload = async (k) => {
+				const u = uploads.find((x) => x.key === k);
+				if (u) {
+					sent.push(u.url);
+					uploads = uploads.filter((x) => x.key !== k);
+				}
+			};
+			${attachCode}
+			await attachFiles('p', files, true, false, '');
+			return uploads.map((u) => u.url + ':' + u.state);
+		`;
+		const left = await new AsyncFn('files', 'sent', 'onPrepare', harness)(files, sent, onPrepare);
+		return { sent, left };
+	}
+
+	// Cancel item 3 while item 1 is preparing: items 1, 2, 4, 5 must still send and nothing stays preparing.
+	const cancelWaiting = await runAlbum((name, api) => {
+		if (name === '1') api.dropByUrl('u3');
+	});
+	assertEquals(cancelWaiting.sent, ['u1', 'u2', 'u4', 'u5']);
+	assertEquals(cancelWaiting.left, []);
+
+	// Cancel item 2 while item 2 itself is preparing: items 1, 3, 4, 5 must still send.
+	const cancelActive = await runAlbum((name, api) => {
+		if (name === '2') api.dropByUrl('u2');
+	});
+	assertEquals(cancelActive.sent, ['u1', 'u3', 'u4', 'u5']);
+	assertEquals(cancelActive.left, []);
+
+	// Peer becomes undeliverable during item 2: remaining items are cancelled and loop stops.
+	const peerLost = await runAlbum((name, api) => {
+		if (name === '2') api.setDeliverable(false);
+	});
+	assertEquals(peerLost.sent, ['u1']);
+	assertEquals(peerLost.left, []);
+
+	// Send epoch changes during item 2: remaining items are cancelled and loop stops.
+	const epochChanged = await runAlbum((name, api) => {
+		if (name === '2') api.bumpEpoch();
+	});
+	assertEquals(epochChanged.sent, ['u1']);
+	assertEquals(epochChanged.left, []);
 });
