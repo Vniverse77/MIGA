@@ -27,7 +27,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import VoiceBar from './VoiceBar.svelte';
 	import VoiceSending from './VoiceSending.svelte';
 	import { AttachError, deleteMedia, deleteRemote, fetchMedia, inflightMediaIds, keepShown, mediaKeys, mediaTimestamps, prepare, saveMedia, upload, type Prepared } from '../media';
-	import { collectGroupMedia, extractMessageMedia, runMediaGc } from '../media-gc';
+	import { collectGroupMedia, createMediaGcRunner, extractMessageMedia } from '../media-gc';
 	import { isChatMuted } from '../chat-mute';
 	import { formatAttLabel } from '../att-label';
 	import { orderChatRows, wireContact } from '../chat-order';
@@ -1379,7 +1379,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			announce: (rec, m, notify) => announceGroup(rec, m, notify),
 			invited: () => noteRequest(),
 			onGroupPhoto: (gid, att) => void takeGroupPhoto(gid, att),
-			onMediaGone: (blobs) => scheduleMediaGc(blobs)
+			onMediaGone: (blobs, full) => scheduleMediaGc(blobs, full)
 		});
 		void gc.ready.then(() => {
 			if (!pendingSession) return;
@@ -2750,40 +2750,44 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	const pendingMediaBlobs = new Set<string>();
 	/** Blobs of messages explicitly deleted just now: eligible immediately if nothing else references them. */
 	const pendingImmediateMedia = new Set<string>();
+	let pendingForceFull = false;
 	/** Local media of messages that are gone (deleted, chat or group erased) is removed shortly after. */
 	let gcTimer: ReturnType<typeof setTimeout> | undefined;
 	let gcFollowupTimer: ReturnType<typeof setTimeout> | undefined;
-	function scheduleMediaGc(immediate?: Iterable<string>): void {
+	const mediaGc = createMediaGcRunner({
+		canCleanMedia: () => auto.engine.canCleanMedia,
+		groupsLoaded: () => !!gc?.loaded,
+		getChats: () => chats,
+		getPendingBlobs: () => [...pendingMediaBlobs, ...inflightMediaIds()],
+		getLiveGroupBlobs: () => gc?.liveBlobs() ?? [],
+		onNextCheck: (delayMs) => {
+			clearTimeout(gcFollowupTimer);
+			gcFollowupTimer = setTimeout(() => scheduleMediaGc(undefined, true), delayMs);
+		},
+		readMediaKeys: () => mediaKeys(),
+		readMediaTimestamps: (ids) => mediaTimestamps(ids),
+		readGroupMedia: () =>
+			gc
+				? collectGroupMedia(gc.store, gc.records.length, Object.values(gc.last).some(Boolean))
+				: Promise.resolve(null),
+		deleteMedia
+	});
+	function scheduleMediaGc(immediate?: Iterable<string>, forceFull = false): void {
 		if (immediate) {
 			for (const id of immediate) if (id) pendingImmediateMedia.add(id);
 		}
-		clearTimeout(gcTimer);
-		clearTimeout(gcFollowupTimer);
+		if (forceFull) pendingForceFull = true;
 		// Messages that are missing by accident still need their photos.
 		if (!auto.engine.canCleanMedia) return;
+		if (!pendingForceFull && pendingImmediateMedia.size === 0 && !mediaGc.isFullScanDue()) return;
+		clearTimeout(gcTimer);
+		if (pendingForceFull) clearTimeout(gcFollowupTimer);
 		gcTimer = setTimeout(() => {
-			const groups = gc;
 			const immediateIds = [...pendingImmediateMedia];
+			const full = pendingForceFull;
 			pendingImmediateMedia.clear();
-			void runMediaGc({
-				canCleanMedia: () => auto.engine.canCleanMedia,
-				groupsLoaded: () => !!groups?.loaded,
-				getChats: () => chats,
-				getPendingBlobs: () => [...pendingMediaBlobs, ...inflightMediaIds()],
-				getLiveGroupBlobs: () => groups?.liveBlobs() ?? [],
-				immediateIds,
-				onNextCheck: (delayMs) => {
-					clearTimeout(gcFollowupTimer);
-					gcFollowupTimer = setTimeout(() => scheduleMediaGc(), delayMs);
-				},
-				readMediaKeys: () => mediaKeys(),
-				readMediaTimestamps: (ids) => mediaTimestamps(ids),
-				readGroupMedia: () =>
-					groups
-						? collectGroupMedia(groups.store, groups.records.length, Object.values(groups.last).some(Boolean))
-						: Promise.resolve(null),
-				deleteMedia
-			});
+			pendingForceFull = false;
+			void mediaGc.run({ forceFull: full, immediateIds });
 		}, 800);
 	}
 

@@ -1,15 +1,17 @@
 // Fail-safe local media garbage collection:
 // Protects all 1:1 chats, all groups (not just the open one), pending/retried uploads,
 // link preview pictures, and any media newer than 10 minutes.
-// Reads the group store ONLY if candidates remain after checking 1:1 chats and pending blobs.
+// Uses key-only scans (`getAllKeys()`) and reads timestamps only for unused non-immediate candidates.
+// Full scans run once after startup, after a delete without specific ids, or at most once every 10 minutes;
+// explicit deletes with known blob ids check only those deleted ids right away.
 import type { GroupStore } from './group-store';
 import type { GroupMessage } from './groups';
 import type { Message } from './storage';
 
-/** Never remove media younger than 10 minutes (covers in-flight uploads, preview fetches and sync races). */
+/** Never remove non-deleted media younger than 10 minutes (covers uploads, preview fetches and sync races). */
 export const MIN_MEDIA_AGE_MS = 10 * 60 * 1000;
-
-export type MediaEntry = { id: string; ts: number };
+/** Full scans triggered by ordinary `persist()` run at most once every 10 minutes. */
+export const FULL_SCAN_INTERVAL_MS = 10 * 60 * 1000;
 
 type WithOptionalPreview = {
 	att?: { blob?: string };
@@ -95,13 +97,13 @@ export type MediaGcDeps = {
 	getLiveGroupBlobs?: () => Iterable<string>;
 	/** Blob ids of messages explicitly deleted just now: eligible immediately if nothing else references them. */
 	immediateIds?: Iterable<string>;
+	/** When true, inspect only `immediateIds` without scanning all media keys or reading timestamps. */
+	targetedOnly?: boolean;
 	/** Called with the remaining wait (ms) when unused young files were skipped so a single follow-up pass can clean them. */
 	onNextCheck?: (delayMs: number) => void;
 	/** Key-only scan (`getAllKeys()`) paired with `readMediaTimestamps` so blobs are never read for used media. */
-	readMediaKeys?: () => Promise<string[] | null>;
-	readMediaTimestamps?: (ids: string[]) => Promise<Map<string, number> | null>;
-	/** Legacy/test helper returning `{ id, ts }[]` when `readMediaKeys` is not supplied. */
-	readMedia?: () => Promise<MediaEntry[] | null>;
+	readMediaKeys: () => Promise<string[] | null>;
+	readMediaTimestamps: (ids: string[]) => Promise<Map<string, number> | null>;
 	readGroupMedia: () => Promise<Set<string> | null>;
 	deleteMedia: (ids: string[]) => Promise<void>;
 };
@@ -122,8 +124,17 @@ export async function runMediaGc(deps: MediaGcDeps): Promise<string[]> {
 	}
 
 	let afterGroups: string[];
-	if (deps.readMediaKeys && deps.readMediaTimestamps) {
-		// Fast key-only path: never reads blob payloads for media still referenced by 1:1 chats, pending uploads, or groups.
+	if (deps.targetedOnly) {
+		const fastCandidates = [...immediate].filter((id) => !usedFast.has(id));
+		if (fastCandidates.length === 0) return [];
+
+		const groupUsed = await deps.readGroupMedia();
+		if (!groupUsed) return [];
+
+		afterGroups = fastCandidates.filter((id) => !groupUsed.has(id));
+		if (afterGroups.length === 0) return [];
+	} else {
+		// Key-only scan: never reads blob payloads for media still referenced by 1:1 chats, pending uploads, or groups.
 		const keys = await deps.readMediaKeys();
 		if (!keys || keys.length === 0) return [];
 
@@ -164,45 +175,9 @@ export async function runMediaGc(deps: MediaGcDeps): Promise<string[]> {
 		if (earliestYoungWait < Infinity) deps.onNextCheck?.(earliestYoungWait);
 		afterGroups = [...immReady, ...oldReady];
 		if (afterGroups.length === 0) return [];
-	} else {
-		const entries = deps.readMedia ? await deps.readMedia() : null;
-		if (!entries || entries.length === 0) return [];
-
-		// Step 1: check 1:1 chats, pending blobs, explicit deletes, and age (>= 10 min) BEFORE reading the group store.
-		const candidates: string[] = [];
-		let earliestYoungWait = Infinity;
-		for (const e of entries) {
-			if (!e || typeof e.id !== 'string' || !e.id || usedFast.has(e.id)) continue;
-			const validTs = typeof e.ts === 'number' && Number.isFinite(e.ts) && e.ts > 0;
-			if (immediate.has(e.id)) {
-				candidates.push(e.id);
-				continue;
-			}
-			if (!validTs) continue;
-			const age = now - e.ts;
-			if (age >= MIN_MEDIA_AGE_MS) {
-				candidates.push(e.id);
-			} else {
-				const wait = Math.max(1000, MIN_MEDIA_AGE_MS - Math.max(0, age));
-				if (wait < earliestYoungWait) earliestYoungWait = wait;
-			}
-		}
-
-		if (earliestYoungWait < Infinity) {
-			deps.onNextCheck?.(earliestYoungWait);
-		}
-
-		if (candidates.length === 0) return [];
-
-		// Step 2: candidates remain -> read the group store (fail safe on null/error).
-		const groupUsed = await deps.readGroupMedia();
-		if (!groupUsed) return [];
-
-		afterGroups = candidates.filter((id) => !groupUsed.has(id));
-		if (afterGroups.length === 0) return [];
 	}
 
-	// Step 3: re-check live state right before deleting (protects anything that arrived during async reads).
+	// Re-check live state right before deleting (protects anything that arrived during async reads).
 	if (!deps.canCleanMedia() || !deps.groupsLoaded()) return [];
 	const freshUsed = collectChatMedia(deps.getChats());
 	for (const id of deps.getPendingBlobs()) if (id) freshUsed.add(id);
@@ -215,4 +190,47 @@ export async function runMediaGc(deps: MediaGcDeps): Promise<string[]> {
 
 	await deps.deleteMedia(toDelete);
 	return toDelete;
+}
+
+export type MediaGcRunner = {
+	isFullScanDue(): boolean;
+	run(opts?: { forceFull?: boolean; immediateIds?: Iterable<string> }): Promise<string[]>;
+};
+
+/**
+ * Throttles full media scans so ordinary `persist()` calls run at most once every 10 minutes,
+ * while startup (`forceFull`) runs once and explicit deletes clean up only their deleted ids right away.
+ */
+export function createMediaGcRunner(baseDeps: Omit<MediaGcDeps, 'immediateIds' | 'targetedOnly'>): MediaGcRunner {
+	let lastFullScanAt = 0;
+	const nowFn = baseDeps.now ?? (() => Date.now());
+
+	const isFullScanDue = (): boolean => {
+		if (lastFullScanAt === 0) return true;
+		return nowFn() - lastFullScanAt >= FULL_SCAN_INTERVAL_MS;
+	};
+
+	return {
+		isFullScanDue,
+		async run(opts = {}): Promise<string[]> {
+			if (!baseDeps.canCleanMedia() || !baseDeps.groupsLoaded()) return [];
+			const imm: string[] = [];
+			if (opts.immediateIds) {
+				const seen = new Set<string>();
+				for (const id of opts.immediateIds) {
+					if (id && !seen.has(id)) {
+						seen.add(id);
+						imm.push(id);
+					}
+				}
+			}
+			const full = !!opts.forceFull || isFullScanDue();
+			if (!full) {
+				if (imm.length === 0) return [];
+				return runMediaGc({ ...baseDeps, immediateIds: imm, targetedOnly: true });
+			}
+			lastFullScanAt = nowFn();
+			return runMediaGc({ ...baseDeps, immediateIds: imm, targetedOnly: false });
+		}
+	};
 }
