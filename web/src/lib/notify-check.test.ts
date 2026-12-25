@@ -446,6 +446,12 @@ Deno.test('Android test-only starts and network callbacks cannot enable a socket
 	assertEquals(service.includes('private var testOnly = true'), true);
 	assertEquals(/fun ensureSocket\(\) \{\s*if \(testOnly \|\|/.test(service), true);
 	assertEquals(service.split('private fun scheduleTest')[1].split('private fun configure')[0].includes('ensureSocket()'), false);
+	const noCfgBlock = service.split('if (loadWatchConfig() == null) {')[1]?.split('return START_NOT_STICKY')[0] ?? '';
+	assertEquals(
+		noCfgBlock.includes('if (testRunnable == null) stopSelf()'),
+		true,
+		'MigaWatchService must not stopSelf() when loadWatchConfig() is null while a delayed test alert is pending'
+	);
 });
 
 Deno.test('Android pending intent identity separates wake, chat and test even on a hash collision', async () => {

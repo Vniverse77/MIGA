@@ -97,7 +97,7 @@ class MigaWatchService : Service() {
     if (loadWatchConfig() == null) {
       testOnly = true
       closeSocket()
-      stopSelf()
+      if (testRunnable == null) stopSelf()
       return START_NOT_STICKY
     }
 
