@@ -4727,7 +4727,7 @@
 			const stored = await flushWritesOk(mark);
 			if (!stored) throw new Error('store');
 			if (!isPageWriter()) throw new Error('writer');
-			if (auto.engine.config) await auto.engine.restored();
+			if (content && auto.engine.config) await auto.engine.restored();
 			else if (content && file && typeof auto.engine.takeOver === 'function') {
 				const took = await auto.engine.takeOver(file.bytes, file.passphrase, content, restoredId, file.place);
 				if (took) saveAutoBackupSkip(0);
