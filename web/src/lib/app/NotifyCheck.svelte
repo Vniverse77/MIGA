@@ -243,6 +243,18 @@
 </section>
 
 <style>
+	.nchk h2 {
+		margin: 0;
+		font-size: 0.92rem;
+		font-weight: 600;
+		color: var(--text);
+	}
+	.nchk .hint {
+		margin: 0.5rem 0 0;
+		color: var(--dim);
+		font-size: 0.78rem;
+		line-height: 1.4;
+	}
 	.nchk-list {
 		list-style: none;
 		margin: 0.65rem 0 0;

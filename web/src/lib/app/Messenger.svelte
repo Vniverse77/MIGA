@@ -6731,8 +6731,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.set.two .set-sum {
 		display: none;
 	}
-	/* The page title repeats the first card's heading on a phone; Advanced keeps it (the title there is only "Advanced"). */
-	.set:not(.two) .set-body:not([data-page='privacy']):not([data-page='advanced']) > :global(.card:first-child > h2) {
+	/* The page title repeats the first card's heading on a phone; Privacy, Notifications and Advanced keep their card headings. */
+	.set:not(.two) .set-body:not([data-page='privacy']):not([data-page='notifications']):not([data-page='advanced']) > :global(.card:first-child > h2) {
 		display: none;
 	}
 	.set-body {
