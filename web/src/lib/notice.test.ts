@@ -25,3 +25,40 @@ Deno.test('Messenger.svelte draws in-chat notice above composer, dismisses on ta
 	const switchBlock = src.split('function switchChat(')[1]?.split('\n\t}\n')[0] ?? '';
 	assertEquals(switchBlock.includes('clearNotice('), true, 'switchChat must clear notice on chat switch');
 });
+
+Deno.test('Item 3: no direct notice = assignments outside showNotice/clearNotice and errors use long duration', async () => {
+	const src = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const lines = src.split('\n');
+	const offenders: string[] = [];
+	for (let i = 0; i < lines.length; i++) {
+		const line = lines[i];
+		if (!/\bnotice\s*=(?!=)/.test(line)) continue;
+		const trimmed = line.trim();
+		if (trimmed === "let notice = $state('');") continue;
+		// Allow ONLY inside showNotice and clearNotice bodies
+		const prev = lines.slice(Math.max(0, i - 3), i).join('\n');
+		if (prev.includes('function showNotice(') && trimmed === 'notice = text;') continue;
+		if (prev.includes('function clearNotice(') && trimmed === "notice = '';") continue;
+		offenders.push(`L${i + 1}: ${trimmed}`);
+	}
+	assertEquals(offenders, [], `Direct notice assignments bypass noticeKind/noticeSeq:\n${offenders.join('\n')}`);
+
+	// Error notices must use 'long'
+	for (const key of ['n_bad_address', 'n_own_address', 'ob_agree_first', 'link_fail', 'link_no_relay']) {
+		const calls = lines.filter((l) => l.includes(`showNotice(`) && l.includes(`'${key}'`));
+		assertEquals(calls.length > 0, true, `Expected showNotice call for error key ${key}`);
+		for (const c of calls) {
+			assertEquals(c.includes("'long'"), true, `Error notice ${key} must use 'long': ${c.trim()}`);
+		}
+	}
+	assertEquals(
+		src.includes("showNotice(t('g_err', { code: 'accept' }), 'long')"),
+		true,
+		'acceptGroup error must use long notice'
+	);
+	assertEquals(
+		src.includes("noticeKind = 'short'") && src.includes('noticeSeq++'),
+		true,
+		'showNotice/clearNotice must update noticeKind and bump noticeSeq so repeated text restarts the timer'
+	);
+});

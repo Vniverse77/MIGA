@@ -1165,12 +1165,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let noticeKind = $state<NoticeKind>('short');
 	let noticeSeq = $state(0);
 	function showNotice(text: string, kind: NoticeKind = 'short'): void {
+		if (!text) return clearNotice();
 		notice = text;
 		noticeKind = kind;
 		noticeSeq++;
 	}
 	function clearNotice(): void {
 		notice = '';
+		noticeKind = 'short';
 	}
 	$effect(() => {
 		const text = notice;
@@ -1178,7 +1180,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const ms = noticeDuration(noticeKind);
 		if (!text) return;
 		const timer = setTimeout(() => {
-			if (notice === text && noticeSeq === seq) notice = '';
+			if (notice === text && noticeSeq === seq) clearNotice();
 		}, ms);
 		return () => clearTimeout(timer);
 	});
@@ -1374,12 +1376,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			if (linking) return;
 			onboard = 'link';
 			codeInput = formatLinkCode(link.code);
-			notice = '';
+			clearNotice();
 			return;
 		}
 		const text = link.kind === 'bad-address' ? t('n_bad_address') : identity ? t('link_have_account') : t('link_fail');
 		if (identity) showAddPage('', '', text);
-		else notice = text;
+		else showNotice(text, 'long');
 	}
 	function openInvitation(to: Invitation): void {
 		const route = routeInvitation(to.address, identity?.address ?? null, contacts);
@@ -1387,7 +1389,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			// Kept for this run of the app only; restoring a backup reloads the page in between.
 			sessionStorage.setItem(KEY_HELD, JSON.stringify([to.address, to.name]));
 			inviteHeld = true;
-			notice = '';
+			clearNotice();
 			if (!linking) onboard = 'create'; // where the notice about it is
 		} else if (route === 'open-chat') {
 			clearTheWay();
@@ -1419,7 +1421,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		openNew();
 		newAddress = address;
 		newName = name;
-		notice = text;
+		if (text) showNotice(text, 'long');
+		else clearNotice();
 	}
 	const quiet: RelayEvents = {
 		onStatus() {},
@@ -1517,7 +1520,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		backupInfo = loadBackupInfo();
 		deviceLabel = guessDeviceLabel();
 		readInvite();
-		notice = startNotice;
+		if (startNotice) showNotice(startNotice, 'long');
+		else clearNotice();
 		const me = loadIdentity();
 		if (me) start(me);
 		ready = true;
@@ -2359,7 +2363,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		event.preventDefault();
 		if (!agreed) return;
 		saveProfile($state.snapshot(profile));
-		notice = '';
+		clearNotice();
 		start(createIdentity(prepared ?? undefined));
 		prepared = null;
 	}
@@ -2367,14 +2371,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** On the new device: fetch the bundle that the code points to and adopt the account. */
 	async function linkThisDevice(event: SubmitEvent): Promise<void> {
 		event.preventDefault();
-		if (!agreed) return void (notice = t('ob_agree_first'));
+		if (!agreed) return showNotice(t('ob_agree_first'), 'long');
 		const code = normalizeLinkCode(codeInput);
 		if (!code) {
-			notice = t('link_fail');
+			showNotice(t('link_fail'), 'long');
 			return;
 		}
 		linking = true;
-		notice = '';
+		clearNotice();
 		const { identity: mailbox, key } = await deriveLink(code);
 		let done = false;
 		let connected = false;
@@ -2426,14 +2430,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			done = true;
 			client.close();
 			linking = false;
-			notice = t('link_no_relay');
+			showNotice(t('link_no_relay'), 'long');
 		}, LINK_CONNECT_MS);
 		setTimeout(() => {
 			if (done) return;
 			done = true;
 			client.close();
 			linking = false;
-			notice = t('link_fail');
+			showNotice(t('link_fail'), 'long');
 		}, LINK_WAIT_MS);
 	}
 
@@ -3968,11 +3972,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		event?.preventDefault();
 		const address = newAddress.trim().toLowerCase();
 		if (!isAddress(address)) {
-			notice = t('n_bad_address');
+			showNotice(t('n_bad_address'), 'long');
 			return;
 		}
 		if (address === identity?.address) {
-			notice = t('n_own_address');
+			showNotice(t('n_own_address'), 'long');
 			return;
 		}
 		const waiting = contacts.find((c) => c.address === address);
@@ -3984,7 +3988,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		}
 		newAddress = '';
 		newName = '';
-		notice = '';
+		clearNotice();
 		view = 'chat';
 		switchChat(address);
 	}
@@ -4078,7 +4082,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	async function copyAddress(): Promise<void> {
 		if (!identity) return;
-		notice = (await copyText(identity.address)) ? t('n_copied') : copyFailedNotice();
+		const ok = await copyText(identity.address);
+		showNotice(ok ? t('n_copied') : copyFailedNotice(), ok ? 'short' : 'long');
 	}
 
 	/** What this device holds, for the backup dialog to pick from. */
@@ -4208,7 +4213,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		openChat(address);
 		view = 'verify';
 		verifyResult = openResult(contacts.find((c) => c.address === address), identity?.address ?? '');
-		notice = '';
+		clearNotice();
 	}
 
 	function setVerified(address: string, on: boolean): void {
@@ -4229,7 +4234,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 
 	async function copySafety(): Promise<void> {
-		notice = (await copyText(groupSafety(activeSafety))) ? t('safety_copied') : copyFailedNotice();
+		const ok = await copyText(groupSafety(activeSafety));
+		showNotice(ok ? t('safety_copied') : copyFailedNotice(), ok ? 'short' : 'long');
 	}
 
 	// ── Search (local only: decrypted messages already in memory, nothing is sent anywhere) ──
@@ -4435,7 +4441,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	function openNew(): void {
 		view = 'new';
 		menuOpen = false;
-		notice = '';
+		clearNotice();
 	}
 
 	// ── Groups ──────────────────────────────────────────────────────────────────────────────
@@ -4502,7 +4508,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			await gc.engine.accept(gid);
 			openChat(gid);
 		} catch {
-			notice = t('g_err', { code: 'accept' });
+			showNotice(t('g_err', { code: 'accept' }), 'long');
 		}
 	}
 
@@ -5196,7 +5202,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	async function copyMessage(message: Message): Promise<void> {
 		msgMenu = null;
-		showNotice((await copyText(message.text)) ? t('dl_copied') : copyFailedNotice());
+		const ok = await copyText(message.text);
+		showNotice(ok ? t('dl_copied') : copyFailedNotice(), ok ? 'short' : 'long');
 	}
 
 	/** Arrow keys move inside the open message menu. */
@@ -5684,10 +5691,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					{@render agreeBox()}
 					<button type="submit" class="primary" disabled={!agreed}>{t('ob_create')}</button>
 					<div class="row stack">
-						<button type="button" class="with-icon" onclick={() => ((onboard = 'link'), (notice = ''))}>
+						<button type="button" class="with-icon" onclick={() => ((onboard = 'link'), clearNotice())}>
 							<Icon name="device-add" size={16} />{t('ob_link')}
 						</button>
-						<button type="button" class="with-icon" onclick={() => (agreed ? ((restoreOpen = true), (notice = '')) : (notice = t('ob_agree_first')))}><Icon name="upload" size={16} />{t('ob_restore')}</button>
+						<button type="button" class="with-icon" onclick={() => (agreed ? ((restoreOpen = true), clearNotice()) : showNotice(t('ob_agree_first'), 'long'))}><Icon name="upload" size={16} />{t('ob_restore')}</button>
 					</div>
 					{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 				</form>
@@ -5711,7 +5718,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 						{linking ? t('link_wait') : t('link_go')}
 					</button>
 					<button type="button" class="with-icon" disabled={linking} onclick={() => (scanning = 'link')}><Icon name="scan" size={16} />{t('scan_button')}</button>
-					<button type="button" disabled={linking} onclick={() => ((onboard = 'create'), (notice = ''))}>
+					<button type="button" disabled={linking} onclick={() => ((onboard = 'create'), clearNotice())}>
 						← {t('back')}
 					</button>
 					{#if notice}<p class="notice" role="status">{notice}</p>{/if}
