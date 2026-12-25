@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { PAGE, opening, lineKey, readIndex, lowestVisible, afterDelete, reachedTime, cleanReadTime } from '../unread';
 	import { holdOpening } from '../read-viewport';
+	import { loadEnterSends, saveEnterSends, sendsOnEnter } from '../enter-key';
 	import { platform } from '../platform';
 	import { inFront, pageShown } from '../platform/front';
 	import { clipboardAvailable, copyText, imagesFrom, nativeImage } from '../clipboard';
@@ -271,6 +272,7 @@
 	let powBusy = $state<string[]>([]);
 	/** Read receipts: send mine and show theirs. Off by default (anonymity first). */
 	let receipts = $state(false);
+	let enterSends = $state(loadEnterSends());
 	/** What the other side sees while I type: nothing, "typing..." (default) or my live text. This device only. */
 	let typingMode = $state<TypingMode>('typing');
 	const liveOn = $derived(typingMode === 'live');
@@ -3965,7 +3967,6 @@
 		tick().then(growComposer);
 	});
 
-	/** Enter sends, Shift+Enter starts a new line. A key press that only confirms an IME candidate is left alone. */
 	function onComposerKey(e: KeyboardEvent): void {
 		if (e.key === 'ArrowUp' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.isComposing && !draft && !editing && shortcutsOn()) {
 			if (activeGroup) {
@@ -3981,7 +3982,7 @@
 				return startEdit(last);
 			}
 		}
-		if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+		if (!pageLive || !sendsOnEnter(e, enterSends)) return;
 		e.preventDefault();
 		(e.currentTarget as HTMLTextAreaElement).form?.requestSubmit();
 	}
@@ -5283,13 +5284,14 @@
 		});
 	}
 	function onGroupComposerKey(e: KeyboardEvent): void {
-		if (mItems.length && !e.isComposing) {
+		if (!pageLive || e.isComposing || e.keyCode === 229) return;
+		if (mItems.length) {
 			if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
 				e.preventDefault();
 				mentionIdx = (mentionIdx + (e.key === 'ArrowDown' ? 1 : -1) + mItems.length) % mItems.length;
 				return;
 			}
-			if (e.key === 'Enter' || e.key === 'Tab') {
+			if ((e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) || e.key === 'Tab') {
 				e.preventDefault();
 				return pickMention(mItems[Math.min(mentionIdx, mItems.length - 1)].address);
 			}
@@ -5916,7 +5918,7 @@
 								<path d="M21 12.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6l8.2-8.2" />
 							</svg>
 						</button>
-						<textarea class="composer-input" rows="1" bind:this={composerInput} bind:value={() => (editing ? editText : draft), (v) => { if (editing) editText = v; else draft = v; }} oninput={() => (growComposer(), group && trackCaret())} onkeyup={() => group && trackCaret()} onclick={() => group && trackCaret()} onkeydown={group ? onGroupComposerKey : onComposerKey} onfocus={() => (composerFocused = true)} onblur={() => (composerFocused = false)} onpaste={onPaste} placeholder={t('ph_message')} enterkeyhint="send" autocomplete="off" autocapitalize="sentences" maxlength={MAX_TEXT}></textarea>
+						<textarea class="composer-input" rows="1" bind:this={composerInput} bind:value={() => (editing ? editText : draft), (v) => { if (editing) editText = v; else draft = v; }} oninput={() => (growComposer(), group && trackCaret())} onkeyup={() => group && trackCaret()} onclick={() => group && trackCaret()} onkeydown={group ? onGroupComposerKey : onComposerKey} onfocus={() => (composerFocused = true)} onblur={() => (composerFocused = false)} onpaste={onPaste} placeholder={t('ph_message')} aria-label={t('ph_message')} enterkeyhint={enterSends ? 'send' : 'enter'} autocomplete="off" autocapitalize="sentences" maxlength={MAX_TEXT}></textarea>
 						<button
 							type="button"
 							class="emoji-btn"
@@ -6515,6 +6517,16 @@
 							<span>{t('req_strict')}</span>
 						</label>
 						<p class="hint">{t('req_strict_note')}</p>
+					</section>
+
+					<section class="card">
+						<label class="check">
+							<input type="checkbox" data-enter-sends checked={enterSends} onchange={(e) => {
+								enterSends = e.currentTarget.checked;
+								saveEnterSends(enterSends);
+							}} />
+							<span>{t('enter_sends')}</span>
+						</label>
 					</section>
 
 					<section class="card" id="live-typing">
@@ -7453,7 +7465,7 @@
 {/if}
 
 {#if picked && pageLive}
-	<PhotoPreview files={picked.files} bind:caption={pickedCaption} max={MAX_TEXT} error={attError} onsend={(...args) => { const p = picked; const cap = pickedCaption; picked = null; pickedCaption = ''; if (p) void attachFiles(p.peer, args[0], args[1], args[2], cap); }} oncancel={cancelPicked} />
+	<PhotoPreview {enterSends} files={picked.files} bind:caption={pickedCaption} max={MAX_TEXT} error={attError} onsend={(...args) => { const p = picked; const cap = pickedCaption; picked = null; pickedCaption = ''; if (p) void attachFiles(p.peer, args[0], args[1], args[2], cap); }} oncancel={cancelPicked} />
 {/if}
 
 {#if viewer && pageLive}
@@ -8523,6 +8535,15 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.quote span,
+	.replybar:not(.blocked-bar) .quote-text span {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.replybar:not(.blocked-bar) .quote-text span {
+		max-height: 4.5em;
+		overflow-y: auto;
 	}
 	.blocked-bar button {
 		flex: none;

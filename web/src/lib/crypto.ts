@@ -102,8 +102,8 @@ export function cleanReply(value: unknown): Reply | null {
 	if (typeof reply.id !== 'string' || !ID_PATTERN.test(reply.id)) return null;
 	if (typeof reply.from !== 'string' || !isAddress(reply.from)) return null;
 	if (typeof reply.text !== 'string') return null;
-	const line = reply.text.slice(0, 2000).trim().split(/\r?\n/)[0].trim();
-	const text = [...line].slice(0, REPLY_PREVIEW).join('');
+	const preview = reply.text.slice(0, 2000).trim();
+	const text = [...preview].slice(0, REPLY_PREVIEW).join('').trimEnd();
 	if (!text) return null;
 	return { id: reply.id, from: reply.from, text };
 }

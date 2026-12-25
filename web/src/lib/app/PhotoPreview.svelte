@@ -9,6 +9,7 @@
 	// out. A selection that makes an album can be seen the way the chat will show it, or be sent as separate messages.
 	import { flushSync, onDestroy, onMount } from 'svelte';
 	import { ALBUM_MIN, albumSizes } from '../album';
+	import { sendsOnEnter } from '../enter-key';
 	import { t } from '../i18n.svelte';
 	import { prepare } from '../media';
 	import { platform } from '../platform';
@@ -17,7 +18,7 @@
 	import Icon from './Icon.svelte';
 	import PlayMark from './PlayMark.svelte';
 
-	let { files, caption = $bindable(), max, error = '', onsend, oncancel }: { files: File[]; caption: string; max: number; error?: string; onsend: (files: PickedFile[], grouped: boolean, hd: boolean) => void; oncancel: () => void } = $props();
+	let { enterSends, files, caption = $bindable(), max, error = '', onsend, oncancel }: { enterSends: boolean; files: File[]; caption: string; max: number; error?: string; onsend: (files: PickedFile[], grouped: boolean, hd: boolean) => void; oncancel: () => void } = $props();
 
 	type Item = PickedFile & { id: string; mine: true; url: string; video: boolean; bad: boolean; tried: boolean; seconds: number };
 	// svelte-ignore state_referenced_locally
@@ -186,8 +187,7 @@
 			e.preventDefault();
 			oncancel();
 		} else if (e.target === field) {
-			// As in the composer: Enter sends, Shift+Enter is a new line.
-			if (e.key === 'Enter' && !e.shiftKey) {
+			if (sendsOnEnter(e, enterSends)) {
 				e.preventDefault();
 				send();
 			}
@@ -280,7 +280,7 @@
 		</div>
 	{/if}
 	{#if error}<p class="err" role="alert">{error}</p>{/if}
-	<textarea class="cap" rows="1" bind:this={field} bind:value={caption} maxlength={max} placeholder={t('pp_caption')} aria-label={t('pp_caption')} enterkeyhint="send" autocomplete="off" autocapitalize="sentences"></textarea>
+	<textarea class="cap" rows="1" bind:this={field} bind:value={caption} maxlength={max} placeholder={t('pp_caption')} aria-label={t('pp_caption')} enterkeyhint={enterSends ? 'send' : 'enter'} autocomplete="off" autocapitalize="sentences"></textarea>
 	<div class="bar">
 		<button type="button" onclick={oncancel}>{t('cancel')}</button>
 		{#if items.length > 1}<span class="n" aria-live="polite">{at + 1} / {items.length}</span>{/if}
