@@ -57,7 +57,8 @@
 		| 'mic'
 		| 'play'
 		| 'pause'
-		| 'grid';
+		| 'grid'
+		| 'share';
 
 	let { name, size = 20 }: { name: IconName; size?: number } = $props();
 </script>
@@ -223,6 +224,11 @@
 	{:else if name === 'lock'}
 		<rect x="5" y="11" width="14" height="9" rx="2" />
 		<path d="M8 11V8a4 4 0 0 1 8 0v3" />
+	{:else if name === 'share'}
+		<circle cx="18" cy="5" r="3" />
+		<circle cx="6" cy="12" r="3" />
+		<circle cx="18" cy="19" r="3" />
+		<path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4" />
 	{/if}
 </svg>
 

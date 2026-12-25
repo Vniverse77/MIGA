@@ -125,7 +125,19 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		type Tomb
 	} from '../sync';
 	import Logo from '../Logo.svelte';
-	import { parseAppLink, routeInvitation, type Invitation } from '../applink';
+	import { parseAppLink, parseFragment, routeInvitation, type Invitation } from '../applink';
+	import {
+		INVITE_LANGS,
+		InviteSharer,
+		clearPendingInvite,
+		inviteText,
+		loadInviteLang,
+		loadPendingInvite,
+		resolveInviteLang,
+		saveInviteLang,
+		savePendingInvite,
+		type InviteLang
+	} from '../invite';
 	import Icon, { type IconName } from './Icon.svelte';
 	import Shortcuts from './Shortcuts.svelte';
 	import MessageSheet from './MessageSheet.svelte';
@@ -951,7 +963,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		active ? (pins.m[active] ?? []).flatMap((k) => pinSource.filter((m) => pinKey(m) === k)) : []
 	);
 	let pinCursor = $state(0);
-	const myName = $derived(profile.name.trim().replace(/\s+/g, ' ').slice(0, 40));
+	const myName = $derived(cleanName(profile.name));
 	/** The name sent along with messages, or undefined when the user stays anonymous. */
 	const sharedName = $derived(profile.share && myName ? myName : undefined);
 
@@ -960,16 +972,41 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/**
 	 * A link like /app/#to=<address>&name=<label> opens a conversation with that address.
 	 * The part after # stays in the browser: neither the relay nor a proxy in between sees
-	 * whom the visitor wants to reach.
+	 * whom the visitor wants to reach. Kept in sessionStorage during account set-up so a reload
+	 * does not lose the inviter, without keeping the fragment in the address bar or history.
 	 */
-	let invite: { address: string; name: string } | null = null;
+	let invite = $state<Invitation | null>(null);
 	function readInvite(): void {
 		const params = new URLSearchParams(location.hash.slice(1));
-		if (params.has('link')) return readLinkCode(params.get('link') ?? '');
-		const address = (params.get('to') ?? '').trim().toLowerCase();
-		if (!isAddress(address)) return;
-		invite = { address, name: (params.get('name') ?? '').trim().slice(0, 40) };
-		history.replaceState(null, '', location.pathname + location.search);
+		if (params.has('link')) {
+			clearPendingInvite();
+			invite = null;
+			return readLinkCode(params.get('link') ?? '');
+		}
+		const parsed = parseFragment(location.hash);
+		if (parsed.kind === 'to') {
+			invite = { address: parsed.address, name: parsed.name };
+			savePendingInvite(invite);
+			history.replaceState(null, '', location.pathname + location.search);
+			return;
+		}
+		if (parsed.kind === 'bad-address') {
+			history.replaceState(null, '', location.pathname + location.search);
+			startNotice = t('n_bad_address');
+			return;
+		}
+		const saved = loadPendingInvite();
+		if (saved) invite = saved;
+	}
+	function dismissPendingInvite(): void {
+		invite = null;
+		clearPendingInvite();
+		try {
+			sessionStorage.removeItem(KEY_HELD);
+		} catch {
+			// nothing stored
+		}
+		inviteHeld = false;
 	}
 	/**
 	 * A link like /app/#link=<code> (from the QR code of "Add a device") opens the "Link this
@@ -988,9 +1025,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 	function applyInvite(): void {
 		if (!invite || !identity) return;
-		newAddress = invite.address;
-		newName = invite.name;
+		const next = invite;
 		invite = null;
+		clearPendingInvite();
+		newAddress = next.address;
+		newName = next.name;
 		addContact();
 	}
 
@@ -1099,11 +1138,18 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		// Do not lose batched acks when the tab goes away.
 		const onHide = () => flushAcks();
 		window.addEventListener('pagehide', onHide);
+		const onHash = () => {
+			if (!location.hash) return;
+			readInvite();
+			if (identity) applyInvite();
+		};
+		window.addEventListener('hashchange', onHash);
 		return () => {
 			document.title = baseTitle;
 			platform.appLinks?.onArrive(null);
 			document.removeEventListener('visibilitychange', onVisible);
 			window.removeEventListener('pagehide', onHide);
+			window.removeEventListener('hashchange', onHash);
 			clearTimeout(ackTimer);
 			closed = true;
 			relay?.close();
@@ -1129,9 +1175,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		backupInfo = loadBackupInfo();
 		deviceLabel = guessDeviceLabel();
 		readInvite();
+		notice = startNotice;
 		const me = loadIdentity();
 		if (me) start(me);
-		notice = startNotice;
 		ready = true;
 		platform.appLinks?.onArrive(takeAppLink);
 		takeAppLink();
@@ -3489,6 +3535,65 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			: ''
 	);
 
+	type InvitePlace = 'empty' | 'new' | 'address';
+	const inviteSharer = new InviteSharer();
+	let savedInviteLang = $state<InviteLang | null>(loadInviteLang());
+	const inviteLang = $derived(resolveInviteLang(savedInviteLang, getLanguage()));
+	const readyInviteText = $derived(inviteUrl ? inviteText(inviteLang, inviteUrl) : '');
+	let inviteNotice = $state<{ place: InvitePlace; text: string } | null>(null);
+	let inviteFallback = $state<{ place: InvitePlace; text: string } | null>(null);
+
+	$effect(() => {
+		view;
+		curPage;
+		inviteNotice = null;
+		inviteFallback = null;
+	});
+
+	function pickInviteLang(lang: InviteLang): void {
+		savedInviteLang = lang;
+		saveInviteLang(lang);
+		inviteNotice = null;
+		if (inviteFallback) inviteFallback = { ...inviteFallback, text: inviteText(lang, inviteUrl) };
+	}
+
+	async function inviteSomeone(place: InvitePlace): Promise<void> {
+		const text = readyInviteText;
+		if (!text) return;
+		inviteNotice = null;
+		inviteFallback = null;
+		const navShare =
+			typeof navigator !== 'undefined' && typeof navigator.share === 'function'
+				? navigator.share.bind(navigator)
+				: undefined;
+		const navCanShare =
+			typeof navigator !== 'undefined' && typeof navigator.canShare === 'function'
+				? navigator.canShare.bind(navigator)
+				: undefined;
+		const outcome = await inviteSharer.share(text, {
+			nativeShare: platform.shareText,
+			webShare: navShare,
+			canWebShare: navCanShare,
+			copy: copyText
+		});
+		if (outcome === 'copied') inviteNotice = { place, text: t('invite_copied') };
+		else if (outcome === 'fallback') inviteFallback = { place, text };
+	}
+
+	function selectAll(node: HTMLTextAreaElement, _text: string) {
+		const run = () => {
+			node.focus({ preventScroll: true });
+			node.select();
+			node.setSelectionRange(0, node.value.length);
+		};
+		run();
+		return {
+			update() {
+				queueMicrotask(run);
+			}
+		};
+	}
+
 	function saveProfileForm(event: SubmitEvent): void {
 		event.preventDefault();
 		saveProfile($state.snapshot(profile));
@@ -4980,6 +5085,23 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	<p class="hint">{t('profile_note')} {t('photo_note')}</p>
 {/snippet}
 
+{#snippet inviteFeedback(place: InvitePlace)}
+	{#if inviteNotice?.place === place}
+		<p class="notice" role="status" data-invite-notice>{inviteNotice.text}</p>
+	{/if}
+	{#if inviteFallback?.place === place}
+		<p class="hint">{t('invite_copy_hint')}</p>
+		<textarea
+			class="invite-fallback selectable"
+			readonly
+			rows="4"
+			data-invite-fallback
+			value={inviteFallback.text}
+			use:selectAll={inviteFallback.text}
+		></textarea>
+	{/if}
+{/snippet}
+
 <!-- Age (18+) and Terms: required before this device gets an account in any way (create, link, restore). -->
 {#snippet agreeBox()}
 	<label class="check"><input type="checkbox" bind:checked={agreed} /><span>{t('ob_agree')}</span></label>
@@ -4997,7 +5119,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				<form class="card" onsubmit={createAddress}>
 					<Logo size={56} />
 					<h1>{t('ob_title')}</h1>
-					{#if inviteHeld}<p class="notice" role="status">{t('al_after_account')}</p>{/if}
+					{#if inviteHeld || invite}
+						<p class="notice invite-held" role="status">
+							<span>{t('al_after_account')}</span>
+							<button type="button" class="ibtn" title={t('invite_cancel')} aria-label={t('invite_cancel')} data-invite-cancel onclick={dismissPendingInvite}><Icon name="close" size={16} /></button>
+						</p>
+					{/if}
 					<p class="lead">{t('ob_text')}</p>
 					{@render profileFields()}
 					{@render agreeBox()}
@@ -5070,7 +5197,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					{:else}
 						<li class="empty">
 							<p>{t('no_conversations')}</p>
-							<button type="button" class="primary" onclick={openNew}>{t('new_conversation')}</button>
+							<div class="empty-actions">
+								<button type="button" class="primary" onclick={openNew}>{t('new_conversation')}</button>
+								{#if inviteUrl}
+									<button type="button" class="with-icon" data-invite onclick={() => inviteSomeone('empty')}><Icon name="share" size={16} />{t('invite_someone')}</button>
+								{/if}
+							</div>
+							{@render inviteFeedback('empty')}
 						</li>
 					{/each}
 				</ul>
@@ -5136,6 +5269,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 							<h3>{t('qr_contact_title')}</h3>
 							<QrCode text={inviteUrl} label={t('qr_contact_title')} />
 							<p class="hint">{t('qr_contact_help')}</p>
+							<button type="button" class="primary with-icon" data-invite onclick={() => inviteSomeone('address')}><Icon name="share" size={16} />{t('invite_someone')}</button>
+							{@render inviteFeedback('address')}
 						{/if}
 						{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 					</section>
@@ -5451,6 +5586,29 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 						<button type="button" class="with-icon" onclick={() => (scanning = 'to')}><Icon name="scan" size={16} />{t('scan_button')}</button>
 						{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 					</form>
+
+					{#if inviteUrl}
+						<section class="card invite-card">
+							<div class="invite-head">
+								<h2>{t('invite_someone')}</h2>
+								<div class="seg3 invite-langs" role="group" aria-label={t('invite_lang')}>
+									{#each INVITE_LANGS as code (code)}
+										<button
+											type="button"
+											class:on={inviteLang === code}
+											aria-pressed={inviteLang === code}
+											data-invite-lang={code}
+											onclick={() => pickInviteLang(code)}>{code.toUpperCase()}</button
+										>
+									{/each}
+								</div>
+							</div>
+							<p class="invite-preview selectable" data-invite-preview>{readyInviteText}</p>
+							<button type="button" class="primary with-icon" data-invite onclick={() => inviteSomeone('new')}><Icon name="share" size={16} />{t('invite_someone')}</button>
+							<p class="hint" data-invite-note>{t('invite_anyone_hint')}</p>
+							{@render inviteFeedback('new')}
+						</section>
+					{/if}
 
 					<section class="card">
 						<h2>{t('your_address')}</h2>
@@ -6286,6 +6444,63 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 	.empty p {
 		margin: 0 0 0.8rem;
+	}
+	.empty-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+	}
+	.invite-held {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+	}
+	.invite-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.6rem;
+		flex-wrap: wrap;
+	}
+	.invite-head h2 {
+		margin: 0;
+	}
+	.invite-langs {
+		width: auto;
+	}
+	.invite-langs button {
+		min-height: 2rem;
+		min-width: 2.5rem;
+		padding: 0 0.5rem;
+		font-size: 0.78rem;
+		font-weight: 600;
+	}
+	.invite-preview {
+		margin: 0;
+		padding: 0.7rem 0.8rem;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		background: var(--bg);
+		color: var(--text);
+		font-size: 0.85rem;
+		line-height: 1.45;
+		white-space: pre-line;
+		overflow-wrap: anywhere;
+	}
+	.invite-fallback {
+		width: 100%;
+		min-height: 5.5rem;
+		padding: 0.65rem 0.75rem;
+		border: 1px solid var(--accent);
+		border-radius: var(--radius);
+		background: var(--bg);
+		color: var(--text);
+		font: inherit;
+		font-size: 0.82rem;
+		line-height: 1.45;
+		resize: vertical;
+		box-sizing: border-box;
 	}
 	.menu-wrap {
 		position: relative;
