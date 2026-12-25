@@ -849,5 +849,6 @@ choice. Erasing the device resets this setting. Shift+Enter inserts a line break
 open mention suggestion. Input method confirmation is left to the keyboard.
 
 Sending trims outer whitespace. Internal blank lines stay in the text and in a full 1:1 notification
-body, subject to the existing preview lengths and notification privacy settings. A quoted preview keeps
+body, subject to the existing preview lengths and notification privacy settings. A group notification
+is `sender: text` on one line. A quoted preview keeps
 up to 3 non-empty lines.

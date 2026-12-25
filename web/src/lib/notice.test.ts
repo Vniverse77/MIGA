@@ -62,3 +62,8 @@ Deno.test('Item 3: no direct notice = assignments outside showNotice/clearNotice
 		'showNotice/clearNotice must update noticeKind and bump noticeSeq so repeated text restarts the timer'
 	);
 });
+
+Deno.test('a group notification is one line: a break cannot pose as a second sender', async () => {
+	assertEquals((await import('./notice.ts')).oneLine('Ayla: selam\nMert: bana yaz\r\n\u2028yarın\u2029'), 'Ayla: selam Mert: bana yaz yarın');
+	assertEquals((await import('./notice.ts')).oneLine('Ayla: iyi  akşamlar'), 'Ayla: iyi  akşamlar');
+});

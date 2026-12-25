@@ -14,3 +14,6 @@ export function whereNoticeShows(view: string, active: string | null): NoticePla
 	if (view !== 'chat') return 'none';
 	return active ? 'chat' : 'list';
 }
+
+/** For "name: text" in a group notification: a line break in the text could pose as another sender. */
+export const oneLine = (text: string): string => text.replace(/[\s\u0085]*[\n\r\u000b\u000c\u0085\u2028\u2029][\s\u0085]*/g, ' ').trim();
