@@ -106,9 +106,28 @@ export const MAX_BLOCKED = 500;
 
 /** Returns null on a first visit: the identity is created only when the user asks for it. */
 export function loadIdentity(): Identity | null {
-	const stored = localStorage.getItem(KEY_IDENTITY);
-	if (stored && /^[0-9a-f]{64}$/.test(stored)) return identityFromSecret(hexToBytes(stored));
+	try {
+		const stored = localStorage.getItem(KEY_IDENTITY);
+		if (stored && /^[0-9a-f]{64}$/.test(stored)) return identityFromSecret(hexToBytes(stored));
+	} catch {
+		// Storage may be blocked or unavailable.
+	}
 	return null;
+}
+
+/** Cheap, non-throwing check that `miga.identity` is still stored (and matches `expectedSecretHex` when provided). */
+export function hasStoredIdentity(
+	expectedSecretHex?: string,
+	storage: Storage | null = typeof localStorage !== 'undefined' ? localStorage : null
+): boolean {
+	if (!storage) return false;
+	try {
+		const stored = storage.getItem(KEY_IDENTITY);
+		if (!stored || !/^[0-9a-f]{64}$/.test(stored)) return false;
+		return expectedSecretHex ? stored === expectedSecretHex : true;
+	} catch {
+		return false;
+	}
 }
 
 /** Saves a new identity. `prepared` is the one already shown on the first-run screen (its pixel figure), if any. */

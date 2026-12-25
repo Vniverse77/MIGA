@@ -1,5 +1,14 @@
 import { assertEquals } from 'jsr:@std/assert';
-import { MAX_TEXT, newIdentity } from './crypto.ts';
+import { stripTypeScriptTypes } from 'node:module';
+import { bytesToHex, MAX_TEXT, newIdentity } from './crypto.ts';
+
+function extractMessengerFn(src: string, name: string): string {
+	const idx = src.search(new RegExp(`\\n\\t(?:async )?function ${name}\\(`));
+	if (idx < 0) throw new Error(`function ${name} not found in Messenger.svelte`);
+	const end = src.indexOf('\n\t}\n', idx);
+	if (end < 0) throw new Error(`end of function ${name} not found in Messenger.svelte`);
+	return stripTypeScriptTypes(src.slice(idx + 1, end + 3));
+}
 
 function makeStorage(): Storage {
 	const map = new Map<string, string>();
@@ -116,4 +125,223 @@ Deno.test('chat-nav.ts and Messenger.svelte: single atomic switchChat, separate 
 	);
 	assertEquals(msgSrc.includes('function switchChat('), true, 'Messenger.svelte must define switchChat()');
 	assertEquals(msgSrc.includes('miga-pause'), true, 'Messenger.svelte must flush drafts on miga-pause');
+});
+
+Deno.test('storage.ts: loadIdentity and hasStoredIdentity never throw when localStorage is blocked', async () => {
+	const storageMod = await import('./storage.ts');
+	const origLocal = globalThis.localStorage;
+	const throwing: Storage = {
+		get length() {
+			throw new DOMException('blocked', 'SecurityError');
+		},
+		clear() {
+			throw new DOMException('blocked', 'SecurityError');
+		},
+		getItem() {
+			throw new DOMException('blocked', 'SecurityError');
+		},
+		key() {
+			throw new DOMException('blocked', 'SecurityError');
+		},
+		removeItem() {
+			throw new DOMException('blocked', 'SecurityError');
+		},
+		setItem() {
+			throw new DOMException('blocked', 'SecurityError');
+		}
+	};
+	Object.defineProperty(globalThis, 'localStorage', { value: throwing, configurable: true, writable: true });
+	try {
+		assertEquals(storageMod.loadIdentity(), null);
+		assertEquals(typeof (storageMod as Record<string, unknown>).hasStoredIdentity, 'function');
+		const hasStored = (storageMod as { hasStoredIdentity: (s?: string, st?: Storage | null) => boolean }).hasStoredIdentity;
+		assertEquals(hasStored(undefined, throwing), false);
+		const ls = makeStorage();
+		const idA = newIdentity();
+		const idB = newIdentity();
+		ls.setItem('miga.identity', bytesToHex(idA.secret));
+		assertEquals(hasStored(undefined, ls), true);
+		assertEquals(hasStored(bytesToHex(idA.secret), ls), true);
+		assertEquals(hasStored(bytesToHex(idB.secret), ls), false);
+	} finally {
+		Object.defineProperty(globalThis, 'localStorage', { value: origLocal, configurable: true, writable: true });
+	}
+});
+
+Deno.test('Messenger draft guards: restore different account and cross-tab erase never write old drafts back', async () => {
+	const src = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const { loadDrafts, saveDrafts, setDraft, deleteDraft, DRAFTS_KEY, DRAFT_SAVE_MS } = await import('./drafts.ts');
+	const storageMod = await import('./storage.ts');
+	const idA = newIdentity();
+	const idB = newIdentity();
+	const peerA = 'a'.repeat(64);
+	const peerB = 'b'.repeat(64);
+
+	const ls = makeStorage();
+	const origLocal = globalThis.localStorage;
+	Object.defineProperty(globalThis, 'localStorage', { value: ls, configurable: true, writable: true });
+
+	const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+	const hasPersist = src.includes('function persistDrafts(');
+	const hasCanPersist = src.includes('function canPersistDrafts(');
+	const fns = [
+		...(hasCanPersist ? [extractMessengerFn(src, 'canPersistDrafts')] : []),
+		...(hasPersist ? [extractMessengerFn(src, 'persistDrafts')] : []),
+		extractMessengerFn(src, 'syncCurrentDraftToMap'),
+		extractMessengerFn(src, 'flushDraftsNow'),
+		extractMessengerFn(src, 'scheduleDraftSave'),
+		extractMessengerFn(src, 'clearDraftFor'),
+		extractMessengerFn(src, 'restoreFailedDraft'),
+		extractMessengerFn(src, 'cancelPicked'),
+		extractMessengerFn(src, 'switchChat'),
+		extractMessengerFn(src, 'sendVoice')
+	].join('\n');
+
+	try {
+		// Case 1 (Finding 4 + clearDraftFor): another tab erased storage; none of the draft writers may rewrite miga.drafts.
+		ls.setItem('miga.identity', bytesToHex(idA.secret));
+		saveDrafts({ [peerA]: { text: 'secret A', at: 1000 }, [peerB]: { text: 'secret B', at: 2000 } }, ls);
+
+		const runCrossTabErase = new AsyncFn(
+			'deps',
+			`
+			const { loadDrafts, saveDrafts, setDraft, deleteDraft, DRAFTS_KEY, DRAFT_SAVE_MS, loadIdentity, hasStoredIdentity, bytesToHex, idA, peerA, peerB, ls } = deps;
+			let ready = true, erasing = false, replacingAccount = false;
+			let identity = idA;
+			let draftSaveTimer;
+			let active = peerA, draft = 'secret A', replyTo = null, picked = { peer: peerA }, pickedCaption = 'cap A';
+			let editing = null, editText = '', emojiOpen = false, gifOpen = false, previewTried = '';
+			let drafts = loadDrafts(ls);
+			let blocked = [], uploads = [], uploadData = new Map(), uploadLine = Promise.resolve();
+			const VOICE_MIME = 'audio/ogg';
+			const randomId = () => 'id1';
+			const sendUpload = async () => {};
+			const canDeliverTo = () => true;
+			const liveUpdate = () => {};
+			const clearDraftPreview = () => {};
+			const clearNotice = () => {};
+			const $state = { snapshot: (x) => x };
+			${fns}
+
+			// Tab 1 erases storage
+			ls.clear();
+
+			clearDraftFor(peerA);
+			const afterClear = ls.getItem(DRAFTS_KEY);
+
+			active = peerA; draft = ''; replyTo = null; drafts = { [peerB]: { text: 'secret B', at: 2000 } };
+			restoreFailedDraft(peerA, 'failed secret');
+			const afterRestore = ls.getItem(DRAFTS_KEY);
+
+			picked = { peer: peerA }; pickedCaption = 'cap secret';
+			cancelPicked();
+			const afterCancelPicked = ls.getItem(DRAFTS_KEY);
+
+			active = peerA; draft = 'switch secret';
+			switchChat(peerB);
+			const afterSwitch = ls.getItem(DRAFTS_KEY);
+
+			drafts = { [peerA]: { text: 'voice text', reply: { id: 'm1', from: peerA, text: 'q' }, at: 3000 } };
+			active = peerB;
+			sendVoice(peerA, { data: new Uint8Array([1]), ms: 500, wave: [1] });
+			const afterVoice = ls.getItem(DRAFTS_KEY);
+
+			flushDraftsNow();
+			const afterFlush = ls.getItem(DRAFTS_KEY);
+
+			return { afterClear, afterRestore, afterCancelPicked, afterSwitch, afterVoice, afterFlush };
+		`
+		);
+
+		const res1 = await runCrossTabErase({
+			loadDrafts,
+			saveDrafts,
+			setDraft,
+			deleteDraft,
+			DRAFTS_KEY,
+			DRAFT_SAVE_MS,
+			loadIdentity: storageMod.loadIdentity,
+			hasStoredIdentity: (storageMod as Record<string, unknown>).hasStoredIdentity,
+			bytesToHex,
+			idA,
+			peerA,
+			peerB,
+			ls
+		});
+		assertEquals(res1, {
+			afterClear: null,
+			afterRestore: null,
+			afterCancelPicked: null,
+			afterSwitch: null,
+			afterVoice: null,
+			afterFlush: null
+		});
+
+		// Case 2 (Finding 3): restoring a different account clears in-memory drafts and stops later pagehide flushDraftsNow from writing account A's draft into account B.
+		ls.clear();
+		ls.setItem('miga.identity', bytesToHex(idA.secret));
+		saveDrafts(setDraft({}, peerA, 'account A private draft', null, 1000), ls);
+		const applyRestoredCode = extractMessengerFn(src, 'applyRestored');
+		const runDifferentRestore = new AsyncFn(
+			'deps',
+			`
+			const { loadDrafts, saveDrafts, setDraft, deleteDraft, DRAFTS_KEY, DRAFT_SAVE_MS, loadIdentity, hasStoredIdentity, bytesToHex, idA, idB, peerA, ls } = deps;
+			let ready = true, erasing = false, replacingAccount = false;
+			let identity = idA;
+			let draftSaveTimer;
+			let active = peerA, draft = 'account A private draft', replyTo = null, picked = null, pickedCaption = '';
+			let drafts = loadDrafts(ls);
+			const reportStore = { clearPending() {} };
+			const syncPendingReports = () => {};
+			const auto = { engine: { disable: async () => {} } };
+			const saveAutoBackupSkip = () => {};
+			const writeMark = () => 1;
+			const identityFromSecret = (s) => ({ secret: s, address: bytesToHex(s) });
+			const saveIdentity = (id) => ls.setItem('miga.identity', bytesToHex(id.secret));
+			const eraseWireState = () => {};
+			const saveDevices = () => {};
+			const saveBackupInfo = () => {};
+			const flushWritesOk = async () => true;
+			const restoreGroups = async () => {};
+			const gc = null;
+			const location = { reload() {} };
+			const $state = { snapshot: (x) => x };
+			const liveUpdate = () => {};
+			const clearDraftPreview = () => {};
+			const clearNotice = () => {};
+			const canDeliverTo = () => true;
+			let editing = null, editText = '', emojiOpen = false, gifOpen = false, previewTried = '', blocked = [], uploads = [], uploadData = new Map(), uploadLine = Promise.resolve();
+			const VOICE_MIME = 'audio/ogg', randomId = () => 'id1', sendUpload = async () => {};
+			${fns}
+			${applyRestoredCode}
+
+			await applyRestored({ secret: idB.secret, content: null });
+			// Reload triggers pagehide -> flushDraftsNow()
+			flushDraftsNow();
+			return { storedDrafts: ls.getItem(DRAFTS_KEY), storedIdentity: ls.getItem('miga.identity'), memDraft: draft, memDrafts: drafts };
+		`
+		);
+
+		const res2 = await runDifferentRestore({
+			loadDrafts,
+			saveDrafts,
+			setDraft,
+			deleteDraft,
+			DRAFTS_KEY,
+			DRAFT_SAVE_MS,
+			loadIdentity: storageMod.loadIdentity,
+			hasStoredIdentity: (storageMod as Record<string, unknown>).hasStoredIdentity,
+			bytesToHex,
+			idA,
+			idB,
+			peerA,
+			ls
+		});
+		assertEquals(res2.storedIdentity, bytesToHex(idB.secret));
+		assertEquals(res2.storedDrafts, null, 'account A draft must not be written back after restoring account B');
+		assertEquals(res2.memDraft, '');
+		assertEquals(res2.memDrafts, {});
+	} finally {
+		Object.defineProperty(globalThis, 'localStorage', { value: origLocal, configurable: true, writable: true });
+	}
 });

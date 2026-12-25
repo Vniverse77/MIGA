@@ -9,9 +9,9 @@ Deno.test('Lock + basics 2A: flushDraftsNow runs on lock, blocks post-erase writ
 	assertEquals(lockEffect.includes('flushDraftsNow()'), true, 'Locking must flush pending drafts immediately before kill');
 	assertEquals(lockEffect.includes("liveUpdate(null, '')"), true, 'Locking must clear live typing indicator');
 
-	// flushDraftsNow must not write drafts back after another tab erased miga.identity
+	// flushDraftsNow must route through canPersistDrafts/persistDrafts so cross-tab erase does not rewrite miga.drafts on pagehide
 	const flushBlock = msg.split('function flushDraftsNow(): void {')[1]?.split('\n\t}\n')[0] ?? '';
-	assertEquals(flushBlock.includes('loadIdentity()'), true, 'flushDraftsNow must check loadIdentity() so cross-tab erase does not rewrite miga.drafts on pagehide');
+	assertEquals(flushBlock.includes('canPersistDrafts()'), true, 'flushDraftsNow must check canPersistDrafts() so cross-tab erase does not rewrite miga.drafts on pagehide');
 
 	// Group pendingSession restore in gc.ready must stay gated behind appLock.held
 	const gcReadyBlock = msg.split('void gc.ready.then(() => {')[1]?.split('\n\t\t});\n')[0] ?? '';

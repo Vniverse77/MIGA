@@ -194,6 +194,7 @@
 		loadDevice,
 		loadDevices,
 		loadIdentity,
+		hasStoredIdentity,
 		loadOpenLink,
 		loadProfile,
 		loadNotifyBannerDismissed,
@@ -618,7 +619,7 @@
 		draftPreview = null;
 	}
 	function syncCurrentDraftToMap(now = Date.now()): void {
-		if (erasing) return;
+		if (erasing || replacingAccount) return;
 		if (picked) {
 			const reply = picked.peer === active ? (replyTo ? $state.snapshot(replyTo) : null) : (drafts[picked.peer]?.reply ?? null);
 			drafts = setDraft(drafts, picked.peer, pickedCaption, reply, now);
@@ -627,20 +628,27 @@
 		if (!active) return;
 		drafts = setDraft(drafts, active, draft, replyTo ? $state.snapshot(replyTo) : null, now);
 	}
+	function canPersistDrafts(): boolean {
+		return ready && !erasing && !replacingAccount && !!identity && hasStoredIdentity(bytesToHex(identity.secret));
+	}
+	function persistDrafts(): void {
+		if (!canPersistDrafts()) return;
+		saveDrafts($state.snapshot(drafts));
+	}
 	function flushDraftsNow(): void {
 		clearTimeout(draftSaveTimer);
 		draftSaveTimer = undefined;
-		if (!ready || erasing || !loadIdentity()) return;
+		if (!canPersistDrafts()) return;
 		syncCurrentDraftToMap();
-		saveDrafts($state.snapshot(drafts));
+		persistDrafts();
 	}
 	function scheduleDraftSave(): void {
-		if (!ready || erasing || !loadIdentity()) return;
+		if (!canPersistDrafts()) return;
 		syncCurrentDraftToMap();
 		clearTimeout(draftSaveTimer);
 		draftSaveTimer = setTimeout(() => {
 			draftSaveTimer = undefined;
-			if (!erasing && loadIdentity()) saveDrafts($state.snapshot(drafts));
+			persistDrafts();
 		}, DRAFT_SAVE_MS);
 	}
 	function clearDraftFor(key: string): void {
@@ -658,7 +666,7 @@
 			drafts = next;
 			clearTimeout(draftSaveTimer);
 			draftSaveTimer = undefined;
-			if (!erasing) saveDrafts($state.snapshot(drafts));
+			persistDrafts();
 		}
 	}
 	const peerSendEpoch = new Map<string, number>();
@@ -707,15 +715,15 @@
 		}
 	}
 	function restoreFailedDraft(peer: string, text: string, reply?: Reply): void {
-		if (!canDeliverTo(peer) || (!text.trim() && !reply)) return;
+		if (!canDeliverTo(peer) || erasing || replacingAccount || (!text.trim() && !reply)) return;
 		if (active === peer && !editing && !draft.trim() && !replyTo) {
 			draft = text;
 			replyTo = reply ? { ...reply } : null;
 			drafts = setDraft(drafts, peer, draft, replyTo);
-			saveDrafts($state.snapshot(drafts));
+			persistDrafts();
 		} else if (active !== peer && !drafts[peer]?.text.trim() && !drafts[peer]?.reply) {
 			drafts = setDraft(drafts, peer, text, reply ?? null);
-			saveDrafts($state.snapshot(drafts));
+			persistDrafts();
 		}
 	}
 	function cancelPicked(): void {
@@ -730,7 +738,7 @@
 		} else {
 			drafts = setDraft(drafts, peer, cap, drafts[peer]?.reply ?? null);
 		}
-		if (!erasing) saveDrafts($state.snapshot(drafts));
+		persistDrafts();
 	}
 	/** The one place that changes `active`, swapping `draft`, `replyTo` and `editing` together so no effect sees a mixed pair. */
 	function switchChat(next: string | null): void {
@@ -748,7 +756,7 @@
 		}
 		clearTimeout(draftSaveTimer);
 		draftSaveTimer = undefined;
-		if (ready && !erasing) saveDrafts($state.snapshot(drafts));
+		persistDrafts();
 		editing = null;
 		editText = '';
 		emojiOpen = false;
@@ -881,6 +889,7 @@
 	// Android restores the open chat and the unsent text after the app was closed in the background.
 	const SESSION_KEY = 'miga.session';
 	let erasing = false;
+	let replacingAccount = false;
 	let pendingSession: RestoredSession | null = null;
 	let sessionReady = $state(false);
 	$effect(() => {
@@ -4052,7 +4061,7 @@
 			replyTo = null;
 		} else if (reply) {
 			drafts = setDraft(drafts, peer, drafts[peer]?.text ?? '', null);
-			if (!erasing) saveDrafts($state.snapshot(drafts));
+			persistDrafts();
 		}
 		const key = randomId();
 		uploads.push({ key, peer, caption: '', ...(reply ? { reply } : {}), ts: Date.now(), state: 'sending', progress: 0, error: '', thumb: '', w: 1, h: 1, voice: { ms: file.ms, wave: file.wave } });
@@ -4328,6 +4337,14 @@
 		// A different account must not inherit the automatic backup of the old one (it would overwrite that file): turn it off
 		// and let the protect step ask again for the restored account after the reload.
 		if (identity && bytesToHex(identity.secret) !== bytesToHex(secret)) {
+			replacingAccount = true;
+			clearTimeout(draftSaveTimer);
+			draftSaveTimer = undefined;
+			drafts = {};
+			draft = '';
+			replyTo = null;
+			picked = null;
+			pickedCaption = '';
 			reportStore.clearPending();
 			syncPendingReports();
 			await auto.engine.disable().catch(() => {});
