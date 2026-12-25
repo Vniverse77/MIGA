@@ -8,13 +8,13 @@ The lock is off until the person turns it on. A forgotten code never wipes the a
 
 | State | Meaning |
 | --- | --- |
-| `off` | No lock record, or a clean record with `on: false`. The app opens as today. |
+| `off` | No lock record and the on-marker is absent. The app opens as today. |
 | `locked` | A valid lock is on, and this tab has not unlocked yet (start, timeout, Lock now, damaged wait). |
-| `open` | The person entered the code, the backup passphrase, or a biometric that still matches the enrolled set. |
-| `wait` | Five or more wrong codes. Further tries wait. The wait survives a restart. Nothing is wiped. |
-| `damaged` | `miga.lock` is present but fails `cleanLock`. Treated as locked. The forgotten-code screen is shown. The app does not open, and the person is not locked out for good. |
+| `open` | The person entered the code, or a biometric that still matches the enrolled set. A backup passphrase only opens the forgotten-code path and then asks for a new code. |
+| `wait` | Five or more wrong codes or backup passphrases. Further tries wait. The wait survives a restart. Nothing is wiped. |
+| `damaged` | `miga.lock` is present but fails `cleanLock`, or the marker says on and the record is missing. Treated as locked. The forgotten-code screen is shown. |
 
-Unlocking one tab does not unlock another. Locking one tab locks the others (`BroadcastChannel` `miga-lock`).
+Unlocking one tab does not unlock another. Only **Lock now** locks the other tabs (`BroadcastChannel` `miga-lock`). Hiding one tab does not lock a tab that is still in use.
 
 ## Ways in
 
@@ -25,11 +25,11 @@ Every way in waits behind the lock and continues after it:
 - Notification tap (including the closed-app watcher)
 - Contact link, QR, invite
 - Share-sheet return
-- Android Back and activity rebuild (font size, and the like)
+- Android Back (leaves the app while locked) and activity rebuild
 - A second tab
 - Reports waiting to send, the report sheet, the invite hold, the notification check
 
-While locked, chats, names and message text are not in the page. Receiving, queued sending, uploads and automatic backup keep running. Notifications show only "New message", with no name, text or picture, including when the app is closed.
+While locked, chats, names and message text are not in the page. Receiving, queued sending, uploads and automatic backup keep running. Notifications show only "New message", with no name, text or picture, including when the app is closed. Named notifications already on screen are closed when the lock is turned on.
 
 ## What is stored, and where
 
@@ -38,26 +38,31 @@ All of this stays on this device. It is not in backups, not synced to linked dev
 | Key | Place | Contents |
 | --- | --- | --- |
 | `miga.lock` | `localStorage` | Salt, scrypt hash of the code (same KDF family as backups), delay, biometric flag, enrolled-biometric marker, fail count, remaining wait. Never the code. |
-| `miga.lock-session` | `sessionStorage` | This tab's unlocked flag for the current process. A reload starts locked. |
+| `miga.lock-on` | `localStorage` | Marker that the lock is on. If this is set and `miga.lock` is missing, the setting is treated as damaged. |
+| `lock_on`, `lock_held`, `lock_bio_mark` | Android preferences | Native copies used for recents, notifications and biometrics. |
 
-`eraseAll` removes both keys.
+Unlocked state lives only in the page memory. A reload starts locked.
+
+`eraseAll` and switching the lock off remove the web keys and the native copies.
 
 The code is at least 6 digits, or a longer text (at least 7 characters). It is typed twice when set or changed. Changing the code or turning the lock off asks for the current code.
 
 ## Clock
 
-The delay and the growing wait use a monotonic clock (`performance.now()` in the page, `SystemClock.elapsedRealtime()` on Android). Changing the phone's date or time does not shorten them. After a process restart the app locks at start, so a killed process cannot skip the delay.
+The leave-delay uses `SystemClock.elapsedRealtime()` on Android, which keeps running while the phone sleeps. On web and desktop it uses the larger of the monotonic clock and the wall clock, and locks if the wall clock went backwards. The wrong-code wait uses only the monotonic clock (elapsedRealtime on Android), so a clock change cannot shorten it. After a process restart the app locks at start.
 
 ## Forgotten code
 
-1. If automatic backup is configured, the typed backup passphrase is checked by deriving the key and comparing it to the stored backup key. A match opens the lock and asks for a new code.
-2. Else if the backup file can be read on this device, the passphrase is checked by opening that file.
-3. Else the only other way is: erase this device and restore from the backup file. That needs two separate confirmations, and the last backup's date is shown. It never starts by itself.
+1. If automatic backup is configured, the typed backup passphrase is checked by deriving the key and comparing it to the stored backup key. A match asks for a new code. The chats stay hidden until that new code is saved.
+2. Else a backup file can be chosen on the lock screen. It is accepted only when the identity inside equals this device's identity.
+3. Else the only other way is: erase this device and restore from the backup file. That needs two separate confirmations, and the last backup's date is shown. It never starts by itself. The lock screen does not offer to make a backup first.
+
+Wrong backup passphrases count toward the growing wait.
 
 ## Android extras
 
-- Fingerprint or face only through the platform `BiometricPrompt`, only after a code is set. If the enrolled set changes, the code is asked once.
-- Recent apps show no content while the lock is on. Screenshots stay possible while the app is unlocked (`FLAG_SECURE` only while the activity is paused).
+- Fingerprint or face only through the platform `BiometricPrompt` with `BIOMETRIC_STRONG` (API 30+), bound to a Keystore key. Only after a code is set. If the enrolled set changes, the code is asked once, then the marker is renewed.
+- Recent apps show no content while the lock is on. Screenshots stay possible while the app is unlocked. On resume the secure flag stays until the page has decided the lock.
 - Closed-app notifications stay generic.
 
 ## What this does not stop

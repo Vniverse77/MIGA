@@ -194,6 +194,9 @@ class MainActivity : TauriActivity() {
         .setUserAuthenticationRequired(true)
         .apply {
           if (Build.VERSION.SDK_INT >= 24) setInvalidatedByBiometricEnrollment(true)
+          if (Build.VERSION.SDK_INT >= 30) {
+            setUserAuthenticationParameters(0, android.security.keystore.KeyProperties.AUTH_BIOMETRIC_STRONG)
+          }
         }
         .build()
       gen.init(spec)
@@ -319,7 +322,11 @@ class MainActivity : TauriActivity() {
   override fun onResume() {
     super.onResume()
     front = true
-    applyLockSecure()
+    if (prefs().getBoolean("lock_on", false)) {
+      window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    } else {
+      applyLockSecure()
+    }
     main.removeCallbacks(sleepAgain)
     if (shareLeft) {
       shareLeft = false
@@ -471,10 +478,37 @@ class MainActivity : TauriActivity() {
     }
 
     @JavascriptInterface
+    fun lockElapsed(): Long = android.os.SystemClock.elapsedRealtime()
+
+    @JavascriptInterface
+    fun setLockLang(lang: String) {
+      prefs().edit().putString("lock_lang", lang.take(8)).apply()
+    }
+
+    private fun lockStr(id: Int): String {
+      val lang = prefs().getString("lock_lang", "en") ?: "en"
+      val conf = android.content.res.Configuration(resources.configuration)
+      conf.setLocale(java.util.Locale.forLanguageTag(if (lang == "tk") "tk" else if (lang == "tr") "tr" else "en"))
+      return createConfigurationContext(conf).getString(id)
+    }
+
+    @JavascriptInterface
+    fun clearLockNative() {
+      prefs().edit().remove("lock_on").remove("lock_held").remove("lock_bio_mark").apply()
+      try {
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (ks.containsAlias("miga_lock_bio")) ks.deleteEntry("miga_lock_bio")
+      } catch (_: Exception) {
+      }
+      runOnUiThread { applyLockSecure() }
+    }
+
+    @JavascriptInterface
     fun lockBioAvailable(): Boolean {
-      if (Build.VERSION.SDK_INT < 28) return false
+      if (Build.VERSION.SDK_INT < 30) return false
       val mgr = getSystemService(android.hardware.biometrics.BiometricManager::class.java) ?: return false
-      return mgr.canAuthenticate() == android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS
+      return mgr.canAuthenticate(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
+        android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS
     }
 
     @JavascriptInterface
@@ -490,28 +524,44 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun askLockBio() {
       runOnUiThread {
-        if (Build.VERSION.SDK_INT < 28 || !lockBioAvailable()) {
+        if (Build.VERSION.SDK_INT < 30 || !lockBioAvailable()) {
           web?.evaluateJavascript("window.__migaBio && window.__migaBio(false)", null)
           return@runOnUiThread
         }
-        try {
+        val cipher = try {
           ensureBioKey()
+          val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+          val key = ks.getKey("miga_lock_bio", null) as javax.crypto.SecretKey
+          javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply {
+            try {
+              init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+            } catch (_: android.security.keystore.UserNotAuthenticatedException) {
+              // Expected: the prompt authorises this cipher.
+            }
+          }
         } catch (_: Exception) {
           web?.evaluateJavascript("window.__migaBio && window.__migaBio(false)", null)
           return@runOnUiThread
         }
         val prompt = android.hardware.biometrics.BiometricPrompt.Builder(this@MainActivity)
-          .setTitle(getString(R.string.miga_lock_bio_title))
-          .setNegativeButton(getString(R.string.miga_lock_bio_code), mainExecutor) { _, _ ->
+          .setTitle(lockStr(R.string.miga_lock_bio_title))
+          .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+          .setNegativeButton(lockStr(R.string.miga_lock_bio_code), mainExecutor) { _, _ ->
             web?.evaluateJavascript("window.__migaBio && window.__migaBio(false)", null)
           }
           .build()
         prompt.authenticate(
+          android.hardware.biometrics.BiometricPrompt.CryptoObject(cipher),
           android.os.CancellationSignal(),
           mainExecutor,
           object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) {
-              web?.evaluateJavascript("window.__migaBio && window.__migaBio(true)", null)
+              val ok = try {
+                result?.cryptoObject?.cipher?.doFinal(byteArrayOf(1, 2, 3, 4)) != null
+              } catch (_: Exception) {
+                false
+              }
+              web?.evaluateJavascript("window.__migaBio && window.__migaBio($ok)", null)
             }
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
               web?.evaluateJavascript("window.__migaBio && window.__migaBio(false)", null)

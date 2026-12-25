@@ -15,11 +15,16 @@ import {
 	makeRecord,
 	persistWait,
 	readLock,
+	readLockState,
 	shouldLockAfterHide,
 	tryCode,
 	viewOf,
 	waitAfter,
 	writeLock,
+	writeLockChecked,
+	LOCK_MARK,
+	delayElapsed,
+	type HideStamp,
 	type Store
 } from './app-lock.ts';
 
@@ -102,10 +107,36 @@ Deno.test('damaged or missing lock: missing is off, damaged is not silently open
 });
 
 Deno.test('delay uses a monotonic clock: moving wall time does not matter', () => {
-	assertEquals(shouldLockAfterHide(0, 100, 100), true);
-	assertEquals(shouldLockAfterHide(60_000, 1_000, 30_000), false);
-	assertEquals(shouldLockAfterHide(60_000, 1_000, 61_000), true);
-	assertEquals(shouldLockAfterHide(60_000, null, 999_999), false);
+	assertEquals(shouldLockAfterHide(0, { delay: 100, wall: 100 }, { delay: 100, wall: 100 }), true);
+	assertEquals(shouldLockAfterHide(60_000, { delay: 1_000, wall: 1_000 }, { delay: 30_000, wall: 30_000 }), false);
+	assertEquals(shouldLockAfterHide(60_000, { delay: 1_000, wall: 1_000 }, { delay: 61_000, wall: 61_000 }), true);
+	assertEquals(shouldLockAfterHide(60_000, null, { delay: 999_999, wall: 999_999 }), false);
+});
+
+Deno.test('sleeping phone: wall clock or native elapsed can pass the delay when monotonic stands still', () => {
+	const hidden: HideStamp = { delay: 1_000, wall: 10_000 };
+	const later: HideStamp = { delay: 1_000, wall: 10_000 + 15 * 60_000 };
+	assertEquals(delayElapsed(hidden, later) >= 15 * 60_000, true);
+	assertEquals(shouldLockAfterHide(15 * 60_000, hidden, later), true);
+	const backwards: HideStamp = { delay: 2_000, wall: 9_000 };
+	assertEquals(shouldLockAfterHide(15 * 60_000, hidden, backwards), true);
+});
+
+Deno.test('marker on and record missing is damaged, not silently open', () => {
+	const store = mem();
+	store.set(LOCK_MARK, '1');
+	assertEquals(readLockState(store), 'damaged');
+	assertEquals(lockHidesContent(viewOf(readLockState(store)), false), true);
+});
+
+Deno.test('writeLockChecked fails when the store refuses the write', async () => {
+	const rec = await makeRecord('123456', { kdf: FAST });
+	const store: Store = {
+		get: () => null,
+		set: () => {},
+		remove: () => {}
+	};
+	assertEquals(writeLockChecked(store, rec), false);
 });
 
 Deno.test('waitAfter grows and caps', () => {
@@ -136,8 +167,10 @@ Deno.test('DEFAULT_KDF is the backup KDF already used by MIGA', () => {
 Deno.test('eraseAll removes the lock key', async () => {
 	const { eraseAll } = await import('./storage.ts');
 	localStorage.setItem(LOCK_KEY, '{"v":1}');
+	localStorage.setItem('miga.lock-on', '1');
 	sessionStorage.setItem('miga.lock-session', '1');
 	await eraseAll();
 	assertEquals(localStorage.getItem(LOCK_KEY), null);
 	assertEquals(sessionStorage.getItem('miga.lock-session'), null);
+	assertEquals(localStorage.getItem('miga.lock-on'), null);
 });

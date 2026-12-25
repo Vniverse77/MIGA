@@ -4,6 +4,7 @@ import { DEFAULT_KDF, MIN_LOG_N, MAX_KDF, deriveKey, type Kdf } from './backup.t
 import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils';
 
 export const LOCK_KEY = 'miga.lock';
+export const LOCK_MARK = 'miga.lock-on';
 export const MIN_DIGITS = 6;
 export const MIN_TEXT = 7;
 export const FAILS_BEFORE_WAIT = 5;
@@ -44,6 +45,14 @@ export type Clock = { now: () => number };
 export const monoClock = (): Clock => ({
 	now: () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 });
+
+/** Stamp used for the leave-delay. `delay` is elapsedRealtime on Android, else max(monotonic, wall). */
+export type HideStamp = { delay: number; wall: number };
+
+export function delayElapsed(hidden: HideStamp, now: HideStamp): number {
+	if (now.wall < hidden.wall) return Number.POSITIVE_INFINITY;
+	return Math.max(0, now.delay - hidden.delay, now.wall - hidden.wall);
+}
 
 export function codeProblem(code: string): 'short' | null {
 	if (typeof code !== 'string') return 'short';
@@ -194,11 +203,21 @@ export async function tryCode(record: LockRecord, code: string, remainNow: numbe
 	return { ok: false, reason: 'wrong', record: { ...record, fails, waitRemain }, waitRemain };
 }
 
-/** True when the person left long enough ago that the delay has passed. `hiddenAt` is monotonic. */
-export function shouldLockAfterHide(delay: LockDelay, hiddenAt: number | null, now: number): boolean {
+/** True when the person left long enough ago that the delay has passed. */
+export function shouldLockAfterHide(
+	delay: LockDelay,
+	hiddenAt: number | HideStamp | null,
+	now: number | HideStamp
+): boolean {
 	if (hiddenAt === null) return false;
-	if (delay === 0) return now >= hiddenAt;
-	return now - hiddenAt >= delay;
+	if (typeof hiddenAt === 'number' && typeof now === 'number') {
+		if (delay === 0) return now >= hiddenAt;
+		return now - hiddenAt >= delay;
+	}
+	const hidden = typeof hiddenAt === 'number' ? { delay: hiddenAt, wall: hiddenAt } : hiddenAt;
+	const stamp = typeof now === 'number' ? { delay: now, wall: now } : now;
+	if (delay === 0) return stamp.delay >= hidden.delay || stamp.wall !== hidden.wall;
+	return delayElapsed(hidden, stamp) >= delay;
 }
 
 export function persistWait(record: LockRecord, remainNow: number): LockRecord {
@@ -219,9 +238,40 @@ export function readLock(store: Store): LockRecord | 'damaged' | null {
 	}
 }
 
+/** Marker on and record missing is damaged: a removed setting must not open the app. */
+export function readLockState(store: Store): LockRecord | 'damaged' | null {
+	const rec = readLock(store);
+	if (rec !== null) return rec;
+	try {
+		return store.get(LOCK_MARK) === '1' ? 'damaged' : null;
+	} catch {
+		return 'damaged';
+	}
+}
+
 export function writeLock(store: Store, record: LockRecord | null): void {
-	if (!record) store.remove(LOCK_KEY);
-	else store.set(LOCK_KEY, JSON.stringify(record));
+	if (!record) {
+		store.remove(LOCK_KEY);
+		store.remove(LOCK_MARK);
+	} else {
+		store.set(LOCK_KEY, JSON.stringify(record));
+		store.set(LOCK_MARK, '1');
+	}
+}
+
+export function writeLockChecked(store: Store, record: LockRecord | null): boolean {
+	try {
+		const before = store.get(LOCK_KEY);
+		const next = record ? JSON.stringify(record) : null;
+		if (before === next && ((record && store.get(LOCK_MARK) === '1') || (!record && store.get(LOCK_MARK) !== '1'))) {
+			return true;
+		}
+		writeLock(store, record);
+		if (!record) return store.get(LOCK_KEY) == null && store.get(LOCK_MARK) !== '1';
+		return store.get(LOCK_KEY) === next && store.get(LOCK_MARK) === '1';
+	} catch {
+		return false;
+	}
 }
 
 /** Backup passphrase check against the automatic-backup key already on this device. */

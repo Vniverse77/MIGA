@@ -17,6 +17,8 @@
 	let pass = $state('');
 	let notice = $state('');
 	let busy = $state(false);
+	let pad = $state(true);
+	let fileBytes = $state<Uint8Array | null>(null);
 	let mode = $state<'unlock' | 'forgot' | 'renew' | 'erase1' | 'erase2'>('unlock');
 	let tick = $state(0);
 	const backup = loadBackupInfo();
@@ -36,6 +38,14 @@
 		return Math.ceil(lock.remain() / 1000);
 	});
 
+	async function onFile(e: Event): Promise<void> {
+		const input = e.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		fileBytes = new Uint8Array(await file.arrayBuffer());
+	}
+
 	async function submit(e: Event): Promise<void> {
 		e.preventDefault();
 		if (busy) return;
@@ -46,14 +56,16 @@
 				const r = await lock.renew(code, again);
 				if (r === 'short') notice = t('lock_short');
 				else if (r === 'mismatch') notice = t('lock_mismatch');
+				else if (r === 'store') notice = t('lock_store');
 				code = '';
 				again = '';
 				return;
 			}
 			if (mode === 'forgot') {
-				const ok = await lock.unlockWithBackup(pass);
+				const r = await lock.unlockWithBackup(pass, fileBytes);
 				pass = '';
-				if (!ok) notice = t('lock_pass_bad');
+				if (r === 'wait') notice = t('lock_wait', { n: Math.ceil(lock.remain() / 1000) });
+				else if (r !== 'ok') notice = t('lock_pass_bad');
 				return;
 			}
 			const r = await lock.unlock(code);
@@ -61,6 +73,7 @@
 			if (r === 'wrong') notice = t('lock_wrong');
 			else if (r === 'wait') notice = t('lock_wait', { n: Math.ceil(lock.remain() / 1000) });
 			else if (r === 'short') notice = t('lock_short');
+			else if (r === 'store') notice = t('lock_store');
 			else if (r === 'damaged') mode = 'forgot';
 		} finally {
 			busy = false;
@@ -68,7 +81,7 @@
 	}
 
 	async function bio(): Promise<void> {
-		if (lock.bioNeedsCode()) {
+		if (!lock.bioReady()) {
 			notice = t('lock_bio_need_code');
 			return;
 		}
@@ -89,15 +102,16 @@
 					data-lock-code
 					type="password"
 					autocomplete="off"
-					inputmode="numeric"
+					inputmode={pad ? 'numeric' : 'text'}
 					bind:value={code}
 					aria-label={t('lock_code')}
 					disabled={waitLeft > 0}
 				/>
 			</label>
+			<button type="button" class="quiet" data-lock-pad onclick={() => (pad = !pad)}>{pad ? t('lock_keys') : t('lock_pad')}</button>
 			{#if waitLeft > 0}<p class="notice" role="status">{t('lock_wait', { n: waitLeft })}</p>{/if}
 			<button type="submit" class="primary" data-lock-unlock disabled={busy || waitLeft > 0 || !code}>{t('lock_unlock')}</button>
-			{#if lock.bio && typeof window !== 'undefined'}
+			{#if lock.bioReady()}
 				<button type="button" data-lock-bio onclick={bio}>{t('lock_bio')}</button>
 			{/if}
 			<button type="button" class="quiet" data-lock-forgot onclick={() => ((mode = 'forgot'), (notice = ''))}>{t('lock_forgot')}</button>
@@ -105,12 +119,13 @@
 			<p>{t('lock_new_code')}</p>
 			<label>
 				<span>{t('lock_code')}</span>
-				<input data-lock-code type="password" autocomplete="off" bind:value={code} aria-label={t('lock_code')} />
+				<input data-lock-code type="password" autocomplete="off" inputmode={pad ? 'numeric' : 'text'} bind:value={code} aria-label={t('lock_code')} />
 			</label>
 			<label>
 				<span>{t('lock_code2')}</span>
 				<input data-lock-code2 type="password" autocomplete="off" bind:value={again} aria-label={t('lock_code2')} />
 			</label>
+			<button type="button" class="quiet" onclick={() => (pad = !pad)}>{pad ? t('lock_keys') : t('lock_pad')}</button>
 			<button type="submit" class="primary" disabled={busy}>{t('lock_set')}</button>
 		{:else if mode === 'forgot'}
 			<p>{t('lock_forgot_help')}</p>
@@ -118,7 +133,11 @@
 				<span>{t('lock_pass')}</span>
 				<input data-lock-pass type="password" autocomplete="off" bind:value={pass} aria-label={t('lock_pass')} />
 			</label>
-			<button type="submit" class="primary" disabled={busy || !pass}>{t('lock_unlock')}</button>
+			<label>
+				<span>{t('lock_file')}</span>
+				<input data-lock-file type="file" accept=".miga,application/octet-stream" aria-label={t('lock_file')} onchange={onFile} />
+			</label>
+			<button type="submit" class="primary" disabled={busy || !pass || waitLeft > 0}>{t('lock_unlock')}</button>
 			<button type="button" class="quiet danger" data-lock-erase onclick={() => (mode = 'erase1')}>{t('lock_erase')}</button>
 			{#if lock.view.state !== 'damaged'}
 				<button type="button" class="quiet" onclick={() => ((mode = 'unlock'), (notice = ''))}>{t('back')}</button>

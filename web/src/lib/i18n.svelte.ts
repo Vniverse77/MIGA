@@ -838,7 +838,11 @@ const en = {
 	lock_new_code: 'Choose a new code.',
 	lock_mismatch: 'The two codes do not match.',
 	lock_short: 'Use at least 6 digits, or a longer text.',
-	lock_damaged: 'The lock setting is damaged. Use the forgotten-code screen.'
+	lock_damaged: 'The lock setting is damaged. Use the forgotten-code screen.',
+	lock_store: 'The lock setting could not be saved on this device.',
+	lock_file: 'Backup file',
+	lock_pad: 'Number pad',
+	lock_keys: 'Keyboard'
 };
 
 export type MessageKey = keyof typeof en;
@@ -1678,7 +1682,11 @@ const tr: Dictionary = {
 	lock_new_code: 'Yeni bir kod seçin.',
 	lock_mismatch: 'İki kod eşleşmiyor.',
 	lock_short: 'En az 6 rakam veya daha uzun bir metin kullanın.',
-	lock_damaged: 'Kilit ayarı bozulmuş. Unutulan kod ekranını kullanın.'
+	lock_damaged: 'Kilit ayarı bozulmuş. Unutulan kod ekranını kullanın.',
+	lock_store: 'Kilit ayarı bu cihaza kaydedilemedi.',
+	lock_file: 'Yedek dosyası',
+	lock_pad: 'Sayı tuşları',
+	lock_keys: 'Klavye'
 };
 
 // Turkmen: first draft, to be reviewed by a native speaker.
@@ -2517,7 +2525,11 @@ const tk: Dictionary = {
 	lock_new_code: 'Täze kod saýlaň.',
 	lock_mismatch: 'Iki kod gabat gelenok.',
 	lock_short: 'Iň azyndan 6 san ýa-da has uzyn tekst ulanyň.',
-	lock_damaged: 'Gulp sazlamasy zaýalanan. Unudylan kod ekranyny ulanyň.'
+	lock_damaged: 'Gulp sazlamasy zaýalanan. Unudylan kod ekranyny ulanyň.',
+	lock_store: 'Gulp sazlamasy şu enjamda ýatda saklanyp bilinmedi.',
+	lock_file: 'Ätiýaçlyk faýly',
+	lock_pad: 'San düwmeleri',
+	lock_keys: 'Klaviatura'
 };
 
 const dictionaries = { en, tk, tr } satisfies Record<string, Dictionary>;

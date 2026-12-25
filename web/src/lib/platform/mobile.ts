@@ -69,6 +69,9 @@ type Native = {
 	lockBioAvailable?(): boolean;
 	lockBioMark?(): string;
 	askLockBio?(): void;
+	lockElapsed?(): number;
+	clearLockNative?(): void;
+	setLockLang?(lang: string): void;
 };
 // MainActivity.kt registers this object; it is absent in a plain browser.
 const native = () => (window as unknown as { MigaNative?: Native }).MigaNative;
@@ -421,6 +424,12 @@ export const platform: Platform = {
 			(window as unknown as { __migaBio?: (ok: boolean) => void }).__migaBio = (ok) => resolve(!!ok);
 			n.askLockBio();
 		}),
+	lockElapsed: () => native()?.lockElapsed?.() ?? 0,
+	clearLockNative: () => native()?.clearLockNative?.(),
+	setLockLang: () => {
+		const lang = document.documentElement.lang || 'en';
+		native()?.setLockLang?.(lang);
+	},
 	setBottom: (color) => native()?.setBottom(color),
 	setCanGoBack: (can) => native()?.setCanGoBack(can),
 	setChrome: (color, light) => {
