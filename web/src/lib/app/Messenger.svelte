@@ -3743,6 +3743,21 @@
 		pumpMessages(peer);
 	}
 
+	async function retryGroupFailed(message: GroupMessage): Promise<void> {
+		const gid = active;
+		if (!gid || !gc || !message.mine || worstOfGroup(message) !== 'failed') return;
+		await gc.engine.retryFailed(gid, message.id);
+		await gc.reloadTimeline();
+	}
+
+	async function discardGroupFailed(message: GroupMessage): Promise<void> {
+		const gid = active;
+		if (!gid || !gc || !message.mine || worstOfGroup(message) !== 'failed') return;
+		await gc.engine.deleteForMe(gid, [message.id]);
+		dropPins(gid, [{ id: message.id, mine: true }]);
+		await gc.reloadTimeline();
+	}
+
 	/** "Delete" on a failed message: it never reached the relay, so there is nothing to confirm. */
 	function discardFailed(message: Message): void {
 		const peer = active;
@@ -6809,6 +6824,12 @@
 									<small>
 										{#if message.edited}<span class="edited">{t('edited')}</span>{' · '}{/if}{timeOf(message.ts)}{#if message.mine}{@const st = worstOfGroup(message, album)}{#if st === 'sent'}<span class="ticks sent" data-level="sent" role="img" aria-label={t('state_sent')} title={t('state_sent')}><svg viewBox="0 0 24 18" width="16" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l4 4 10-10" /></svg></span>{:else if st === 'pending'}<span class="pending" role="img" data-state="pending" aria-label={t('state_pending')} title={t('state_pending')}><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>{:else}<span class="gfail" role="img" aria-label={t('state_failed')} title={t('state_failed')}><Icon name="alert" size={13} /></span>{/if}{/if}
 									</small>
+									{#if message.mine && worstOfGroup(message, album) === 'failed'}
+										<span class="failed-actions">
+											<button type="button" data-retry aria-label={t('att_retry')} title={t('att_retry')} onclick={() => void retryGroupFailed(message)}><Icon name="refresh" size={18} /></button>
+											<button type="button" data-discard aria-label={t('discard_failed')} title={t('discard_failed')} onclick={() => void discardGroupFailed(message)}><Icon name="trash" size={18} /></button>
+										</span>
+									{/if}
 								</div>
 								<div class="cluster" role="toolbar" aria-label={t('msg_actions')}>
 									<button type="button" aria-label={t('reply')} title={t('reply')} onclick={() => startGroupReply(message)}><Icon name="reply" size={16} /></button>

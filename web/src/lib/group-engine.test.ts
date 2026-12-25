@@ -800,3 +800,26 @@ Deno.test('group photo: any active member can change/remove, non-members cannot,
 	await sibling.engine.applySync(photoSync);
 	assertEquals(sibling.engine.get(gid)?.photoAtt, undefined);
 });
+
+Deno.test('retry of a failed group copy uses the same id and only members whose copy failed', async () => {
+	const { net, cs, gid } = await makeGroup(3);
+	const [a, b, c] = cs;
+	const msg = await a.engine.sendMessage(gid, { text: 'once' });
+	await net.pump();
+	assertEquals((await b.messages(gid)).filter((m) => m.id === msg.id).length, 1);
+	assertEquals((await c.messages(gid)).filter((m) => m.id === msg.id).length, 1);
+	const stored = (await a.messages(gid)).find((m) => m.id === msg.id)!;
+	stored.to = { ...(stored.to ?? {}), [b.address]: 'failed', [c.address]: 'sent' };
+	await a.store.putMessage(stored);
+	const beforeB = b.sentLog.length;
+	const beforeA = a.sentLog.length;
+	await a.engine.retryFailed(gid, msg.id);
+	await net.pump();
+	const retried = a.sentLog.slice(beforeA);
+	assertEquals(retried.map((x) => x.to), [b.address]);
+	assertEquals((await b.messages(gid)).filter((m) => m.id === msg.id).length, 1, 'member who already has it sees no second copy');
+	assertEquals((await c.messages(gid)).filter((m) => m.id === msg.id).length, 1);
+	assertEquals(b.sentLog.length, beforeB);
+	await a.engine.deleteForMe(gid, [msg.id]);
+	assertEquals((await a.messages(gid)).some((m) => m.id === msg.id), false);
+});

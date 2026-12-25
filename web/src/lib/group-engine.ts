@@ -460,6 +460,32 @@ export class GroupEngine {
 		});
 	}
 
+	/** Retry a failed own message: same id, only members whose copy failed and who are still in the group. */
+	retryFailed(gid: string, id: string): Promise<boolean> {
+		return this.run(async () => {
+			const rec = this.activeOrThrow(gid);
+			const m = await this.d.store.getMessage(gid, id);
+			if (!m || !m.mine || !m.to) return false;
+			const members = new Set(rec.state.members);
+			const failed = Object.entries(m.to).filter(([to, st]) => st === 'failed' && members.has(to) && to !== this.me);
+			if (!failed.length) return false;
+			const name = m.name;
+			const fields = {
+				...voiceOut({ text: m.text, ...(m.att ? { att: { ...m.att, del: undefined } } : {}) }),
+				...(m.reply ? { reply: m.reply } : {}),
+				...(m.mentions?.length ? { mentions: m.mentions } : {}),
+				...(name ? { name } : {})
+			};
+			for (const [to] of failed) {
+				m.to[to] = 'pending';
+				await this.enqueueMsg(to, gid, id, { g: { gid, epoch: rec.state.epoch, t: 'msg', id, ...fields } });
+			}
+			await this.d.store.putMessage(m);
+			this.d.transport.syncAll({ k: 'gmsg', gid, message: m });
+			return true;
+		});
+	}
+
 	sendEdit(gid: string, id: string, text: string): Promise<boolean> {
 		return this.run(async () => {
 			const rec = this.activeOrThrow(gid);
