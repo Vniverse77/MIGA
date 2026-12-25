@@ -6,6 +6,7 @@
 	import LockScreen from './LockScreen.svelte';
 	import LockSettings from './LockSettings.svelte';
 	import { createLockRuntime } from './lock.svelte';
+	import { chatHeldOpen, lockNoteBody } from '../app-lock';
 	import BackupDialog from './BackupDialog.svelte';
 	import BackupReminder from './BackupReminder.svelte';
 	import BackupStatus from './BackupStatus.svelte';
@@ -1394,7 +1395,7 @@
 			isBlocked: (a) => blocked.includes(a),
 			strict: () => strict,
 			ownName: () => sharedName,
-			viewing: (gid) => view === 'chat' && active === gid && visible,
+			viewing: (gid) => chatHeldOpen(appLock.held, view === 'chat', active === gid, visible),
 			announce: (rec, m, notify) => announceGroup(rec, m, notify),
 			invited: () => noteRequest(),
 			onGroupPhoto: (gid, att) => void takeGroupPhoto(gid, att)
@@ -1906,7 +1907,7 @@
 					if (x.ts <= upTo) x.seen = true;
 					else newer++;
 				}
-				if ((unread[message.peer] ?? 0) > newer) {
+				if (!appLock.held && (unread[message.peer] ?? 0) > newer) {
 					if (newer) unread[message.peer] = newer;
 					else delete unread[message.peer];
 					saveUnread($state.snapshot(unread));
@@ -2470,7 +2471,7 @@
 	 * read receipts off they are only marked locally; nothing is sent.
 	 */
 	function checkSeen(): void {
-		if (!active || view !== 'chat' || !visible || !ready || !nearBottom()) return;
+		if (appLock.held || !active || view !== 'chat' || !visible || !ready || !nearBottom()) return;
 		const peer = active;
 		const list = chats[peer];
 		if (!list) return;
@@ -2501,6 +2502,7 @@
 		void visible;
 		void view;
 		void receipts;
+		void appLock.held;
 		void tick().then(checkSeen);
 	});
 
@@ -2608,7 +2610,7 @@
 
 	/** The open chat is on screen: its incoming messages are read as they arrive. */
 	function chatInView(peer: string): boolean {
-		return view === 'chat' && active === peer && visible;
+		return chatHeldOpen(appLock.held, view === 'chat', active === peer, visible);
 	}
 
 	// The closed-app watcher cannot read messages, so it gets the list of people it must not announce.
@@ -2638,18 +2640,18 @@
 			sendRead(peer);
 		}
 		if (!notify || muted.includes(peer) || blocked.includes(peer)) return;
-		// Reading with the window in front of the user: no alert.
-		if (reading && inFront()) return;
+		// Reading with the window in front of the user: no alert. A held lock screen still alerts.
+		if (reading && inFront() && !appLock.held) return;
 		const name = contacts.find((c) => c.address === peer)?.name ?? shortAddress(peer);
 		const note = noteText('chat-' + peer, peer, message);
 		if (!note) return;
 		const { text, ...how } = note;
 		const generic = t('notif_new_message');
-		const hide = appLock.on || notifyMode === 'generic';
+		const hide = appLock.on || appLock.held || notifyMode === 'generic';
 		platform.notifier.show({
 			tag: 'chat-' + peer,
 			title: hide ? 'MIGA' : name,
-			body: !appLock.on && notifyMode === 'full' ? text.slice(0, 140) : generic,
+			body: lockNoteBody(appLock.on || appLock.held, !appLock.on && notifyMode === 'full' ? text.slice(0, 140) : generic, generic),
 			...how,
 			onClick: () => {
 				window.focus();
@@ -2660,11 +2662,11 @@
 
 	/** A request never shows its sender or text in a notification, and it never counts as an unread chat. */
 	function noteRequest(): void {
-		if (inFront()) return;
+		if (inFront() && !appLock.held) return;
 		platform.notifier.show({
 			tag: 'requests',
 			title: 'MIGA',
-			body: t('req_notify'),
+			body: lockNoteBody(appLock.on || appLock.held, t('req_notify'), t('notif_new_message')),
 			onClick: () => {
 				window.focus();
 				appLock.gate(() => (view = 'requests'));
@@ -2674,7 +2676,7 @@
 
 	// Opening a chat that is on screen clears its counter and removes its notification.
 	$effect(() => {
-		if (!active || view !== 'chat' || !visible || !unread[active]) return;
+		if (appLock.held || !active || view !== 'chat' || !visible || !unread[active]) return;
 		const peer = active;
 		delete unread[peer];
 		saveUnread($state.snapshot(unread));
@@ -4215,16 +4217,17 @@
 
 	$effect(() => {
 		if (!gc) return;
+		const held = appLock.held;
 		const gid = activeGroup ? active : null;
 		untrack(() => {
-			gc?.setOpen(gid);
+			gc?.setOpen(held ? null : gid);
 			void gc?.reloadTimeline();
 		});
 	});
 
 	// A group chat on screen is read: its counter and "@" mark go away.
 	$effect(() => {
-		if (!gc || !activeGroup || view !== 'chat' || !visible || !gc.unread[activeGroup.state.id]) return;
+		if (appLock.held || !gc || !activeGroup || view !== 'chat' || !visible || !gc.unread[activeGroup.state.id]) return;
 		const gid = activeGroup.state.id;
 		untrack(() => {
 			gc?.clearUnread(gid);
@@ -4473,8 +4476,8 @@
 		platform.notifier.show({
 			...how,
 			tag: 'chat-' + rec.state.id,
-			title: appLock.on || notifyMode === 'generic' ? 'MIGA' : rec.state.name,
-			body: appLock.on || notifyMode === 'generic' ? t('notif_new_message') : mention ? t('g_notif_mention', { name: sender }) : notifyMode === 'full' ? `${sender}: ${text}`.slice(0, 140) : t('notif_new_message'),
+			title: appLock.on || appLock.held || notifyMode === 'generic' ? 'MIGA' : rec.state.name,
+			body: lockNoteBody(appLock.on || appLock.held, mention ? t('g_notif_mention', { name: sender }) : notifyMode === 'full' ? `${sender}: ${text}`.slice(0, 140) : t('notif_new_message'), t('notif_new_message')),
 			onClick: () => {
 				window.focus();
 				openChat(rec.state.id);
