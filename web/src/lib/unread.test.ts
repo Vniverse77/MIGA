@@ -86,3 +86,24 @@ Deno.test('untrusted cursor and counter fields are strictly typed', () => {
 	assertEquals(cleanGroupUnread({ bad: { n: 1 }, [gid]: { n: '2' } }), {});
 	assertEquals(cleanGroupUnread({ [gid]: { n: 2, at: 1, upTo: '10' } }), { [gid]: { n: 2, at: false, upTo: 0 } });
 });
+
+Deno.test('a group read far in the future does not silence the group, also after a restart', () => {
+	const list = messages(4);
+	const cursor = new GroupReads(list.slice(0, 2), { n: 2, at: false, upTo: 0 });
+	cursor.advance(8_000_000_000_000_000);
+	assertEquals(cursor.state, { n: 0, at: false, upTo: 2 });
+	assertEquals(cursor.add(list[2]), true);
+	const stored = new GroupReads(list.slice(0, 2), { n: 0, at: false, upTo: 8_000_000_000_000_000 });
+	assertEquals(stored.state.upTo, 2);
+	assertEquals(stored.add(list[2]), true);
+});
+
+Deno.test('a read copy that is still on its way is not counted, the position moves when it lands', () => {
+	const list = messages(5);
+	const cursor = new GroupReads(list.slice(0, 2), { n: 0, at: false, upTo: 0 });
+	cursor.advance(4);
+	assertEquals(cursor.state.upTo, 2);
+	assertEquals(cursor.add(list[2]), false);
+	assertEquals(cursor.state, { n: 0, at: false, upTo: 3 });
+	assertEquals(cursor.add(list[4]), true);
+});

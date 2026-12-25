@@ -20,10 +20,25 @@ export class GroupReads {
 	private pending = new Map<string, { ts: number; mention: boolean }>();
 	private mentions = 0;
 	private upTo = 0;
+	/** Newest incoming relay time known in this group: the stored position never passes it. */
+	private newest = 0;
+	/** A position past it, for a copy still on its way. Memory only. */
+	private held = 0;
 
 	constructor(list: GroupMessage[] = [], saved?: GroupUnread) {
-		this.upTo = saved?.upTo ?? 0;
+		for (const m of list) this.know(m);
+		this.reach(saved?.upTo ?? 0);
 		for (const m of unreadTail(list, saved?.n ?? 0)) this.add(m);
+	}
+
+	private know(m: GroupMessage) {
+		if (!m.mine && !m.sys) this.newest = Math.max(this.newest, cleanReadTime(m.ts));
+	}
+
+	private reach(ts: number) {
+		this.upTo = Math.max(this.upTo, Math.min(ts, this.newest));
+		// Days ahead of this clock is no message on its way, only a broken clock somewhere.
+		if (ts > this.newest && ts <= Date.now() + 86_400_000) this.held = Math.max(this.held, ts);
 	}
 
 	get state(): GroupUnread {
@@ -32,7 +47,12 @@ export class GroupReads {
 
 	add(m: GroupMessage, history = false) {
 		const ts = cleanReadTime(m.ts);
-		if (history || m.mine || m.sys || !isMsgId(m.id) || ts <= this.upTo || this.pending.has(m.id)) return false;
+		this.know(m);
+		if (history || m.mine || m.sys || !isMsgId(m.id) || this.pending.has(m.id)) return false;
+		if (ts <= this.upTo || ts <= this.held) {
+			this.reach(ts);
+			return false;
+		}
 		const mention = m.mentionsMe === true;
 		this.pending.set(m.id, { ts, mention });
 		if (mention) this.mentions++;
@@ -50,9 +70,9 @@ export class GroupReads {
 		const ts = cleanReadTime(value);
 		if (!ts) return;
 		if (local) this.remove(local);
-		else if (ts > this.upTo) {
+		else {
 			for (const [id, m] of this.pending) if (m.ts <= ts) this.remove([id]);
 		}
-		this.upTo = Math.max(ts, this.upTo);
+		this.reach(ts);
 	}
 }

@@ -133,10 +133,10 @@ export class GroupsController {
 		const names: Record<string, string> = {};
 		for (const rec of this.records) {
 			const list = await this.engine.timeline(rec.state.id);
-			if (initial && this.unread[rec.state.id]) {
+			if (initial) {
 				const reads = new GroupReads(list, this.unread[rec.state.id]);
 				this.cursors.set(rec.state.id, reads);
-				this.unread[rec.state.id] = reads.state;
+				if (this.unread[rec.state.id]) this.unread[rec.state.id] = reads.state;
 			}
 			last[rec.state.id] = list.findLast((m) => !m.sys) ?? list.at(-1);
 			for (const m of list) if (m.name && !m.mine) names[m.from] = m.name;
