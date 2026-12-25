@@ -4466,74 +4466,92 @@
 
 	/** Puts a restored account in place and reloads. What the backup brings is merged into what is here. */
 	async function applyRestored({ secret, content }: Restored): Promise<void> {
-		// A different account must not inherit the automatic backup of the old one (it would overwrite that file): turn it off
-		// and let the protect step ask again for the restored account after the reload.
-		if (identity && bytesToHex(identity.secret) !== bytesToHex(secret)) {
+		const prevSecretHex = identity ? bytesToHex(identity.secret) : '';
+		const different = !!identity && prevSecretHex !== bytesToHex(secret);
+		if (different) {
 			replacingAccount = true;
 			clearTimeout(draftSaveTimer);
 			draftSaveTimer = undefined;
-			drafts = {};
-			draft = '';
-			replyTo = null;
-			picked = null;
-			pickedCaption = '';
-			reportStore.clearPending();
-			syncPendingReports();
-			await auto.engine.disable(ERASE_DISABLE_MS).catch(() => {});
-			saveAutoBackupSkip(0);
-			try {
-				localStorage.removeItem(DRAFTS_KEY);
-			} catch {}
 		}
-		const mark = writeMark();
-		saveIdentity(identityFromSecret(secret));
-		// A different account replaces the old one: its replay windows and negotiation flags go too (keys are per account anyway).
-		if (identity && identity.address !== identityFromSecret(secret).address) eraseWireState();
-		// The device list belongs to the account that is being replaced.
-		saveDevices([]);
-		if (content) {
-			if (content.profile) saveProfile(content.profile);
-			if (content.settings) {
-				saveReceipts(content.settings.receipts);
-				saveTypingMode(content.settings.live ? 'live' : loadTypingMode() === 'live' ? 'typing' : loadTypingMode());
-				saveNotifyMode(content.settings.notify);
+		try {
+			// A different account must not inherit the automatic backup of the old one (it would overwrite that file): turn it off
+			// and let the protect step ask again for the restored account after the reload.
+			if (different) {
+				reportStore.clearPending();
+				syncPendingReports();
+				await auto.engine.disable(ERASE_DISABLE_MS).catch(() => {});
+				saveAutoBackupSkip(0);
 			}
-			if (content.contacts) saveContacts(mergeContacts($state.snapshot(contacts), content.contacts));
-			if (content.blocked) saveBlocked([...new Set([...$state.snapshot(blocked), ...content.blocked])].slice(0, MAX_BLOCKED));
-			if (content.muted) saveMuted([...new Set([...$state.snapshot(muted), ...content.muted])].slice(0, MAX_BLOCKED));
-			if (content.pins) {
-				const have = $state.snapshot(pins);
-				const m = { ...have.m };
-				for (const [peer, keys] of Object.entries(content.pins.m)) m[peer] = [...new Set([...(m[peer] ?? []), ...keys])].slice(0, MAX_PINS);
-				savePins({ m, c: [...new Set([...have.c, ...content.pins.c])].slice(0, MAX_PINNED_CHATS) });
+			const mark = writeMark();
+			const restoredId = identityFromSecret(secret);
+			saveIdentity(restoredId);
+			if (different) {
+				drafts = {};
+				draft = '';
+				replyTo = null;
+				picked = null;
+				pickedCaption = '';
+				draftDirtyPeer = null;
+				try {
+					localStorage.removeItem(DRAFTS_KEY);
+				} catch {}
 			}
-			if (content.photo && !ownPhoto) {
-				const bin = atob(content.photo.data);
-				const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
-				await saveOwnPhoto({ blob: new Blob([bytes], { type: content.photo.type }), hash: hashBytes(bytes) });
-			}
-			if (content.chats) {
-				const merged = $state.snapshot(chats) as Chats;
-				for (const [peer, list] of Object.entries(content.chats)) mergeMessages((merged[peer] ??= []), list);
-				saveChats(merged);
-			}
-			if (content.wire) importNegotiated(identityFromSecret(secret).address, content.wire, localWireStore());
-			if (content.groups?.length) {
-				await restoreGroups(identityFromSecret(secret), new IdbGroupStore(), content.groups, content.groupChats);
-				if (content.groupPhotos) {
-					for (const [gid, gp] of Object.entries(content.groupPhotos)) {
-						if (await loadGroupPhoto(gid)) continue;
-						const bin = atob(gp.data);
-						const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
-						await saveGroupPhoto(gid, { blob: new Blob([bytes], { type: gp.type }), hash: hashBytes(bytes) });
+			// A different account replaces the old one: its replay windows and negotiation flags go too (keys are per account anyway).
+			if (identity && identity.address !== restoredId.address) eraseWireState();
+			// The device list belongs to the account that is being replaced.
+			saveDevices([]);
+			if (content) {
+				if (content.profile) saveProfile(content.profile);
+				if (content.settings) {
+					saveReceipts(content.settings.receipts);
+					saveTypingMode(content.settings.live ? 'live' : loadTypingMode() === 'live' ? 'typing' : loadTypingMode());
+					saveNotifyMode(content.settings.notify);
+				}
+				if (content.contacts) saveContacts(mergeContacts($state.snapshot(contacts), content.contacts));
+				if (content.blocked) saveBlocked([...new Set([...$state.snapshot(blocked), ...content.blocked])].slice(0, MAX_BLOCKED));
+				if (content.muted) saveMuted([...new Set([...$state.snapshot(muted), ...content.muted])].slice(0, MAX_BLOCKED));
+				if (content.pins) {
+					const have = $state.snapshot(pins);
+					const m = { ...have.m };
+					for (const [peer, keys] of Object.entries(content.pins.m)) m[peer] = [...new Set([...(m[peer] ?? []), ...keys])].slice(0, MAX_PINS);
+					savePins({ m, c: [...new Set([...have.c, ...content.pins.c])].slice(0, MAX_PINNED_CHATS) });
+				}
+				if (content.photo && !ownPhoto) {
+					const bin = atob(content.photo.data);
+					const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+					await saveOwnPhoto({ blob: new Blob([bytes], { type: content.photo.type }), hash: hashBytes(bytes) });
+				}
+				if (content.chats) {
+					const merged = $state.snapshot(chats) as Chats;
+					for (const [peer, list] of Object.entries(content.chats)) mergeMessages((merged[peer] ??= []), list);
+					saveChats(merged);
+				}
+				if (content.wire) importNegotiated(restoredId.address, content.wire, localWireStore());
+				if (content.groups?.length) {
+					await restoreGroups(restoredId, new IdbGroupStore(), content.groups, content.groupChats);
+					if (content.groupPhotos) {
+						for (const [gid, gp] of Object.entries(content.groupPhotos)) {
+							if (await loadGroupPhoto(gid)) continue;
+							const bin = atob(gp.data);
+							const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+							await saveGroupPhoto(gid, { blob: new Blob([bytes], { type: gp.type }), hash: hashBytes(bytes) });
+						}
 					}
 				}
 			}
+			saveBackupInfo({ ts: Date.now(), kind: 'restored' });
+			const stored = await flushWritesOk(mark);
+			if (content && stored) await auto.engine.restored();
+			location.reload();
+		} catch (e) {
+			if (!prevSecretHex || hasStoredIdentity(prevSecretHex)) {
+				replacingAccount = false;
+				throw e;
+			}
+			restoreOpen = false;
+			showNotice(t('rs_apply'), 'long');
+			setTimeout(() => location.reload(), ERASE_FAIL_RELOAD_MS);
 		}
-		saveBackupInfo({ ts: Date.now(), kind: 'restored' });
-		const stored = await flushWritesOk(mark);
-		if (content && stored) await auto.engine.restored();
-		location.reload();
 	}
 
 	/**

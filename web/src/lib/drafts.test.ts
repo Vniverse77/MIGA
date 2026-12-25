@@ -551,3 +551,162 @@ Deno.test('Findings 11 & 12: failed text is preserved (read-only group, editing,
 		Object.defineProperty(globalThis, 'localStorage', { value: origLocal, configurable: true, writable: true });
 	}
 });
+
+Deno.test('Recheck A: applyRestored keeps drafts and resets replacingAccount on failure before saveIdentity, and shows error + reloads on failure after saveIdentity', async () => {
+	const src = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const { loadDrafts, saveDrafts, saveDraftEntry, setDraft, deleteDraft, DRAFTS_KEY, DRAFT_SAVE_MS } = await import('./drafts.ts');
+	const storageMod = await import('./storage.ts');
+	const idA = newIdentity();
+	const idB = newIdentity();
+	const peerA = 'a'.repeat(64);
+	const ls = makeStorage();
+	const origLocal = globalThis.localStorage;
+	Object.defineProperty(globalThis, 'localStorage', { value: ls, configurable: true, writable: true });
+	const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+
+	const fns = [
+		extractMessengerFn(src, 'canPersistDrafts'),
+		extractMessengerFn(src, 'persistDraftFor'),
+		extractMessengerFn(src, 'syncCurrentDraftToMap'),
+		extractMessengerFn(src, 'flushDraftsNow'),
+		extractMessengerFn(src, 'applyRestored')
+	].join('\n');
+
+	try {
+		// Case A1: saveIdentity throws before new identity is written -> old drafts kept in memory & storage, replacingAccount reset, error rethrown, later draft saves still work.
+		ls.clear();
+		ls.setItem('miga.identity', bytesToHex(idA.secret));
+		saveDrafts(setDraft({}, peerA, 'keep my old draft', null, 1000), ls);
+		const resBefore = await new AsyncFn(
+			'deps',
+			`
+			const { loadDrafts, saveDraftEntry, setDraft, deleteDraft, DRAFTS_KEY, hasStoredIdentity, bytesToHex, idA, idB, peerA, ls } = deps;
+			let ready = true, erasing = false, replacingAccount = false, restoreOpen = true;
+			let identity = idA;
+			let draftSaveTimer, draftDirtyPeer = null;
+			let active = peerA, draft = 'keep my old draft', replyTo = null, picked = null, pickedCaption = '';
+			let drafts = loadDrafts(ls);
+			const ERASE_DISABLE_MS = 2500, ERASE_FAIL_RELOAD_MS = 20;
+			const reportStore = { clearPending() {} }, syncPendingReports = () => {};
+			const auto = { engine: { disable: async () => {}, restored: async () => {} } };
+			const saveAutoBackupSkip = () => {};
+			const writeMark = () => 1;
+			const identityFromSecret = (s) => ({ secret: s, address: bytesToHex(s) });
+			const saveIdentity = () => { throw new Error('quota exceeded'); };
+			const eraseWireState = () => {}, saveDevices = () => {}, saveBackupInfo = () => {};
+			const flushWritesOk = async () => true;
+			const notices = [];
+			const showNotice = (m, d) => notices.push({ m, d });
+			const t = (k) => k;
+			let reloaded = 0;
+			const location = { reload() { reloaded++; } };
+			const $state = { snapshot: (x) => x };
+			${fns}
+
+			let threw = false;
+			try {
+				await applyRestored({ secret: idB.secret, content: null });
+			} catch {
+				threw = true;
+			}
+			// New draft edits after failed restore must still persist
+			draft = 'typed after failed restore';
+			flushDraftsNow();
+			return {
+				threw,
+				replacingAccount,
+				reloaded,
+				notices,
+				storedAfter: loadDrafts(ls)[peerA]?.text ?? null
+			};
+		`
+		)({
+			loadDrafts,
+			saveDraftEntry,
+			setDraft,
+			deleteDraft,
+			DRAFTS_KEY,
+			hasStoredIdentity: storageMod.hasStoredIdentity,
+			bytesToHex,
+			idA,
+			idB,
+			peerA,
+			ls
+		});
+
+		assertEquals(resBefore.threw, true, 'failure before saveIdentity must rethrow so RestoreDialog shows the error');
+		assertEquals(resBefore.replacingAccount, false, 'replacingAccount must reset when old identity is still stored');
+		assertEquals(resBefore.reloaded, 0);
+		assertEquals(resBefore.storedAfter, 'typed after failed restore', 'drafts must remain intact and writable after failed restore');
+
+		// Case A2: saveIdentity succeeds, then a later write (saveDevices) throws -> old drafts wiped, error notice shown, reload scheduled, old drafts not resurrected on pagehide.
+		ls.clear();
+		ls.setItem('miga.identity', bytesToHex(idA.secret));
+		saveDrafts(setDraft({}, peerA, 'account A private draft', null, 1000), ls);
+		const resAfter = await new AsyncFn(
+			'deps',
+			`
+			const { loadDrafts, saveDraftEntry, setDraft, deleteDraft, DRAFTS_KEY, hasStoredIdentity, bytesToHex, idA, idB, peerA, ls } = deps;
+			let ready = true, erasing = false, replacingAccount = false, restoreOpen = true;
+			let identity = idA;
+			let draftSaveTimer, draftDirtyPeer = null;
+			let active = peerA, draft = 'account A private draft', replyTo = null, picked = null, pickedCaption = '';
+			let drafts = loadDrafts(ls);
+			const ERASE_DISABLE_MS = 2500, ERASE_FAIL_RELOAD_MS = 20;
+			const reportStore = { clearPending() {} }, syncPendingReports = () => {};
+			const auto = { engine: { disable: async () => {}, restored: async () => {} } };
+			const saveAutoBackupSkip = () => {};
+			const writeMark = () => 1;
+			const identityFromSecret = (s) => ({ secret: s, address: bytesToHex(s) });
+			const saveIdentity = (id) => ls.setItem('miga.identity', bytesToHex(id.secret));
+			const eraseWireState = () => {};
+			const saveDevices = () => { throw new Error('storage full mid-restore'); };
+			const saveBackupInfo = () => {};
+			const flushWritesOk = async () => true;
+			const notices = [];
+			const showNotice = (m, d) => notices.push({ m, d });
+			const t = (k) => k;
+			let reloaded = 0;
+			const location = { reload() { reloaded++; } };
+			const $state = { snapshot: (x) => x };
+			${fns}
+
+			let threw = false;
+			try {
+				await applyRestored({ secret: idB.secret, content: null });
+			} catch {
+				threw = true;
+			}
+			flushDraftsNow();
+			await new Promise((r) => setTimeout(r, 45));
+			return {
+				threw,
+				replacingAccount,
+				reloaded,
+				notices,
+				storedDrafts: ls.getItem(DRAFTS_KEY)
+			};
+		`
+		)({
+			loadDrafts,
+			saveDraftEntry,
+			setDraft,
+			deleteDraft,
+			DRAFTS_KEY,
+			hasStoredIdentity: storageMod.hasStoredIdentity,
+			bytesToHex,
+			idA,
+			idB,
+			peerA,
+			ls
+		});
+
+		assertEquals(resAfter.threw, false, 'failure after saveIdentity handles error and reloads');
+		assertEquals(resAfter.replacingAccount, true);
+		assertEquals(resAfter.notices.length, 1);
+		assertEquals(resAfter.reloaded, 1);
+		assertEquals(resAfter.storedDrafts, null);
+	} finally {
+		Object.defineProperty(globalThis, 'localStorage', { value: origLocal, configurable: true, writable: true });
+	}
+});
