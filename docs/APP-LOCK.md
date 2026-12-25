@@ -54,7 +54,7 @@ The leave-delay uses `SystemClock.elapsedRealtime()` on Android, which keeps run
 
 ## Forgotten code
 
-1. If automatic backup is configured, the typed backup passphrase is checked by deriving the key and comparing it to the stored backup key. A match asks for a new code. The chats stay hidden until that new code is saved.
+1. If automatic backup is configured, the typed backup passphrase is checked by deriving the key and comparing it to the stored backup key. A match asks for a new code. The chats stay hidden until that new code is saved. Leaving the app after the chosen delay, or **Lock now**, drops that half-finished new-code screen and asks for the old code or the forgotten-code path again. A delay of 1 minute or more keeps the new-code screen if the person returns sooner.
 2. Else a backup file can be chosen on the lock screen. It is accepted only when the identity inside equals this device's identity.
 3. Else the only other way is: erase this device and restore from the backup file. That needs two separate confirmations, and the last backup's date is shown. It never starts by itself. The lock screen does not offer to make a backup first.
 

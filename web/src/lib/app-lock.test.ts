@@ -671,6 +671,23 @@ Deno.test('the higher round wins when local and copy both look valid', async () 
 	if (same.record && same.record !== 'damaged') assertEquals(same.record.fails, 3);
 });
 
+Deno.test('leaving the app or Lock now closes a half-finished new-code screen', async () => {
+	const runtime = await Deno.readTextFile(new URL('./app/lock.svelte.ts', import.meta.url));
+	const screen = await Deno.readTextFile(new URL('./app/LockScreen.svelte', import.meta.url));
+	const hide = runtime.split('function onHide')[1]?.split('function onShow')[0] ?? '';
+	const show = runtime.split('function onShow')[1]?.split('function onStorage')[0] ?? '';
+	const lockNow = runtime.split('function lockNow')[1]?.split('function afterUnlock')[0] ?? '';
+	const renew = runtime.split('async function renew')[1]?.split('function onHide')[0] ?? '';
+	assert(hide.includes('mustRenew = false'));
+	assert(show.includes('mustRenew = false'));
+	assert(lockNow.includes('mustRenew = false'));
+	assert(renew.includes('if (!mustRenew)'));
+	assert(hide.includes('!unlocked && !mustRenew'));
+	assert(screen.includes('lock.mustRenew'));
+	assert(screen.includes("mode === 'renew'"));
+	assert(screen.includes("code = ''"));
+});
+
 Deno.test('eraseAll removes the lock key', async () => {
 	const { eraseAll } = await import('./storage.ts');
 	localStorage.setItem(LOCK_KEY, '{"v":1}');
