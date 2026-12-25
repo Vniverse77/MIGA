@@ -153,8 +153,6 @@ export class AutoBackup {
 	/** A restore is in place and the page is about to reload: what is in memory is no longer what this device holds. */
 	private frozen = false;
 	private checked = false;
-	/** A timed disable/suspend ended: a late continuation must not touch whatever is stored by then. */
-	private cancelled = false;
 
 	get canCleanMedia(): boolean {
 		const store = this.deps.store?.state();
@@ -329,7 +327,7 @@ export class AutoBackup {
 					ref = p.ref;
 					placeName = p.place;
 					from = fileHash(bytes);
-				} else if (this.deps.target.folder) {
+				} else if (this.deps.target.kind === 'native' && this.deps.target.folder) {
 					route = 'copy';
 				} else {
 					return false;
@@ -341,7 +339,7 @@ export class AutoBackup {
 				const dest = await this.deps.target.auto?.(name);
 				if (!dest) return false;
 				const made = await this.deps.target.write(dest.ref, name, bytes);
-				ref = made?.ref ?? dest.ref.replace(/^new:/, '');
+				ref = made?.ref ?? dest.ref;
 				placeName = made?.place || dest.place || name;
 				const back = await this.deps.target.read(ref).catch(() => null);
 				if (!back || !sameBytes(back, bytes)) return false;
@@ -426,6 +424,7 @@ export class AutoBackup {
 			const next: AutoBackupConfig = { ...c, place: place.place, ref, mode: this.deps.target.silent ? 'silent' : 'download', from: undefined, begun: undefined };
 			const bytes = await buildFile(identity, await this.deps.snapshot(), next, this.now());
 			if (!this.current()) return false;
+			if (!(this.deps.writer?.() ?? true)) return false;
 			const made = await this.deps.target.write(ref, name, bytes);
 			if (made) (next.ref = ref = made.ref), (next.place = made.place || next.place);
 			const counts = less(await this.check(bytes, identity, next), this.gone);
@@ -517,6 +516,7 @@ export class AutoBackup {
 			if (!this.current() || this.held) return false;
 			if (this.cfg?.from && next.ref === this.cfg.ref && !(await this.mayReplace(this.cfg))) return false;
 			if (this.cfg?.from && next.ref === this.cfg.ref) this.update({ begun: fileHash(bytes) });
+			if (!(this.deps.writer?.() ?? true)) return false;
 			const made = await this.deps.target.write(next.ref, backupFileName(new Date(this.now())), bytes);
 			if (made) (next.ref = ref = made.ref), (next.place = made.place || next.place);
 			const counts = less(await this.check(bytes, identity, next, password), this.gone);
@@ -582,12 +582,12 @@ export class AutoBackup {
 
 	/** Turns it off and forgets the key. The file stays where it is. */
 	async disable(timeoutMs?: number): Promise<void> {
-		this.cancelled = false;
+		let cancelled = false;
 		this.stop();
 		const wait = async () => {
 			await this.running?.catch(() => {});
 			const off = () => {
-				if (this.cancelled) return Promise.resolve();
+				if (cancelled) return Promise.resolve();
 				return this.detach();
 			};
 			if (typeof window !== 'undefined' && navigator.locks) {
@@ -605,7 +605,7 @@ export class AutoBackup {
 			} else {
 				await off();
 			}
-			if (!this.cancelled) await this.deps.store?.adopt();
+			if (!cancelled) await this.deps.store?.adopt();
 		};
 		if (!timeoutMs || timeoutMs <= 0) {
 			await wait();
@@ -618,7 +618,7 @@ export class AutoBackup {
 		try {
 			const res = await Promise.race([wait().then(() => 'done' as const), timed]);
 			if (res === 'timeout') {
-				this.cancelled = true;
+				cancelled = true;
 				const c = this.deps.load();
 				this.stop();
 				this.cfg = null;
@@ -627,7 +627,7 @@ export class AutoBackup {
 				this.emit();
 			}
 		} catch {
-			this.cancelled = true;
+			cancelled = true;
 			const c = this.deps.load();
 			this.stop();
 			this.cfg = null;
@@ -644,13 +644,13 @@ export class AutoBackup {
 	 * The place is not forgotten and nothing is emitted (an emit would open the passphrase step over the restore).
 	 */
 	async suspend(timeoutMs?: number): Promise<AutoBackupConfig | null> {
-		this.cancelled = false;
+		let cancelled = false;
 		this.stop();
 		let taken: AutoBackupConfig | null = this.deps.load() ?? this.cfg;
 		const wait = async () => {
 			await this.running?.catch(() => {});
 			const off = () => {
-				if (this.cancelled) return;
+				if (cancelled) return;
 				taken = this.deps.load() ?? this.cfg;
 				this.cfg = null;
 				this.deps.save(null);
@@ -682,14 +682,14 @@ export class AutoBackup {
 		try {
 			const res = await Promise.race([wait().then(() => 'done' as const), timed]);
 			if (res === 'timeout') {
-				this.cancelled = true;
+				cancelled = true;
 				taken = this.deps.load() ?? this.cfg ?? taken;
 				this.stop();
 				this.cfg = null;
 				this.deps.save(null);
 			}
 		} catch {
-			this.cancelled = true;
+			cancelled = true;
 			taken = this.deps.load() ?? this.cfg ?? taken;
 			this.stop();
 			this.cfg = null;
@@ -702,19 +702,23 @@ export class AutoBackup {
 
 	/** Put a suspended configuration back, unchanged, and start again. Only when storage has no configuration. */
 	async resume(old: AutoBackupConfig): Promise<boolean> {
-		if (this.deps.load()) return false;
-		this.cancelled = false;
+		const fail = (): false => {
+			this.emit();
+			return false;
+		};
+		if (this.deps.load()) return fail();
 		this.deps.save(old);
 		const disk = this.deps.load();
 		if (!disk || disk.revision !== old.revision || disk.key !== old.key || disk.ref !== old.ref) {
 			this.deps.save(null);
 			this.cfg = null;
-			return false;
+			return fail();
 		}
 		this.cfg = disk;
 		this.start();
 		const again = this.deps.load();
-		return !!again && again.revision === old.revision && again.key === old.key;
+		if (!again || again.revision !== old.revision || again.key !== old.key) return fail();
+		return true;
 	}
 
 	private async detach(): Promise<void> {
@@ -816,6 +820,7 @@ export class AutoBackup {
 			return countsOk();
 		}
 		const bytes = await this.deps.target.read(c.ref).catch(() => null);
+		if (!this.current() || this.running || seq !== this.writeSeq || this.cfg !== c) return false;
 		if (!bytes) {
 			if (c.from) {
 				this.update({ error: 'io' });
@@ -836,6 +841,7 @@ export class AutoBackup {
 				}
 			}
 			if (!same && !cut) {
+				if (!this.current() || this.running || seq !== this.writeSeq || this.cfg !== c) return false;
 				await this.detach();
 				return false;
 			}
@@ -851,6 +857,7 @@ export class AutoBackup {
 		} catch (e) {
 			if (e instanceof OtherAccount || !this.current() || this.running || seq !== this.writeSeq) return false;
 			if (c.from && !c.begun) {
+				if (!this.current() || this.running || seq !== this.writeSeq || this.cfg !== c) return false;
 				await this.detach();
 				return false;
 			}
@@ -943,6 +950,7 @@ export class AutoBackup {
 			if (!this.current() || this.held) return false;
 			if (c.from && !(await this.mayReplace(c))) return false;
 			if (c.from) this.update({ begun: fileHash(bytes) });
+			if (!(this.deps.writer?.() ?? true)) return false;
 			await this.deps.target.write(c.ref, backupFileName(new Date(this.now())), bytes);
 			const counts = less(await this.check(bytes, identity, c), this.gone);
 			this.retryAt = 0;

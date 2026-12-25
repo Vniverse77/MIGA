@@ -13,6 +13,7 @@
 	import ProtectAccount from './ProtectAccount.svelte';
 	import { createAutoBackup } from '../autobackup.svelte';
 	import RestoreDialog, { type Restored } from './RestoreDialog.svelte';
+	import { replaceAccountBackup } from '../restore-after';
 	import { dismissSheet, sheetOpen } from './Sheet.svelte';
 	import { mergeContacts, type Snapshot } from '../backup-data';
 	import { restoreGroups } from '../group-backup';
@@ -4623,21 +4624,47 @@
 		}
 		let oldSkip = 0;
 		let oldAuto: Awaited<ReturnType<typeof auto.engine.suspend>> = null;
+		let usedReplace = false;
 		try {
 			// A different account must not inherit the automatic backup of the old one (it would overwrite that file).
 			if (different) {
 				reportStore.clearPending();
 				syncPendingReports();
 				if (typeof loadAutoBackupSkip === 'function') oldSkip = loadAutoBackupSkip();
-				saveAutoBackupSkip(0);
-				if (typeof auto.engine.suspend === 'function') oldAuto = await auto.engine.suspend(ERASE_DISABLE_MS);
-				else await auto.engine.disable(ERASE_DISABLE_MS).catch(() => {});
+				if (typeof replaceAccountBackup === 'function') {
+					const restoredId = identityFromSecret(secret);
+					await replaceAccountBackup({
+						suspend: async () => {
+							if (typeof auto.engine.suspend === 'function') return await auto.engine.suspend(ERASE_DISABLE_MS);
+							await auto.engine.disable(ERASE_DISABLE_MS).catch(() => {});
+							return null;
+						},
+						saveIdentity: () => saveIdentity(restoredId),
+						identityStored: () => hasStoredIdentity(bytesToHex(secret)),
+						forget: async (ref) => {
+							if (typeof platform?.backupTarget?.forget === 'function') await platform.backupTarget.forget(ref);
+						},
+						resume: async (old) => (typeof auto.engine.resume === 'function' ? auto.engine.resume(old) : false),
+						oldSkip,
+						saveSkip: (n) => saveAutoBackupSkip(n),
+						openProtect: () => {
+							if (typeof protectSkipped !== 'undefined') protectSkipped = false;
+						}
+					});
+					usedReplace = true;
+				} else {
+					saveAutoBackupSkip(0);
+					if (typeof auto.engine.suspend === 'function') oldAuto = await auto.engine.suspend(ERASE_DISABLE_MS);
+					else await auto.engine.disable(ERASE_DISABLE_MS).catch(() => {});
+				}
 			}
 			const mark = writeMark();
 			const restoredId = identityFromSecret(secret);
-			saveIdentity(restoredId);
-			if (!hasStoredIdentity(bytesToHex(secret))) throw new Error('identity');
-			if (different && oldAuto?.ref && typeof platform?.backupTarget?.forget === 'function') await platform.backupTarget.forget(oldAuto.ref).catch(() => {});
+			if (!usedReplace) {
+				saveIdentity(restoredId);
+				if (!hasStoredIdentity(bytesToHex(secret))) throw new Error('identity');
+				if (different && oldAuto?.ref && typeof platform?.backupTarget?.forget === 'function') await platform.backupTarget.forget(oldAuto.ref).catch(() => {});
+			}
 			if (different) {
 				drafts = {};
 				draft = '';
@@ -4709,6 +4736,8 @@
 					const back = await auto.engine.resume(oldAuto);
 					if (back) saveAutoBackupSkip(oldSkip);
 					else if (typeof protectSkipped !== 'undefined') protectSkipped = false;
+				} else if (different && !oldAuto && !usedReplace) {
+					saveAutoBackupSkip(oldSkip);
 				}
 				throw e;
 			}

@@ -61,14 +61,15 @@ export function ourCutWrite(bytes: Uint8Array, saltHex: string): boolean {
 	if (!bytes.length) return true;
 	const n = Math.min(bytes.length, MAGIC.length);
 	for (let i = 0; i < n; i++) if (bytes[i] !== MAGIC[i]) return false;
+	if (bytes.length < 27) return true;
+	const salt = [...bytes.slice(11, 27)].map((b) => b.toString(16).padStart(2, '0')).join('');
+	if (salt !== saltHex) return false;
 	if (bytes.length < HEADER) return true;
 	try {
-		const salt = [...bytes.slice(11, 27)].map((b) => b.toString(16).padStart(2, '0')).join('');
-		if (salt !== saltHex) return false;
 		if (bytes.length >= HEADER + 16) parseHeader(bytes);
 		return true;
 	} catch {
-		return bytes.length >= HEADER;
+		return false;
 	}
 }
 
@@ -93,14 +94,16 @@ export async function replaceAccountBackup(steps: ReplaceSteps): Promise<void> {
 	try {
 		steps.saveIdentity();
 		if (!steps.identityStored()) throw new Error('identity');
-		if (old?.ref) await steps.forget(old.ref);
+		if (old?.ref) await steps.forget(old.ref).catch(() => {});
 	} catch (e) {
-		if (old) {
-			const back = await steps.resume(old);
-			if (back) steps.saveSkip(steps.oldSkip);
-			else steps.openProtect();
-		} else {
-			steps.openProtect();
+		if (!steps.identityStored()) {
+			if (old) {
+				const back = await steps.resume(old);
+				if (back) steps.saveSkip(steps.oldSkip);
+				else steps.openProtect();
+			} else {
+				steps.saveSkip(steps.oldSkip);
+			}
 		}
 		throw e;
 	}

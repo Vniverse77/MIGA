@@ -9,9 +9,10 @@ Object.defineProperty(globalThis, 'localStorage', {
 		removeItem: (k: string) => void ls.delete(k)
 	}
 });
-const { afterRestore, expectedCounts, validFrom } = await import('./restore-after.ts');
+const { afterRestore, expectedCounts, validFrom, ourCutWrite } = await import('./restore-after.ts');
 const { loadAutoBackup, saveAutoBackup } = await import('./storage.ts');
-const { MIN_PASSPHRASE } = await import('./backup.ts');
+const { HEADER, MIN_PASSPHRASE } = await import('./backup.ts');
+const { hexToBytes } = await import('./crypto.ts');
 
 const nativeFolder = { kind: 'native', silent: true, folder: 'Documents/MIGA' };
 const nativePick = { kind: 'native', silent: true };
@@ -82,4 +83,34 @@ Deno.test('expectedCounts follows tombs and left groups, and does not change the
 	);
 	assert.equal(JSON.stringify(content), before);
 	assert.deepEqual(counts, { contacts: 2, groups: 1, messages: 2 });
+});
+
+Deno.test('ourCutWrite rejects invalid headers and a 27..50-byte salt mismatch', () => {
+	const saltHex = '22'.repeat(16);
+	const salt = hexToBytes(saltHex);
+	const prefix = (len: number, tweak?: (b: Uint8Array) => void) => {
+		const b = new Uint8Array(len);
+		b.set([0x4d, 0x49, 0x47, 0x41]);
+		if (len > 4) b[4] = 1;
+		if (len > 5) b[5] = 1;
+		if (len > 7) b[7] = 1;
+		if (len > 8) b[8] = 16;
+		if (len > 9) b[9] = 8;
+		if (len > 10) b[10] = 2;
+		if (len >= 27) b.set(salt, 11);
+		tweak?.(b);
+		return b;
+	};
+	assert.equal(ourCutWrite(new Uint8Array(), saltHex), true);
+	assert.equal(ourCutWrite(prefix(20), saltHex), true);
+	assert.equal(ourCutWrite(prefix(30), saltHex), true);
+	assert.equal(ourCutWrite(prefix(40), saltHex), true);
+	assert.equal(ourCutWrite(prefix(30, (b) => (b[11] ^= 1)), saltHex), false);
+	assert.equal(ourCutWrite(prefix(40, (b) => (b[20] ^= 1)), saltHex), false);
+	assert.equal(ourCutWrite(prefix(50, (b) => (b[26] ^= 1)), saltHex), false);
+	assert.equal(ourCutWrite(prefix(HEADER + 16), saltHex), true);
+	assert.equal(ourCutWrite(prefix(HEADER + 16, (b) => (b[4] = 2)), saltHex), false);
+	assert.equal(ourCutWrite(prefix(HEADER + 16, (b) => (b[5] = 9)), saltHex), false);
+	assert.equal(ourCutWrite(prefix(HEADER + 16, (b) => (b[7] = 2)), saltHex), false);
+	assert.equal(ourCutWrite(prefix(HEADER + 16, (b) => (b[8] = 1)), saltHex), false);
 });

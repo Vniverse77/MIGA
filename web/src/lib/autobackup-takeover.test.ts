@@ -14,9 +14,11 @@ const { decodeBackup, encodeBackup, buildBackup } = await import('./backup-data.
 const { parseHeader } = await import('./backup.ts');
 const { BackupWriteError } = await import('./platform/types.ts');
 const { identityFromSecret, hexToBytes, bytesToHex } = await import('./crypto.ts');
-const { loadAutoBackup, saveAutoBackup, setPageWriter } = await import('./storage.ts');
+const { loadAutoBackup, saveAutoBackup, setPageWriter, loadAutoBackupSkip, saveAutoBackupSkip } = await import('./storage.ts');
 const { backupKeyMatches } = await import('./app-lock.ts');
 const { sha256 } = await import('@noble/hashes/sha2');
+const { replaceAccountBackup } = await import('./restore-after.ts');
+import type { AutoStatus } from './autobackup.ts';
 
 const id = identityFromSecret(hexToBytes('11'.repeat(32)));
 const idB = identityFromSecret(hexToBytes('33'.repeat(32)));
@@ -57,6 +59,11 @@ function device() {
 		forgotten: [] as string[],
 		writer: true,
 		identity: id,
+		hang: null as null | Promise<void>,
+		inWrite: false,
+		holdRead: null as null | Promise<void>,
+		reads: 0,
+		status: null as AutoStatus | null,
 		auto: null as unknown as InstanceType<typeof AutoBackup>,
 		boot() {
 			jobs = new Map();
@@ -70,13 +77,19 @@ function device() {
 					return { place: d.pickRef, ref: d.pickRef };
 				},
 				async write(ref: string, _n: string, bytes: Uint8Array) {
+					d.inWrite = true;
+					if (d.hang) await d.hang;
 					if (d.failWith) throw new BackupWriteError(d.failWith);
 					d.writes++;
 					const real = ref.replace(/^new:/, '');
 					files.set(real, d.cut ? bytes.slice(0, 20) : bytes.slice());
 					return real === ref ? undefined : { place: real, ref: real };
 				},
-				read: async (ref: string) => (d.unreadable ? null : (files.get(ref) ?? files.get(ref.replace(/^new:/, '')) ?? null)),
+				read: async (ref: string) => {
+					d.reads++;
+					if (d.holdRead) await d.holdRead;
+					return d.unreadable ? null : (files.get(ref) ?? files.get(ref.replace(/^new:/, '')) ?? null);
+				},
 				check: async (ref: string) => (files.has(ref) || files.has(ref.replace(/^new:/, '')) ? ('ok' as const) : ('lost' as const)),
 				resume: async () => true,
 				forget: async (ref: string) => void d.forgotten.push(ref)
@@ -91,6 +104,7 @@ function device() {
 				tombs: () => d.tombs as never,
 				now: () => now,
 				writer: () => d.writer,
+				onStatus: (s) => (d.status = s),
 				timers: { set: (fn, ms) => (jobs.set(++seq, { at: now + ms, fn }), seq), clear: (h) => void jobs.delete(h as number) }
 			});
 			d.auto.start();
@@ -282,10 +296,25 @@ Deno.test('10 replacing another account: the old account file stays byte for byt
 	assert.equal(await d.auto.setup(PASS, true), true);
 	const oldRef = d.auto.config!.ref;
 	const oldBytes = d.file(oldRef)!.slice();
-	const old = await d.auto.suspend(2500);
-	assert.ok(old);
-	assert.equal(d.forgotten.length, 0);
-	d.identity = idB;
+	let stored = 'A';
+	saveAutoBackupSkip(42);
+	await replaceAccountBackup({
+		suspend: () => d.auto.suspend(2500),
+		saveIdentity: () => {
+			stored = 'B';
+			d.identity = idB;
+		},
+		identityStored: () => stored === 'B',
+		forget: async (ref) => {
+			d.forgotten.push(ref);
+		},
+		resume: (old) => d.auto.resume(old),
+		oldSkip: 42,
+		saveSkip: saveAutoBackupSkip,
+		openProtect: () => {}
+	});
+	assert.equal(d.forgotten.includes(oldRef), true);
+	assert.equal(loadAutoBackup(), null);
 	d.data = snap(2, 2);
 	const neu = await encodeBackup(buildBackup(idB, d.data, { extras: true, history: true }), PASS);
 	const content = await decodeBackup(neu, PASS);
@@ -337,21 +366,55 @@ Deno.test('13 changePassword, changePlace and startOver right after a take-over 
 	d.folder = false;
 	const { ref, bytes, content } = await madeFile(d);
 	assert.equal(await takeSame(d, ref, bytes, content), true);
+	d.boot();
+	await sleep();
+	await sleep();
 	const changed = bytes.slice();
-	changed[10] ^= 1;
+	changed[changed.length - 1] ^= 1;
 	d.files.set(ref, changed);
 	await assert.rejects(d.auto.changePassword(PASS + ' xx'));
 	assert.equal(same(d.file(ref), changed), true);
+	assert.equal(loadAutoBackup(), null);
 
 	ls.clear();
 	const e = device();
 	e.folder = false;
 	const made = await madeFile(e);
 	assert.equal(await takeSame(e, made.ref, made.bytes, made.content), true);
+	e.boot();
+	await sleep();
+	await sleep();
+	e.pickRef = made.ref;
 	e.files.set(made.ref, made.bytes.slice());
-	e.files.get(made.ref)![12] ^= 1;
+	e.files.get(made.ref)![made.bytes.length - 1] ^= 1;
 	assert.equal(await e.auto.changePlace(), false);
-	assert.equal(e.files.get(made.ref)![12], made.bytes[12] ^ 1);
+	assert.equal(e.files.get(made.ref)![made.bytes.length - 1], made.bytes[made.bytes.length - 1] ^ 1);
+
+	ls.clear();
+	const okPass = device();
+	okPass.folder = false;
+	const p = await madeFile(okPass);
+	assert.equal(await takeSame(okPass, p.ref, p.bytes, p.content), true);
+	okPass.boot();
+	await sleep();
+	await sleep();
+	await okPass.auto.changePassword(PASS + ' yy');
+	assert.equal(loadAutoBackup()?.from, undefined);
+	assert.equal((await decodeBackup(okPass.file(p.ref)!, PASS + ' yy')).secret, bytesToHex(id.secret));
+
+	ls.clear();
+	const moved = device();
+	moved.folder = false;
+	const m = await madeFile(moved);
+	assert.equal(await takeSame(moved, m.ref, m.bytes, m.content), true);
+	moved.boot();
+	await sleep();
+	await sleep();
+	moved.pickRef = 'moved-place';
+	assert.equal(await moved.auto.changePlace(), true);
+	assert.equal(loadAutoBackup()?.from, undefined);
+	assert.equal(loadAutoBackup()?.ref, 'moved-place');
+	assert.equal(same(moved.file(m.ref), m.bytes), true);
 
 	ls.clear();
 	const f = device();
@@ -365,17 +428,23 @@ Deno.test('13 changePassword, changePlace and startOver right after a take-over 
 	const heldFile = f.file(g.ref)!.slice();
 	assert.equal(await f.auto.startOver(), true);
 	assert.equal(same(f.file(g.ref), heldFile), true);
+	assert.equal(loadAutoBackup()?.from, undefined);
 });
 
 Deno.test('14 deleted messages and left groups on this device give no false hold', async () => {
 	ls.clear();
 	const d = device();
 	d.folder = false;
-	const { ref, bytes, content } = await madeFile(d);
+	const g1 = { state: { id: 'g1' }, status: 'active' };
+	const g2 = { state: { id: 'g2' }, status: 'active' };
+	d.data = { ...snap(4, 15), groups: [g1, g2], groupChats: { g1: [{ id: 'gm1' }], g2: [{ id: 'gm2' }] } } as Snap;
+	const { ref, bytes, content } = await madeFile(d, id, d.data);
 	d.tombs = [{ c: who[0], s: 'm', id: 'm0', ts: 2000 }];
-	d.data = snap(4, 15);
+	d.data = { ...snap(4, 15), groups: [g1, { ...g2, status: 'left' }], groupChats: { g1: [{ id: 'gm1' }], g2: [{ id: 'gm2' }] } } as Snap;
 	d.data.chats[who[0]] = d.data.chats[who[0]].filter((m) => m.id !== 'm0');
-	assert.equal(await takeSame(d, ref, bytes, content), true);
+	const withGroups = { ...content, groups: [g1, g2], groupChats: { g1: [{ id: 'gm1' }], g2: [{ id: 'gm2' }] } };
+	assert.equal(await takeSame(d, ref, bytes, withGroups as typeof content), true);
+	assert.deepEqual(loadAutoBackup()?.counts, { contacts: 4, groups: 1, messages: 4 * 15 - 1 + 1 });
 	d.boot();
 	await d.advance(20_000);
 	assert.equal(await d.auto.run(true), true);
@@ -390,16 +459,67 @@ Deno.test('15 replacing another account fails before the identity is saved: old 
 	assert.equal(await d.auto.setup(PASS, true), true);
 	const ref = d.auto.config!.ref;
 	const beforeCfg = loadAutoBackup();
-	const old = await d.auto.suspend(2500);
-	assert.equal(loadAutoBackup(), null);
-	assert.equal(d.forgotten.length, 0);
-	assert.equal(await d.auto.resume(old!), true);
+	saveAutoBackupSkip(77);
+	await assert.rejects(
+		replaceAccountBackup({
+			suspend: () => d.auto.suspend(2500),
+			saveIdentity: () => {
+				throw new Error('quota exceeded');
+			},
+			identityStored: () => false,
+			forget: async (r) => {
+				d.forgotten.push(r);
+			},
+			resume: (old) => d.auto.resume(old),
+			oldSkip: 77,
+			saveSkip: saveAutoBackupSkip,
+			openProtect: () => {}
+		})
+	);
 	assert.equal(loadAutoBackup()?.key, beforeCfg?.key);
 	assert.equal(d.forgotten.length, 0);
+	assert.equal(loadAutoBackupSkip(), 77);
 	d.data.profile = { name: 'Beta', share: true };
 	d.auto.touch('data');
 	assert.equal(await d.auto.run(true), true);
 	assert.equal(d.auto.config?.ref, ref);
+
+	ls.clear();
+	const slow = device();
+	slow.folder = false;
+	slow.boot();
+	assert.equal(await slow.auto.setup(PASS, true), true);
+	const slowRef = slow.auto.config!.ref;
+	const slowKey = loadAutoBackup()!.key;
+	let release: () => void = () => {};
+	slow.inWrite = false;
+	slow.hang = new Promise<void>((r) => (release = r));
+	const writing = slow.auto.run(true);
+	for (let i = 0; i < 40 && !slow.inWrite; i++) await sleep();
+	await assert.rejects(
+		replaceAccountBackup({
+			suspend: () => slow.auto.suspend(40),
+			saveIdentity: () => {
+				throw new Error('quota exceeded');
+			},
+			identityStored: () => false,
+			forget: async (r) => {
+				slow.forgotten.push(r);
+			},
+			resume: (old) => slow.auto.resume(old),
+			oldSkip: 0,
+			saveSkip: saveAutoBackupSkip,
+			openProtect: () => {}
+		})
+	);
+	assert.equal(loadAutoBackup()?.key, slowKey);
+	release();
+	await writing.catch(() => {});
+	await sleep();
+	await sleep();
+	assert.equal(loadAutoBackup()?.key, slowKey);
+	assert.equal(slow.auto.config?.ref, slowRef);
+	assert.equal(slow.forgotten.length, 0);
 });
 
 Deno.test('16 the page is handed over during a restore: no take-over configuration, no write', async () => {
@@ -414,6 +534,130 @@ Deno.test('16 the page is handed over during a restore: no take-over configurati
 	assert.equal(d.writes, 0);
 	assert.equal(same(d.file(ref), bytes), true);
 	setPageWriter(true);
+
+	ls.clear();
+	const mid = device();
+	mid.folder = false;
+	mid.boot();
+	assert.equal(await mid.auto.setup(PASS, true), true);
+	const oldRef = mid.auto.config!.ref;
+	const oldKey = loadAutoBackup()!.key;
+	const oldBytes = mid.file(oldRef)!.slice();
+	saveAutoBackupSkip(15);
+	await assert.rejects(
+		replaceAccountBackup({
+			suspend: () => mid.auto.suspend(2500),
+			saveIdentity: () => {
+				mid.writer = false;
+				setPageWriter(false);
+			},
+			identityStored: () => false,
+			forget: async (r) => {
+				mid.forgotten.push(r);
+			},
+			resume: (old) => mid.auto.resume(old),
+			oldSkip: 15,
+			saveSkip: saveAutoBackupSkip,
+			openProtect: () => {}
+		})
+	);
+	assert.equal(loadAutoBackup()?.key, oldKey);
+	assert.equal(mid.forgotten.length, 0);
+	assert.equal(loadAutoBackupSkip(), 15);
+	assert.equal(await mid.auto.takeOver(oldBytes, PASS, await decodeBackup(oldBytes, PASS), id, { place: oldRef, ref: oldRef }), false);
+	assert.equal(same(mid.file(oldRef), oldBytes), true);
+	setPageWriter(true);
+	mid.writer = true;
+});
+
+Deno.test('timed-out suspend then resume does not wipe the resumed config when the slow write finishes', async () => {
+	ls.clear();
+	const d = device();
+	d.folder = false;
+	d.boot();
+	assert.equal(await d.auto.setup(PASS, true), true);
+	const key = loadAutoBackup()!.key;
+	let release: () => void = () => {};
+	d.inWrite = false;
+	d.hang = new Promise<void>((r) => (release = r));
+	const writing = d.auto.run(true);
+	for (let i = 0; i < 40 && !d.inWrite; i++) await sleep();
+	const old = await d.auto.suspend(40);
+	assert.ok(old);
+	assert.equal(loadAutoBackup(), null);
+	assert.equal(await d.auto.resume(old!), true);
+	assert.equal(loadAutoBackup()?.key, key);
+	release();
+	await writing.catch(() => {});
+	await sleep();
+	await sleep();
+	assert.equal(loadAutoBackup()?.key, key);
+	assert.equal(d.auto.config?.key, key);
+});
+
+Deno.test('timed-out disable then resume does not wipe the resumed config when the slow write finishes', async () => {
+	ls.clear();
+	const d = device();
+	d.folder = false;
+	d.boot();
+	assert.equal(await d.auto.setup(PASS, true), true);
+	const old = loadAutoBackup()!;
+	const key = old.key;
+	let release: () => void = () => {};
+	d.inWrite = false;
+	d.hang = new Promise<void>((r) => (release = r));
+	const writing = d.auto.run(true);
+	for (let i = 0; i < 40 && !d.inWrite; i++) await sleep();
+	await d.auto.disable(40);
+	assert.equal(loadAutoBackup(), null);
+	assert.equal(await d.auto.resume(old), true);
+	assert.equal(loadAutoBackup()?.key, key);
+	release();
+	await writing.catch(() => {});
+	await sleep();
+	await sleep();
+	assert.equal(loadAutoBackup()?.key, key);
+	assert.equal(d.auto.config?.key, key);
+});
+
+Deno.test('failed resume emits status.on === false', async () => {
+	ls.clear();
+	const d = device();
+	d.folder = false;
+	d.boot();
+	assert.equal(await d.auto.setup(PASS, true), true);
+	assert.equal(d.status?.on, true);
+	const old = await d.auto.suspend(2500);
+	assert.ok(old);
+	saveAutoBackup(old);
+	assert.equal(await d.auto.resume(old!), false);
+	assert.equal(d.status?.on, false);
+	assert.equal(d.auto.status().on, false);
+});
+
+Deno.test('verifyStored reading during a concurrent run(true) does not detach the freshly written backup', async () => {
+	ls.clear();
+	const d = device();
+	d.folder = false;
+	const { ref, bytes, content } = await madeFile(d);
+	assert.equal(await takeSame(d, ref, bytes, content), true);
+	let release: () => void = () => {};
+	d.holdRead = new Promise<void>((r) => (release = r));
+	d.reads = 0;
+	d.boot();
+	await sleep();
+	d.holdRead = null;
+	assert.equal(await d.auto.run(true), true);
+	assert.equal(loadAutoBackup()?.from, undefined);
+	const fresh = d.file(ref)!.slice();
+	assert.equal(same(fresh, bytes), false);
+	release();
+	await sleep();
+	await sleep();
+	await sleep();
+	assert.ok(loadAutoBackup());
+	assert.equal(loadAutoBackup()?.ref, ref);
+	assert.equal(same(d.file(ref), fresh), true);
 });
 
 Deno.test('app lock forgotten-code path accepts the passphrase after a take-over', async () => {

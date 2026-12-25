@@ -155,7 +155,7 @@ file with a backup it made, or open the save dialog again.
   it is empty (`forgetBackup`, and the manual save on a write error), and the restore screen says "empty or cut off"
   instead. A failure while storing an opened backup says so too and is no longer blamed on the file (`restore-file.ts`).
 - **Download mode** (Firefox, Safari) verifies the bytes it hands to the browser, but cannot see whether the browser
-  saved them. The screen says "created and checked, then handed to your browser".
+  saved them. The screen says "A backup file was downloaded. Keep it, and keep the passphrase: without it the file cannot be opened."
 - A restore of a *different* account takes the old automatic backup out of memory first, saves the new identity, and only
   then releases the old place. The old account's file is never written by the new account. If that fails while the old
   identity is still stored, the old configuration is put back.
