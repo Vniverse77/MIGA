@@ -409,6 +409,7 @@ export function createLockRuntime() {
 
 	function persistRemain(): void {
 		if (!markReady || lockWritesAreHalted()) return;
+		if (record === null) return;
 		reread();
 		if (!lockWriteAllowed('tick', localHasRecord())) return;
 		if (unlocked && record !== 'damaged') return;

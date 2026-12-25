@@ -456,8 +456,8 @@ export type LockReadDecision = {
 
 /**
  * Page start may restore from a fresh independent copy and let a higher round win.
- * A running page never writes: a missing local record keeps the in-memory state
- * and asks for a fresh IndexedDB read.
+ * A running page never writes: a missing local record keeps the in-memory state.
+ * A fresh IndexedDB read is asked only when memory still holds a lock.
  */
 export function decideLockRead(
 	when: LockReadWhen,
@@ -471,7 +471,8 @@ export function decideLockRead(
 	}
 	if (local && local !== 'damaged') return { record: local, restore: false, write: false, refresh: false };
 	if (local === 'damaged') return { record: 'damaged', restore: false, write: false, refresh: false };
-	return { record: memory, restore: false, write: false, refresh: true };
+	const held = memory !== null;
+	return { record: memory, restore: false, write: false, refresh: held };
 }
 
 export type LockWriteSource =

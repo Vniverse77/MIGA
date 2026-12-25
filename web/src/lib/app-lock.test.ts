@@ -865,6 +865,20 @@ Deno.test('erase leaves a held lock runtime held until the page reloads', async 
 	assert(runtime.includes("e.key === 'miga.identity'"));
 });
 
+Deno.test('a running page with the lock off does not ask for a fresh IndexedDB read', () => {
+	const off = decideLockRead('running', null, null, null);
+	assertEquals(off.refresh, false);
+	assertEquals(off.record, null);
+	assertEquals(off.write, false);
+});
+
+Deno.test('the lock-off tick returns before it rereads storage', async () => {
+	const runtime = await Deno.readTextFile(new URL('./app/lock.svelte.ts', import.meta.url));
+	const tick = runtime.split('function persistRemain')[1]?.split('async function withLock')[0] ?? '';
+	assert(tick.includes('record === null'));
+	assert(tick.indexOf('record === null') < tick.indexOf('reread()'));
+});
+
 Deno.test('eraseAll removes the lock key', async () => {
 	const { eraseAll } = await import('./storage.ts');
 	localStorage.setItem(LOCK_KEY, '{"v":1}');
