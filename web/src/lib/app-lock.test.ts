@@ -17,6 +17,7 @@ import {
 	readLock,
 	readLockState,
 	readDamagedWait,
+	pickLockRecord,
 	shouldLockAfterHide,
 	tryCode,
 	viewOf,
@@ -574,10 +575,22 @@ Deno.test('Android session is not overwritten while the lock holds restore', asy
 
 Deno.test('sibling lock-off waits for the IndexedDB marker commit', async () => {
 	const runtime = await Deno.readTextFile(new URL('./app/lock.svelte.ts', import.meta.url));
-	assert(runtime.includes('await writeIndependentMark'));
+	assert(runtime.includes('await writeIndependentMark') || runtime.includes('await commitCopy'));
 	assert(runtime.includes('settleMark'));
 	const refresh = runtime.split('async function refreshMark')[1]?.split('function storedSnap')[0] ?? '';
 	assert(refresh.includes('settleMark'));
+});
+
+Deno.test('the independent store keeps a full lock copy and commits on the transaction', async () => {
+	const runtime = await Deno.readTextFile(new URL('./app/lock.svelte.ts', import.meta.url));
+	assert(runtime.includes("durability: 'strict'"));
+	assert(runtime.includes('tx.oncomplete'));
+	assertEquals(runtime.includes('req.onsuccess = () => {\n\t\t\t\t\tdb.close();'), false);
+	assert(runtime.includes('pickLockRecord'));
+	assert(runtime.includes('commitCopy'));
+	const enable = runtime.split('async function enable')[1]?.split('async function change')[0] ?? '';
+	assert(enable.includes('commitCopy'));
+	assert(enable.includes("return 'store'"));
 });
 
 Deno.test('lock marker stays on the device and is not sent as a cookie', async () => {
@@ -635,6 +648,27 @@ Deno.test('lock screens keep controls inside a narrow large-text viewport', asyn
 	}
 	assert(screen.includes('min-width: 0'));
 	assert(settings.includes('min-width: 0'));
+});
+
+Deno.test('a missing local record is restored from a valid independent copy', async () => {
+	const rec = await makeRecord('123456', { kdf: FAST });
+	const picked = pickLockRecord(null, JSON.stringify(rec));
+	assertEquals(picked.restore, true);
+	assert(picked.record && picked.record !== 'damaged');
+	if (picked.record && picked.record !== 'damaged') assertEquals(picked.record.hash, rec.hash);
+	assertEquals(pickLockRecord(null, '1').record, 'damaged');
+	assertEquals(pickLockRecord('damaged', '1').record, 'damaged');
+});
+
+Deno.test('the higher round wins when local and copy both look valid', async () => {
+	const older = await makeRecord('123456', { kdf: FAST, round: 1 });
+	const newer = await makeRecord('654321', { kdf: FAST, round: 2 });
+	const picked = pickLockRecord(older, JSON.stringify(newer));
+	assertEquals(picked.restore, true);
+	if (picked.record && picked.record !== 'damaged') assertEquals(picked.record.round, 2);
+	const same = pickLockRecord({ ...older, fails: 3, waitRemain: 1000 }, JSON.stringify({ ...older, fails: 0, waitRemain: 0 }));
+	assertEquals(same.restore, false);
+	if (same.record && same.record !== 'damaged') assertEquals(same.record.fails, 3);
 });
 
 Deno.test('eraseAll removes the lock key', async () => {

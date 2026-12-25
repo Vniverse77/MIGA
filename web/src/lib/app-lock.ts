@@ -416,6 +416,34 @@ export function readLockState(store: Store, independentMark?: string | null): Lo
 	}
 }
 
+export type PickedLock = {
+	record: LockRecord | 'damaged' | null;
+	restore: boolean;
+};
+
+/**
+ * Choose the lock record from localStorage and the independent copy.
+ * A valid copy restores a missing or damaged local record. The higher round wins.
+ * Same round keeps localStorage, where fails and waitRemain are newer.
+ * The legacy copy "1" without a usable record stays damaged.
+ */
+export function pickLockRecord(
+	local: LockRecord | 'damaged' | null,
+	copyRaw: string | null | undefined
+): PickedLock {
+	const copy = copyRaw == null || copyRaw === '' ? null : cleanLock(copyRaw);
+	const localOk = local && local !== 'damaged' ? local : null;
+	const copyOk = copy && copy !== 'damaged' ? copy : null;
+	if (localOk && copyOk) {
+		if (copyOk.round > localOk.round) return { record: copyOk, restore: true };
+		return { record: localOk, restore: false };
+	}
+	if (localOk) return { record: localOk, restore: false };
+	if (copyOk) return { record: copyOk, restore: true };
+	if (local === 'damaged' || copy === 'damaged' || copyRaw === '1') return { record: 'damaged', restore: false };
+	return { record: local, restore: false };
+}
+
 export function writeWaitChecked(store: Store, snap: DamagedWait): boolean {
 	try {
 		const next = JSON.stringify({ fails: snap.fails, waitRemain: snap.waitRemain, round: snap.round });

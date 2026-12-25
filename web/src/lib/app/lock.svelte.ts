@@ -13,6 +13,8 @@ import {
 	makeRecord,
 	monoClock,
 	persistWait,
+	pickLockRecord,
+	readLock,
 	readLockState,
 	shouldLockAfterHide,
 	hideStamp,
@@ -90,15 +92,32 @@ function idbMark(mode: IDBTransactionMode, value?: string | null): Promise<strin
 			const db = open.result;
 			db.onversionchange = () => db.close();
 			try {
-				const store = db.transaction('m', mode).objectStore('m');
-				const req = value === undefined ? store.get('on') : value === null ? store.delete('on') : store.put(value, 'on');
-				req.onsuccess = () => {
+				let tx: IDBTransaction;
+				try {
+					tx = db.transaction('m', mode, { durability: 'strict' });
+				} catch {
+					tx = db.transaction('m', mode);
+				}
+				const store = tx.objectStore('m');
+				let got: string | null = null;
+				if (value === undefined) {
+					const req = store.get('on');
+					req.onsuccess = () => {
+						got = (req.result as string | undefined) ?? null;
+					};
+				} else if (value === null) store.delete('on');
+				else store.put(value, 'on');
+				tx.oncomplete = () => {
 					db.close();
-					finish(null, value === undefined ? ((req.result as string | undefined) ?? null) : value);
+					finish(null, value === undefined ? got : value);
 				};
-				req.onerror = () => {
+				tx.onerror = () => {
 					db.close();
-					finish(req.error ?? new Error('idb'));
+					finish(tx.error ?? new Error('idb'));
+				};
+				tx.onabort = () => {
+					db.close();
+					finish(tx.error ?? new Error('idb'));
 				};
 			} catch (e) {
 				db.close();
@@ -111,22 +130,38 @@ function idbMark(mode: IDBTransactionMode, value?: string | null): Promise<strin
 let idbCached: string | null = null;
 let idbFailed = false;
 
-function independentMark(): string | null {
+function independentCopy(): string | null {
+	if (idbCached) return idbCached;
 	if (platform.lockNativeOn?.()) return '1';
-	if (idbCached === '1') return '1';
 	return null;
 }
 
-function writeIndependentMark(on: boolean): Promise<void> {
-	idbCached = on ? '1' : null;
-	return idbMark('readwrite', on ? '1' : null).then(
+function independentMark(): string | null {
+	return independentCopy() ? '1' : null;
+}
+
+function writeIndependentMark(value: string | null): Promise<void> {
+	return idbMark('readwrite', value).then(
 		() => {
+			idbCached = value;
 			idbFailed = false;
 		},
 		() => {
 			idbFailed = true;
 		}
 	);
+}
+
+async function commitCopy(value: string | null): Promise<boolean> {
+	try {
+		await idbMark('readwrite', value);
+		idbCached = value;
+		idbFailed = false;
+		return true;
+	} catch {
+		idbFailed = true;
+		return false;
+	}
 }
 
 function localLockGone(store: Store): boolean {
@@ -147,7 +182,7 @@ async function settleMark(store: Store): Promise<string | null> {
 			idbFailed = true;
 			value = idbCached;
 		}
-		if (!(value === '1' && localLockGone(store))) return value;
+		if (!(value && localLockGone(store))) return value;
 		await new Promise((r) => setTimeout(r, 40));
 	}
 	return value;
@@ -180,7 +215,22 @@ export function createLockRuntime() {
 	let markReady = $state(typeof window === 'undefined');
 
 	function reread(): void {
-		record = readLockState(store, independentMark());
+		let local: LockRecord | 'damaged' | null;
+		try {
+			local = readLock(store);
+		} catch {
+			local = 'damaged';
+		}
+		const picked = pickLockRecord(local, independentCopy());
+		if (picked.restore && picked.record && picked.record !== 'damaged') {
+			writeLockChecked(store, picked.record);
+			lastWritten = JSON.stringify(picked.record);
+		}
+		if (picked.record === null) {
+			record = readLockState(store, independentMark());
+			return;
+		}
+		record = picked.record;
 	}
 
 	function load(): void {
@@ -268,14 +318,14 @@ export function createLockRuntime() {
 			const json = next ? JSON.stringify(next) : '';
 			if (json === lastWritten && ((next && store.get(LOCK_MARK) === '1') || (!next && !store.get(LOCK_KEY)))) {
 				record = next;
-				void writeIndependentMark(!!next).then(() => channel?.postMessage('mark'));
+				void writeIndependentMark(next ? JSON.stringify(next) : null).then(() => channel?.postMessage('mark'));
 				return true;
 			}
 			if (!writeLockChecked(store, next)) {
 				storeFailed = true;
 				return false;
 			}
-			void writeIndependentMark(!!next).then(() => channel?.postMessage('mark'));
+			void writeIndependentMark(next ? JSON.stringify(next) : null).then(() => channel?.postMessage('mark'));
 			lastWritten = json;
 			record = next;
 			storeFailed = false;
@@ -344,6 +394,7 @@ export function createLockRuntime() {
 			const left = remain();
 			const result = await tryCode(record, code, left);
 			if (!save(result.record) && !result.ok) return 'store';
+			if (!result.ok) await commitCopy(JSON.stringify(result.record));
 			if (result.ok) {
 				afterUnlock();
 				return 'ok';
@@ -362,9 +413,29 @@ export function createLockRuntime() {
 		if (codeProblem(code)) return 'short';
 		if (!codesMatch(code, again)) return 'mismatch';
 		const next = await makeRecord(code, { delay });
-		if (!save(next)) return 'store';
+		if (!(await commitCopy(JSON.stringify(next)))) {
+			storeFailed = true;
+			return 'store';
+		}
+		if (!writeLockChecked(store, next)) {
+			await commitCopy(null);
+			try {
+				writeLockChecked(store, null);
+			} catch {
+				/* stay off */
+			}
+			platform.clearLockNative?.();
+			platform.setLockScreen?.(false, false);
+			storeFailed = true;
+			record = null;
+			return 'store';
+		}
+		lastWritten = JSON.stringify(next);
+		record = next;
+		storeFailed = false;
 		unlocked = true;
 		platform.setLockScreen?.(true, false);
+		channel?.postMessage('mark');
 		return 'ok';
 	}
 
@@ -379,14 +450,28 @@ export function createLockRuntime() {
 			const check = await tryCode(record, current, remain());
 			if (!check.ok) {
 				if (!save(check.record)) return 'store';
+				await commitCopy(JSON.stringify(check.record));
 				if (check.waitRemain > 0) wait.begin(check.record.fails, check.waitRemain);
 				return check.reason === 'wait' ? 'wait' : check.reason === 'short' ? 'short' : 'wrong';
 			}
 			if (codeProblem(next)) return 'short';
 			if (!codesMatch(next, again)) return 'mismatch';
+			const prev = record;
 			const made = await makeRecord(next, { delay: record.delay, bio: record.bio, bioMark: record.bioMark, round: record.round + 1 });
-			if (!save(made)) return 'store';
+			if (!(await commitCopy(JSON.stringify(made)))) {
+				storeFailed = true;
+				return 'store';
+			}
+			if (!writeLockChecked(store, made)) {
+				await commitCopy(JSON.stringify(prev));
+				storeFailed = true;
+				return 'store';
+			}
+			lastWritten = JSON.stringify(made);
+			record = made;
+			storeFailed = false;
 			wait.reset();
+			channel?.postMessage('mark');
 			return 'ok';
 		});
 	}
@@ -407,7 +492,7 @@ export function createLockRuntime() {
 			} catch {
 				storeFailed = true;
 			}
-			await writeIndependentMark(false);
+			await writeIndependentMark(null);
 			channel?.postMessage('mark');
 			unlocked = true;
 			wait.reset();
@@ -442,6 +527,7 @@ export function createLockRuntime() {
 		const fails = record.fails + 1;
 		const waitRemain = waitAfter(fails);
 		if (!save({ ...record, fails, waitRemain })) storeFailed = true;
+		else await commitCopy(JSON.stringify({ ...record, fails, waitRemain }));
 		if (waitRemain > 0) wait.begin(fails, waitRemain);
 	}
 
@@ -480,8 +566,22 @@ export function createLockRuntime() {
 		const bio = record && record !== 'damaged' ? record.bio : false;
 		const bioMark = platform.lockBioMark?.() ?? '';
 		const round = record && record !== 'damaged' ? record.round + 1 : 1;
-		if (!save(await makeRecord(code, { delay, bio, bioMark, round }))) return 'store';
+		const made = await makeRecord(code, { delay, bio, bioMark, round });
+		const prev = record && record !== 'damaged' ? record : null;
+		if (!(await commitCopy(JSON.stringify(made)))) {
+			storeFailed = true;
+			return 'store';
+		}
+		if (!writeLockChecked(store, made)) {
+			await commitCopy(prev ? JSON.stringify(prev) : null);
+			storeFailed = true;
+			return 'store';
+		}
+		lastWritten = JSON.stringify(made);
+		record = made;
+		storeFailed = false;
 		afterUnlock();
+		channel?.postMessage('mark');
 		return 'ok';
 	}
 

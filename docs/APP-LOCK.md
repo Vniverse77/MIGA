@@ -12,7 +12,7 @@ The lock is off until the person turns it on. A forgotten code never wipes the a
 | `locked` | A valid lock is on, and this tab has not unlocked yet (start, timeout, Lock now, damaged wait). |
 | `open` | The person entered the code, or a biometric that still matches the enrolled set. A backup passphrase only opens the forgotten-code path and then asks for a new code. |
 | `wait` | Five or more wrong codes or backup passphrases. Further tries wait. The wait survives a restart. Nothing is wiped. |
-| `damaged` | `miga.lock` is present but fails `cleanLock`, or the marker says on and the record is missing. Treated as locked. The forgotten-code screen is shown. |
+| `damaged` | Both `miga.lock` and the independent copy are unusable. The forgotten-code screen is shown. A leftover copy of `"1"` without a usable record is still damaged. |
 
 Unlocking one tab does not unlock another. Only **Lock now** locks the other tabs (`BroadcastChannel` `miga-lock`). Hiding one tab does not lock a tab that is still in use.
 
@@ -39,7 +39,7 @@ All of this stays on this device. It is not in backups, not synced to linked dev
 | --- | --- | --- |
 | `miga.lock` | `localStorage` | Salt, scrypt hash of the code (same KDF family as backups), delay, biometric flag, enrolled-biometric marker, fail count, remaining wait. Never the code. |
 | `miga.lock-on` | `localStorage` | Older marker, still read after an upgrade. |
-| `on` | IndexedDB `miga-lock` | Independent marker that the lock is on. If this is set and `miga.lock` is missing, the setting is treated as damaged. The page waits for this store before it draws chats. |
+| `on` | IndexedDB `miga-lock` | Independent copy of the lock record. If `miga.lock` is missing or damaged and this copy is valid, the copy is written back and the code is asked as usual. If both stores are valid but differ, the higher `round` wins. Same round keeps `localStorage`. A leftover `"1"` without a usable record is treated as damaged. The page waits for this store before it draws chats. Writes finish on the transaction commit. |
 | `lock_on`, `lock_held`, `lock_bio_mark` | Android preferences | Native copies used for recents, notifications and biometrics. The page reads `lock_on` when the web record is missing. |
 
 Unlocked state lives only in the page memory. A reload starts locked.
