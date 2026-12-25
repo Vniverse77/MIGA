@@ -578,9 +578,15 @@ export async function eraseAll(): Promise<void> {
 		KEY_AUTOBACKUP,
 		KEY_AUTOBACKUP_SKIP,
 		KEY_STORE,
-		RECENT_EMOJI_KEY
+		RECENT_EMOJI_KEY,
+		'miga.lock'
 	]) {
 		localStorage.removeItem(key);
+	}
+	try {
+		sessionStorage.removeItem('miga.lock-session');
+	} catch {
+		// nothing stored
 	}
 }
 
