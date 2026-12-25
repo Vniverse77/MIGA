@@ -236,6 +236,52 @@ Deno.test('only acknowledged reports say sent and obsolete mail prompts are gone
 	assert(!/\breport_(title|body|mail|block_mail|copy):/.test(strings));
 });
 
+Deno.test('prepared mail text never holds the reporter MIGA address unless they add it', () => {
+	const reporter = newIdentity();
+	const target = newIdentity().address;
+	const payload = formatReportPayload({
+		target,
+		reasonLabel: 'Spam',
+		contextLabel: 'Direct chat',
+		note: 'please look at this',
+		messages: [{ id: 'm1', ts: Date.UTC(2026, 11, 25, 9, 0), text: 'bad message' }],
+		labels: LABELS,
+		now: Date.UTC(2026, 11, 25, 10, 0)
+	});
+	assert(payload.includes(`Reported address: ${target}`));
+	assert(!payload.includes(reporter.address), 'reporter address must stay out of the prepared text');
+	const mail = new URL(buildMailtoUrl(ABUSE_MAIL, 'MIGA report', payload));
+	assertEquals(mail.searchParams.get('body'), payload);
+	assert(!mail.href.includes(reporter.address));
+
+	const withNote = formatReportPayload({
+		target,
+		reasonLabel: 'Spam',
+		contextLabel: 'Direct chat',
+		note: `reach me at ${reporter.address}`,
+		messages: [],
+		labels: LABELS,
+		now: Date.UTC(2026, 11, 25, 10, 0)
+	});
+	assert(withNote.includes(reporter.address), 'a note the reporter typed may include their address');
+});
+
+Deno.test('mail fallback note describes the last step, not a missing feature', async () => {
+	const strings = await Deno.readTextFile(new URL('./i18n.svelte.ts', import.meta.url));
+	assert(!strings.includes('In-app reporting is not enabled on this server yet'));
+	assert(!strings.includes('Uygulama içi bildirim bu sunucuda henüz etkin değil'));
+	assert(!strings.includes('Programma içi habar bermek bu serwerde entek açyk däl'));
+	assert(strings.includes(
+		"rep_mail_fallback_note: 'The last step opens your e-mail app with the prepared text to {mail}. Your e-mail address is visible to us; your MIGA address is not included unless you add it.'"
+	));
+	assert(strings.includes(
+		"rep_mail_fallback_note: 'Son adım, hazırlanan metinle e-posta uygulamanızı {mail} adresine açar. E-posta adresiniz bize görünür; siz eklemedikçe MIGA adresiniz yer almaz.'"
+	));
+	assert(strings.includes(
+		"rep_mail_fallback_note: 'Soňky ädim, taýýarlanan tekst bilen e-poçta programmaňyzy {mail} salgysyna açýar. E-poçta salgyňyz bize görünýär; özüňiz goşmasaňyz MIGA salgyňyz girmeýär.'"
+	));
+});
+
 Deno.test('untrusted text and dates cannot crash mail preparation or add chat text', () => {
 	const body = formatReportPayload({ labels: LABELS, target: newIdentity().address, reasonLabel: 'Spam',
 		contextLabel: 'Group', note: 'user note\ud800', messages: [{ id: 'one', ts: 1e20, text: 'chosen' }] });
