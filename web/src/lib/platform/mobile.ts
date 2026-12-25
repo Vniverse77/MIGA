@@ -116,10 +116,7 @@ function saveFile(name: string, data: Uint8Array, mime: string): Promise<'saved'
 	(window as unknown as { __migaSaved?: (result: string, saveId?: string) => void }).__migaSaved = answerSave;
 	const waitResult = (launch: (saveId: string) => void) => saveTracker.begin(launch);
 	return saveViaBridge(name, data, mime, {
-		single: (fileName, b64, fileMime) => {
-			if (!n.saveFile) return Promise.reject(new Error('saveFile unavailable'));
-			return waitResult((saveId) => n.saveFile!(fileName, b64, fileMime, saveId));
-		},
+		single: n.saveFile ? (fileName, b64, fileMime) => waitResult((saveId) => n.saveFile!(fileName, b64, fileMime, saveId)) : undefined,
 		start: n.saveStart ? () => n.saveStart!() : undefined,
 		chunk: n.saveChunk ? (id, b64) => n.saveChunk!(id, b64) : undefined,
 		commit: n.saveCommit ? (id, fileName, fileMime) => waitResult((saveId) => n.saveCommit!(id, fileName, fileMime, saveId)) : undefined,

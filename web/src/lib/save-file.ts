@@ -42,10 +42,10 @@ export function createSaveTracker() {
 }
 
 export type SaveBridge = {
-	single(name: string, base64: string, mime: string): Promise<'saved' | 'cancelled'>;
+	single?: (name: string, base64: string, mime: string) => Promise<SaveResult>;
 	start?: () => string;
 	chunk?: (id: string, base64: string) => boolean;
-	commit?: (id: string, name: string, mime: string) => Promise<'saved' | 'cancelled'>;
+	commit?: (id: string, name: string, mime: string) => Promise<SaveResult>;
 	abort?: (id: string) => void;
 };
 
@@ -86,17 +86,17 @@ async function saveChunked(
 }
 
 /**
- * Saves `data` through the native bridge. Large files (> 512 KiB) go through the chunked app-cache temp file directly;
- * smaller files try single-shot base64 and fall back to chunks if that fails.
+ * Saves `data` through the native bridge. Large files (> 512 KiB) or bridges without `single` go through the
+ * chunked app-cache temp file directly; real write errors from `single` are returned without opening a second picker.
  */
 export async function saveViaBridge(
 	name: string,
 	data: Uint8Array,
 	mime: string,
 	bridge: SaveBridge
-): Promise<'saved' | 'cancelled'> {
+): Promise<SaveResult> {
 	const canChunk = !!(bridge.start && bridge.chunk && bridge.commit && bridge.abort);
-	if (canChunk && data.length > SAVE_SINGLE_MAX) {
+	if (canChunk && (data.length > SAVE_SINGLE_MAX || !bridge.single)) {
 		return saveChunked(name, data, mime, {
 			start: bridge.start!,
 			chunk: bridge.chunk!,
@@ -104,15 +104,6 @@ export async function saveViaBridge(
 			abort: bridge.abort!
 		});
 	}
-	try {
-		return await bridge.single(name, bytesToBase64(data), mime);
-	} catch (e) {
-		if (!canChunk) throw e;
-		return saveChunked(name, data, mime, {
-			start: bridge.start!,
-			chunk: bridge.chunk!,
-			commit: bridge.commit!,
-			abort: bridge.abort!
-		});
-	}
+	if (!bridge.single) throw new Error('saveFile unavailable');
+	return bridge.single(name, bytesToBase64(data), mime);
 }

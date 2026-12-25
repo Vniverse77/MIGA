@@ -74,13 +74,28 @@ Deno.test('save-file.ts: streams 25 MB in chunks through temp-file bridge and cl
 	);
 	assertEquals(abortedOnErr, 1);
 
-	// Single-shot failure on small file falls back to chunked temp file
-	let usedChunkedFallback = false;
+	// Finding 13: a real write error on a small file must reject without opening a second picker via chunks
+	let secondPickerOpened = false;
 	const small = new Uint8Array([1, 2, 3, 4]);
+	await assertRejects(
+		() =>
+			saveViaBridge('miga-photo.jpg', small, 'image/jpeg', {
+				single: () => Promise.reject(new Error('save failed')),
+				start: () => {
+					secondPickerOpened = true;
+					return 'tok-fb';
+				},
+				chunk: () => true,
+				commit: async () => 'saved',
+				abort: () => {}
+			}),
+		Error
+	);
+	assertEquals(secondPickerOpened, false, 'real write error must not fall back to chunked save and open a second picker');
+
+	// When single-shot saveFile is unavailable, small file cleanly falls back to chunked save
+	let usedChunkedFallback = false;
 	const fb = await saveViaBridge('miga-photo.jpg', small, 'image/jpeg', {
-		single: () => {
-			throw new Error('bridge error');
-		},
 		start: () => {
 			usedChunkedFallback = true;
 			return 'tok-fb';
