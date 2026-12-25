@@ -378,6 +378,8 @@ export type AutoBackupConfig = {
 	/** A change was made after the last successful write (survives a restart). */
 	dirty?: boolean;
 	/** What the last verified file holds, less what was deleted here since. Unknown before 0.10.17. */
+	/** Changes when a different page must reload before writing a backup. */
+	revision?: string;
 	counts?: { contacts: number; groups: number; messages: number };
 	/** Chats are missing on this device: the file is not touched until the person restores or goes on without them. */
 	hold?: boolean;
@@ -413,6 +415,7 @@ export function loadAutoBackup(): AutoBackupConfig | null {
 		lastSize: time(s.lastSize),
 		error: s.error === 'lost' || s.error === 'permission' || s.error === 'io' ? s.error : undefined,
 		dirty: s.dirty === true ? true : undefined,
+		revision: typeof s.revision === 'string' ? s.revision : undefined,
 		counts: n && whole(n.contacts) && whole(n.groups) && whole(n.messages) ? { contacts: n.contacts, groups: n.groups, messages: n.messages } : undefined,
 		hold: s.hold === true ? true : undefined,
 		solo: s.solo === true ? true : undefined
@@ -688,7 +691,10 @@ function messageRecords(chats: Chats): Map<string, MessageRecord> {
  * old keys are removed only after it committed, so an interrupted run just repeats and never loses data.
  */
 export async function loadData(): Promise<AppData> {
-	if (typeof indexedDB === 'undefined') return legacyData(); // there never was a database: localStorage is all there is
+	if (typeof indexedDB === 'undefined') {
+		state = 'failed';
+		return legacyData();
+	}
 	for (const wait of [200, 800, 0]) {
 		const data = await readData();
 		if (data) return data;

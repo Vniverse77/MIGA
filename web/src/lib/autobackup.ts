@@ -146,6 +146,19 @@ export class AutoBackup {
 		this.cfg = deps.load();
 	}
 
+	// A second page can still have an older chat list. It must neither write that list nor mark the
+	// current one lost. Check storage even for small updates such as the dirty flag on page hide.
+	private current(): boolean {
+		const disk = this.deps.load();
+		return !this.frozen && disk?.revision === this.cfg?.revision && disk?.key === this.cfg?.key && disk?.ref === this.cfg?.ref;
+	}
+
+	// Keep the final check, write and verification together across tabs, including manual writes.
+	private exclusive(job: () => Promise<boolean>): Promise<boolean> {
+		const run = () => this.current() ? job() : Promise.resolve(false);
+		return typeof window !== 'undefined' && navigator.locks ? navigator.locks.request('miga.autobackup', run) : run();
+	}
+
 	get config(): AutoBackupConfig | null {
 		return this.cfg;
 	}
@@ -192,7 +205,7 @@ export class AutoBackup {
 
 	/** True when `data` may replace the file. False: more is missing than was deleted, and the file is left alone from now on. */
 	private async guard(data: Snapshot, identity: Identity): Promise<boolean> {
-		if (this.held) return false;
+		if (!this.current() || this.held) return false;
 		const c = this.cfg;
 		if (!c || c.solo) return true;
 		if (!c.counts && c.lastOk) {
@@ -206,6 +219,7 @@ export class AutoBackup {
 			return !!was && (have.contacts < was.contacts || have.groups < was.groups || (c.chats && have.messages < was.messages - MISSING_MAX));
 		};
 		if (short()) await this.deps.settled?.();
+		if (!this.current() || this.held) return false;
 		if (!short()) return true;
 		this.update({ hold: true, dirty: true });
 		this.emit();
@@ -214,24 +228,24 @@ export class AutoBackup {
 
 	/** After a successful restore of this account, right before the page reloads: normal backups go on with the next start. */
 	async restored(): Promise<void> {
-		if (!this.cfg) return;
+		if (!this.cfg || !this.current()) return;
 		this.stop();
-		this.frozen = true;
 		await this.deps.store?.adopt();
 		// Whether the restored data is complete is checked against the numbers of the last file before the next write.
 		this.update({ hold: undefined, dirty: true });
+		this.frozen = true;
 	}
 
 	/** "Go on without them", from a tap: a new file with the same passphrase. The old one stays as it is, under its name. */
 	async startOver(): Promise<boolean> {
-		if (!this.held) return false;
+		if (!this.current() || !this.held) return false;
 		const at = new Date(this.now());
 		const time = String(at.getHours()).padStart(2, '0') + String(at.getMinutes()).padStart(2, '0');
 		const name = backupFileName(at).replace(/\.miga$/, `-${time}.miga`);
 		const place = (await this.deps.target.auto?.(name)) ?? (await this.deps.target.pick(name));
 		if (!place) return false;
 		while (this.running) await this.running.catch(() => {});
-		const job = this.doStartOver(place, name);
+		const job = this.exclusive(() => this.doStartOver(place, name));
 		this.running = job.finally(() => {
 			this.running = null;
 		});
@@ -250,13 +264,13 @@ export class AutoBackup {
 			this.gone = none();
 			const next: AutoBackupConfig = { ...c, place: place.place, ref, mode: this.deps.target.silent ? 'silent' : 'download' };
 			const bytes = await buildFile(identity, await this.deps.snapshot(), next, this.now());
+			if (!this.current()) return false;
 			const made = await this.deps.target.write(ref, name, bytes);
 			if (made) (next.ref = ref = made.ref), (next.place = made.place || next.place);
 			const counts = less(await this.check(bytes, identity, next), this.gone);
 			// The device works without its database for now: this new file belongs to exactly that state.
 			const solo = this.deps.store?.state() === 'failed' ? true : undefined;
-			this.cfg = { ...next, solo, counts, lastOk: this.now(), lastSize: bytes.length };
-			this.update({ hold: undefined, error: undefined, dirty: this.dirty ? true : undefined });
+			this.update({ ...next, solo, counts, lastOk: this.now(), lastSize: bytes.length, hold: undefined, error: undefined, dirty: this.dirty ? true : undefined });
 			this.retryAt = 0;
 			await this.deps.store?.adopt();
 			if (this.started) this.arm();
@@ -282,8 +296,10 @@ export class AutoBackup {
 	}
 
 	private update(patch: Partial<AutoBackupConfig>): void {
-		if (!this.cfg) return;
+		if (!this.cfg || !this.current()) return;
 		this.cfg = { ...this.cfg, ...patch };
+		if ('counts' in patch || 'hold' in patch || 'ref' in patch || 'chats' in patch)
+			this.cfg.revision = toHex(randomBytes(16));
 		for (const k of Object.keys(patch) as (keyof AutoBackupConfig)[]) if (patch[k] === undefined) delete this.cfg[k];
 		this.deps.save(this.cfg);
 	}
@@ -305,7 +321,7 @@ export class AutoBackup {
 		// Re-checked after every wake-up; nothing awaits between leaving the loop and taking the lock below, so two
 		// concurrent setups cannot both pass.
 		while (this.running) await this.running.catch(() => {});
-		const job = this.doSetup(password, chats, place, !existing);
+		const job = this.exclusive(() => this.doSetup(password, chats, place, !existing));
 		this.running = job.finally(() => {
 			this.running = null;
 		});
@@ -337,12 +353,13 @@ export class AutoBackup {
 			if (this.cfg && !(await this.guard(data, identity))) throw new BackupWriteError('io');
 			// The file is written before the configuration is kept: if writing fails, nothing is half set up.
 			const bytes = await buildFile(identity, data, next, this.now());
+			if (!this.current() || this.held) return false;
 			const made = await this.deps.target.write(next.ref, backupFileName(new Date(this.now())), bytes);
 			if (made) (next.ref = ref = made.ref), (next.place = made.place || next.place);
 			const counts = less(await this.check(bytes, identity, next, password), this.gone);
 			// Set up while the database cannot be opened: the new file belongs to that state.
 			if (this.cfg?.solo || this.deps.store?.state() === 'failed') next.solo = true;
-			this.cfg = { ...next, counts, lastOk: this.now(), lastSize: bytes.length, dirty: this.dirty ? true : undefined };
+			this.cfg = { ...next, revision: toHex(randomBytes(16)), counts, lastOk: this.now(), lastSize: bytes.length, dirty: this.dirty ? true : undefined };
 			this.deps.save(this.cfg);
 			this.retryAt = 0;
 			previous?.fill(0);
@@ -371,7 +388,7 @@ export class AutoBackup {
 	async changePlace(): Promise<boolean> {
 		const c = this.cfg;
 		const identity = this.deps.identity();
-		if (!c || !identity || this.held) return false;
+		if (!c || !identity || this.held || !this.current()) return false;
 		const place = await this.deps.target.pick(backupFileName(new Date(this.now())));
 		if (!place || !(await this.guard(await this.deps.snapshot(), identity))) return false;
 		const old = c.ref;
@@ -389,6 +406,7 @@ export class AutoBackup {
 
 	/** Turns it off and forgets the key. The file stays where it is. */
 	async disable(): Promise<void> {
+		if (!this.current()) return;
 		const c = this.cfg;
 		this.stop();
 		this.cfg = null;
@@ -442,11 +460,12 @@ export class AutoBackup {
 	private async verifyStored(): Promise<boolean> {
 		const c = this.cfg;
 		const identity = this.deps.identity();
-		if (this.held) return false;
+		if (!this.current() || this.held) return false;
 		if (!c || !identity || c.mode === 'download' || !c.lastOk) return true;
 		if (this.running) return false;
 		const seq = this.writeSeq;
 		const state = await this.deps.target.check(c.ref).catch(() => 'ok' as const);
+		if (!this.current() || this.running || seq !== this.writeSeq) return false;
 		if (state !== 'ok') {
 			this.update({ error: state === 'lost' ? 'lost' : 'permission' });
 			this.emit();
@@ -463,12 +482,13 @@ export class AutoBackup {
 				this.emit();
 			}
 		} catch {
+			if (!this.current() || this.running || seq !== this.writeSeq) return false;
 			this.update({ error: 'io', dirty: true });
 			this.emit();
 			void this.run(false);
 			return true;
 		}
-		if (!this.cfg || this.cfg.counts) return true;
+		if (!this.current() || this.running || seq !== this.writeSeq) return false;
 		this.baseline(content);
 		return this.guard(await this.deps.snapshot(), identity);
 	}
@@ -485,7 +505,7 @@ export class AutoBackup {
 	/** Account data changed. `chats` changes only count when history is included. */
 	touch(what: 'data' | 'chats' = 'data', wait = DEBOUNCE_MS): void {
 		const c = this.cfg;
-		if (!c || !this.started) return;
+		if (!c || !this.started || !this.current()) return;
 		if (what === 'chats' && !c.chats) return;
 		const t = this.now();
 		if (!this.dirty) this.firstDirty = t;
@@ -523,7 +543,7 @@ export class AutoBackup {
 			this.dirty = true; // changes during a write are picked up by one more run afterwards
 			return this.running;
 		}
-		this.running = this.write(manual).finally(() => {
+		this.running = this.exclusive(() => this.write(manual)).finally(() => {
 			this.running = null;
 			if (this.dirty && this.cfg && this.cfg.mode !== 'download' && !this.cfg.error && !this.held) this.touch('data');
 		});
@@ -547,6 +567,7 @@ export class AutoBackup {
 			const data = await this.deps.snapshot();
 			if (!(await this.guard(data, identity))) return false;
 			const bytes = await buildFile(identity, data, c, this.now());
+			if (!this.current() || this.held) return false;
 			await this.deps.target.write(c.ref, backupFileName(new Date(this.now())), bytes);
 			const counts = less(await this.check(bytes, identity, c), this.gone);
 			this.retryAt = 0;

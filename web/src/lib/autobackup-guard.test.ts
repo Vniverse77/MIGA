@@ -450,3 +450,36 @@ Deno.test('new account and automatic backup turned off: the database is accepted
 	assert.equal(e.store, 'ok');
 	assert.equal(e.auto.status().missing, false);
 });
+
+Deno.test('an older page cannot replace a newer file, change its settings or report missing chats', async () => {
+	const d = await working();
+	const old = d.auto;
+	const data = d.data;
+	const newer = d.boot();
+	d.data = snap(6, 20);
+	assert.equal(await newer.run(true), true);
+	const before = d.file();
+	d.data = data;
+	old.touch('data');
+	old.removed({ contacts: 1 });
+	old.setChats(false);
+	old.flush();
+	assert.equal(await old.run(true), false);
+	assert.equal(old.status().missing, false);
+	assert.equal(loadAutoBackup()?.hold, undefined);
+	assert.equal(loadAutoBackup()?.chats, true);
+	assert.deepEqual(loadAutoBackup()?.counts, { contacts: 6, groups: 0, messages: 120 });
+	assert.deepEqual(d.file(), before);
+});
+
+Deno.test('a stale page cannot clear a hold or repair over a different file', async () => {
+	const d = await working();
+	const old = d.auto;
+	d.store = 'lost';
+	d.boot();
+	const before = d.file();
+	old.touch('chats');
+	assert.equal(await old.run(false), false);
+	assert.equal(loadAutoBackup()?.hold, true);
+	assert.deepEqual(d.file(), before);
+});
