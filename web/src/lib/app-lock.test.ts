@@ -18,6 +18,7 @@ import {
 	readLockState,
 	readDamagedWait,
 	pickLockRecord,
+	sameLock,
 	shouldLockAfterHide,
 	tryCode,
 	viewOf,
@@ -701,6 +702,21 @@ Deno.test('switching the lock off deletes the independent copy before the record
 	assert(settings.includes('lock_store'));
 	const change = settings.split('async function saveChange')[1]?.split('async function saveOff')[0] ?? '';
 	assert(change.includes("r === 'store'"));
+});
+
+Deno.test('reread does not replace an unchanged lock record', async () => {
+	const runtime = await Deno.readTextFile(new URL('./app/lock.svelte.ts', import.meta.url));
+	const reread = runtime.split('function reread')[1]?.split('function load')[0] ?? '';
+	assert(reread.includes('sameLock'));
+	assert(reread.includes('return'));
+});
+
+Deno.test('sameLock treats two copies of the same record as unchanged', async () => {
+	const rec = await makeRecord('123456', { kdf: FAST });
+	assert(sameLock(rec, { ...rec }));
+	assertEquals(sameLock(rec, { ...rec, waitRemain: 1 }), false);
+	assert(sameLock(null, null));
+	assert(sameLock('damaged', 'damaged'));
 });
 
 Deno.test('eraseAll removes the lock key', async () => {

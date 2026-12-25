@@ -444,6 +444,27 @@ export function pickLockRecord(
 	return { record: local, restore: false };
 }
 
+export function sameLock(
+	a: LockRecord | 'damaged' | null,
+	b: LockRecord | 'damaged' | null
+): boolean {
+	if (a === b) return true;
+	if (!a || !b || a === 'damaged' || b === 'damaged') return false;
+	return (
+		a.salt === b.salt &&
+		a.hash === b.hash &&
+		a.logN === b.logN &&
+		a.r === b.r &&
+		a.p === b.p &&
+		a.delay === b.delay &&
+		a.bio === b.bio &&
+		a.bioMark === b.bioMark &&
+		a.fails === b.fails &&
+		a.waitRemain === b.waitRemain &&
+		a.round === b.round
+	);
+}
+
 export function writeWaitChecked(store: Store, snap: DamagedWait): boolean {
 	try {
 		const next = JSON.stringify({ fails: snap.fails, waitRemain: snap.waitRemain, round: snap.round });
