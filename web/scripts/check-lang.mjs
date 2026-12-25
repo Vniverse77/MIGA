@@ -177,7 +177,7 @@ try {
 		await waitFor(() => evaluate('document.documentElement.lang === "en"'), 'app restored English');
 		await client.send('Page.navigate', { url: `${origin}/tr/` });
 		await waitFor(() => evaluate('location.pathname === "/tr/" && document.documentElement.lang === "tr"'), 'tr again');
-		await evaluate(`document.querySelector('a[href="/download/"]')?.click()`);
+		await evaluate(`document.querySelector('a.btn.outline[href="/download/"], a[href="/download/"]')?.click()`);
 		await waitFor(() => evaluate('location.pathname.startsWith("/download")'), 'open download');
 		await waitFor(() => evaluate('document.documentElement.lang === "en"'), 'download restored English');
 		console.log('ok: saved en, /tr/ stays unsaved, /app/ and /download/ restore English');

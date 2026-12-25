@@ -1,6 +1,7 @@
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
+import { routesDir } from './app-routes.js';
 import { info, target } from './build-info.js';
 
 // Content Security Policy (docs/PROTOCOL.md, "Platform hardening"). SvelteKit adds hashes for the few inline scripts
@@ -74,6 +75,7 @@ export default defineConfig({
 	define: { __MIGA_BUILD__: JSON.stringify(info), __MIGA_TARGET__: JSON.stringify(target) },
 	plugins: [
 		sveltekit({
+			files: { routes: routesDir(target) },
 			csp,
 			compilerOptions: {
 				// Force runes mode for the project, except for libraries. Can be removed in svelte 6.
