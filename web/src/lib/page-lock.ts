@@ -250,6 +250,7 @@ export function createPageLock(deps: PageLockDeps): PageLockHandle {
 			return;
 		}
 		if (deps.autoTake) {
+			queueLock();
 			await steal();
 			for (let i = 0; i < 40 && !holding && !stopped; i++) await sleep(25);
 			if (holding) return;
@@ -374,7 +375,7 @@ export function createPageLock(deps: PageLockDeps): PageLockHandle {
 			yielded = false;
 			await steal();
 			if (locks) {
-				for (let i = 0; i < 40 && !holding && !stopped; i++) await sleep(25);
+				for (let i = 0; i < 100 && !holding && !stopped; i++) await sleep(25);
 				if (!holding && !stopped) await stealLock();
 			}
 		},

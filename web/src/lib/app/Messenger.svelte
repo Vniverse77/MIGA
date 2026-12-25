@@ -620,7 +620,7 @@
 		drafts = setDraft(drafts, active, draft, replyTo ? $state.snapshot(replyTo) : null, now);
 	}
 	function canPersistDrafts(): boolean {
-		return ready && !pageIdle && !pageGate && !erasing && !replacingAccount && !!identity && hasStoredIdentity(bytesToHex(identity.secret));
+		return ready && !pageIdle && !pageGate && !erasing && !replacingAccount && !!identity && hasStoredIdentity(bytesToHex(identity.secret)) && isPageWriter();
 	}
 	function persistDraftFor(peer: string): void {
 		if (!peer || !canPersistDrafts()) return;
@@ -1642,11 +1642,19 @@
 		const haltPage = async () => {
 			const hadWork = uploads.length > 0 || !!picked;
 			const reloadIdle = pageWasActive;
-			for (const item of uploads) {
-				if (item.caption?.trim()) drafts = setDraft(drafts, item.peer, item.caption, item.reply ?? null);
-			}
-			if (picked?.peer && pickedCaption.trim()) drafts = setDraft(drafts, picked.peer, pickedCaption, replyTo);
 			flushDraftsNow();
+			const captionPeers = new Set<string>();
+			const keepCaption = (peer: string, caption: string, reply: Reply | null) => {
+				if (!peer || !caption.trim()) return;
+				const prev = drafts[peer]?.text ?? '';
+				const text = prev && caption.trim() && !prev.includes(caption) ? `${prev}\n${caption}`.slice(0, MAX_TEXT) : prev || caption;
+				drafts = setDraft(drafts, peer, text, reply ?? drafts[peer]?.reply ?? null);
+				captionPeers.add(peer);
+			};
+			for (const item of uploads) keepCaption(item.peer, item.caption, item.reply ?? null);
+			if (picked?.peer) keepCaption(picked.peer, pickedCaption, picked.peer === active ? replyTo : (drafts[picked.peer]?.reply ?? null));
+			for (const peer of captionPeers) persistDraftFor(peer);
+			setPageWriter(false);
 			cancelUploadsFor();
 			cancelPicked();
 			try {
@@ -1654,7 +1662,6 @@
 			} catch {
 				// no recorder
 			}
-			setPageWriter(false);
 			auto.engine.stop();
 			relay?.close();
 			relay = null;
@@ -2636,7 +2643,10 @@
 	}
 
 	async function eraseThisDevice(fromLock = false): Promise<void> {
-		if (!isPageWriter()) return;
+		if (!isPageWriter()) {
+			await pageLock?.takeOver();
+			if (!isPageWriter()) return;
+		}
 		if (fromLock) {
 			if (!(await ask({ title: t('set_erase'), body: t('q_erase'), confirm: t('erase'), danger: true }))) return;
 		} else if (needsBackup) {
@@ -3316,7 +3326,7 @@
 
 	/** What a chat list row, a reply quote or a notification shows for a message. */
 	const attLabel = (att?: Att): string => formatAttLabel(att, { photo: t('att_photo'), video: t('att_open_video'), gif: t('att_gif'), voice: t('voice_msg') });
-	const previewOf = (m: { text: string; att?: Att }): string => m.text || (m.att ? attLabel(m.att) : '');
+	const previewOf = (m: { text: string; att?: Att; unknown?: true }): string => m.text || (m.unknown ? t('msg_unknown') : m.att ? attLabel(m.att) : '');
 
 	/** `request` set: a new address becomes a message request (it stays out of the chat list until accepted). */
 	// ── Profile photos ─────────────────────────────────────────────────────────────────────
@@ -3781,18 +3791,28 @@
 		pumpMessages(peer);
 	}
 
-	async function retryGroupFailed(message: GroupMessage): Promise<void> {
+	async function retryGroupFailed(message: GroupMessage, album: GroupMessage[] = [message]): Promise<void> {
 		const gid = active;
-		if (!gid || !gc || !message.mine || worstOfGroup(message) !== 'failed') return;
-		await gc.engine.retryFailed(gid, message.id);
+		if (!gid || !gc || !message.mine) return;
+		const failed = album.filter((m) => m.mine && worstOfGroup(m) === 'failed');
+		if (!failed.length) return;
+		for (const item of failed) await gc.engine.retryFailed(gid, item.id);
 		await gc.reloadTimeline();
 	}
 
-	async function discardGroupFailed(message: GroupMessage): Promise<void> {
+	async function discardGroupFailed(message: GroupMessage, album: GroupMessage[] = [message]): Promise<void> {
 		const gid = active;
-		if (!gid || !gc || !message.mine || worstOfGroup(message) !== 'failed') return;
-		await gc.engine.deleteForMe(gid, [message.id]);
-		dropPins(gid, [{ id: message.id, mine: true }]);
+		if (!gid || !gc || !message.mine) return;
+		const failed = album.filter((m) => m.mine && worstOfGroup(m) === 'failed');
+		if (!failed.length) return;
+		await gc.engine.deleteForMe(
+			gid,
+			failed.map((m) => m.id)
+		);
+		dropPins(
+			gid,
+			failed.map((m) => ({ id: m.id, mine: true }))
+		);
 		await gc.reloadTimeline();
 	}
 
@@ -6866,8 +6886,8 @@
 									</small>
 									{#if message.mine && worstOfGroup(message, album) === 'failed'}
 										<span class="failed-actions">
-											<button type="button" data-retry aria-label={t('att_retry')} title={t('att_retry')} onclick={() => void retryGroupFailed(message)}><Icon name="refresh" size={18} /></button>
-											<button type="button" data-discard aria-label={t('discard_failed')} title={t('discard_failed')} onclick={() => void discardGroupFailed(message)}><Icon name="trash" size={18} /></button>
+											<button type="button" data-retry aria-label={t('att_retry')} title={t('att_retry')} onclick={() => void retryGroupFailed(message, album ?? [message])}><Icon name="refresh" size={18} /></button>
+											<button type="button" data-discard aria-label={t('discard_failed')} title={t('discard_failed')} onclick={() => void discardGroupFailed(message, album ?? [message])}><Icon name="trash" size={18} /></button>
 										</span>
 									{/if}
 								</div>

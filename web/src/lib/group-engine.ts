@@ -476,11 +476,11 @@ export class GroupEngine {
 				...(m.mentions?.length ? { mentions: m.mentions } : {}),
 				...(name ? { name } : {})
 			};
+			for (const [to] of failed) m.to[to] = 'pending';
+			await this.d.store.putMessage(m);
 			for (const [to] of failed) {
-				m.to[to] = 'pending';
 				await this.enqueueMsg(to, gid, id, { g: { gid, epoch: rec.state.epoch, t: 'msg', id, ...fields } });
 			}
-			await this.d.store.putMessage(m);
 			this.d.transport.syncAll({ k: 'gmsg', gid, message: m });
 			return true;
 		});

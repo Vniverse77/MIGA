@@ -544,6 +544,7 @@ export function writeMark(): number {
  * another message's write in the same range only makes this one be delivered again (the safe direction).
  */
 export async function flushWritesOk(since = 0): Promise<boolean> {
+	if (!isPageWriter()) return false;
 	const upto = writeSeq;
 	await writeQueue.catch(() => {});
 	if (since < failedFloor) return false; // the record of that range was trimmed: assume the worst
