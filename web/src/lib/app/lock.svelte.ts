@@ -117,11 +117,40 @@ function independentMark(): string | null {
 	return null;
 }
 
-function writeIndependentMark(on: boolean): void {
+function writeIndependentMark(on: boolean): Promise<void> {
 	idbCached = on ? '1' : null;
-	void idbMark('readwrite', on ? '1' : null).catch(() => {
-		idbFailed = true;
-	});
+	return idbMark('readwrite', on ? '1' : null).then(
+		() => {
+			idbFailed = false;
+		},
+		() => {
+			idbFailed = true;
+		}
+	);
+}
+
+function localLockGone(store: Store): boolean {
+	try {
+		return !store.get(LOCK_KEY) && store.get(LOCK_MARK) !== '1';
+	} catch {
+		return false;
+	}
+}
+
+async function settleMark(store: Store): Promise<string | null> {
+	let value: string | null = null;
+	for (let i = 0; i < 25; i++) {
+		try {
+			value = await idbMark('readonly');
+			idbFailed = false;
+		} catch {
+			idbFailed = true;
+			value = idbCached;
+		}
+		if (!(value === '1' && localLockGone(store))) return value;
+		await new Promise((r) => setTimeout(r, 40));
+	}
+	return value;
 }
 
 function delayStamp(): HideStamp {
@@ -174,7 +203,7 @@ export function createLockRuntime() {
 		const first = !markReady;
 		const wasOn = markReady && viewOf(record).state !== 'off';
 		try {
-			idbCached = await idbMark('readonly');
+			idbCached = await settleMark(store);
 			idbFailed = false;
 		} catch {
 			idbFailed = true;
@@ -239,16 +268,14 @@ export function createLockRuntime() {
 			const json = next ? JSON.stringify(next) : '';
 			if (json === lastWritten && ((next && store.get(LOCK_MARK) === '1') || (!next && !store.get(LOCK_KEY)))) {
 				record = next;
-				writeIndependentMark(!!next);
-				channel?.postMessage('mark');
+				void writeIndependentMark(!!next).then(() => channel?.postMessage('mark'));
 				return true;
 			}
 			if (!writeLockChecked(store, next)) {
 				storeFailed = true;
 				return false;
 			}
-			writeIndependentMark(!!next);
-			channel?.postMessage('mark');
+			void writeIndependentMark(!!next).then(() => channel?.postMessage('mark'));
 			lastWritten = json;
 			record = next;
 			storeFailed = false;
@@ -380,7 +407,8 @@ export function createLockRuntime() {
 			} catch {
 				storeFailed = true;
 			}
-			writeIndependentMark(false);
+			await writeIndependentMark(false);
+			channel?.postMessage('mark');
 			unlocked = true;
 			wait.reset();
 			platform.clearLockNative?.();
