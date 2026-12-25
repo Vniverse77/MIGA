@@ -1,4 +1,5 @@
 import { assert, assertEquals } from 'jsr:@std/assert';
+import { stripTypeScriptTypes } from 'node:module';
 import { MemoryGroupStore, type OutItem } from './group-store';
 import type { GroupMessage, GroupRecord } from './groups';
 import type { Message } from './storage';
@@ -432,4 +433,85 @@ Deno.test('media-gc: legacy readMedia path is removed so tests and app use only 
 	assertEquals(src.includes('readMedia:'), false, 'media-gc.ts must not keep any legacy readMedia field');
 	const msgSrc = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
 	assertEquals(msgSrc.includes('createMediaGcRunner'), true, 'Messenger.svelte must use createMediaGcRunner');
+});
+
+Deno.test('Findings 8 & 9: groupDeliver succeeds if reloadTimeline throws; groupDelete clears gc.last so media GC runs', async () => {
+	const msgSrc = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const extract = (name: string) => {
+		const idx = msgSrc.search(new RegExp(`\\n\\t(?:async )?function ${name}\\(`));
+		if (idx < 0) throw new Error(`missing ${name}`);
+		const end = msgSrc.indexOf('\n\t}\n', idx);
+		return stripTypeScriptTypes(msgSrc.slice(idx + 1, end + 3));
+	};
+	const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+
+	// Finding 8: sendMessage succeeds, reloadTimeline throws -> groupDeliver must still return true and show no send error.
+	const deliverRes = await new AsyncFn(
+		`
+		const notices = [];
+		let stuck = 0;
+		class GroupError extends Error { constructor(code) { super(code); this.code = code; } }
+		const gc = {
+			last: {},
+			engine: { sendMessage: async () => ({ id: 'm1', text: 'hi' }) },
+			reloadTimeline: async () => { throw new Error('render glitch'); }
+		};
+		const stickToBottom = () => { stuck++; };
+		const showNotice = (m) => notices.push(m);
+		const t = (k) => k;
+		${extract('groupDeliver')}
+		const ok = await groupDeliver('g1', { text: 'hi' });
+		return { ok, notices, last: gc.last };
+	`
+	)();
+	assertEquals(deliverRes.ok, true, 'groupDeliver must return true once sendMessage succeeded');
+	assertEquals(deliverRes.notices, []);
+	assertEquals(deliverRes.last.g1?.id, 'm1');
+
+	// Finding 9: deleting the only group must clear gc.last[gid] before scheduleMediaGc so collectGroupMedia returns empty set instead of null.
+	const gid = '4'.repeat(32);
+	const store = new MemoryGroupStore();
+	const deleted: string[] = [];
+	const delRes = await new AsyncFn(
+		'deps',
+		`
+		const { collectGroupMedia, createMediaGcRunner, store, gid, deleted } = deps;
+		let active = gid, gSettingsOpen = true;
+		const gc = {
+			last: { [gid]: { id: 'm1', att: { blob: 'x' } } },
+			records: [{ state: { id: gid } }],
+			store: { listMessages: async () => [{ id: 'm1', att: { blob: 'x' } }] },
+			engine: {
+				deleteLocal: async () => { gc.records = []; },
+				list: () => gc.records
+			},
+			clearUnread: () => {}
+		};
+		const clearDraftFor = () => {};
+		const cancelUploadsFor = () => {};
+		const switchChat = () => { active = null; };
+		const setGroupPhotoUrl = () => {};
+		const clearGroupPhoto = async () => {};
+		const extractMessageMedia = () => ['x'];
+		let gcRunPromise = Promise.resolve();
+		const runner = createMediaGcRunner({
+			canCleanMedia: () => true,
+			groupsLoaded: () => true,
+			getChats: () => ({}),
+			getPendingBlobs: () => new Set(),
+			readMediaKeys: async () => ['x'],
+			readMediaTimestamps: async () => new Map([['x', 1]]),
+			readGroupMedia: () => collectGroupMedia(store, gc.records.length, Object.values(gc.last).some(Boolean)),
+			deleteMedia: async (ids) => void deleted.push(...ids)
+		});
+		const scheduleMediaGc = (ids) => { gcRunPromise = runner.run({ immediateIds: ids }); };
+		${extract('groupDelete')}
+		await groupDelete();
+		await gcRunPromise;
+		return { hasLast: gid in gc.last, deleted };
+	`
+	)({ collectGroupMedia, createMediaGcRunner, store, gid, deleted });
+
+	assertEquals(delRes.hasLast, false, 'groupDelete must remove gc.last[gid]');
+	assertEquals(delRes.deleted, ['x'], 'deleted photo of the only group must be cleaned immediately');
 });

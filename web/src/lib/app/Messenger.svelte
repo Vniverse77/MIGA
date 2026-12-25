@@ -4846,16 +4846,21 @@
 	/** Sends one group message (text, or a file already uploaded) and refreshes the screen. */
 	async function groupDeliver(gid: string, input: { text: string; att?: Att; reply?: Reply; mentions?: string[] }): Promise<boolean> {
 		if (!gc) return false;
+		let m: GroupMessage;
 		try {
-			const m = await gc.engine.sendMessage(gid, input);
-			gc.last = { ...gc.last, [gid]: m };
-			await gc.reloadTimeline();
-			stickToBottom();
-			return true;
+			m = await gc.engine.sendMessage(gid, input);
 		} catch (e) {
 			showNotice(t('g_err', { code: e instanceof GroupError ? e.code : 'send' }), 'long');
 			return false;
 		}
+		gc.last = { ...gc.last, [gid]: m };
+		try {
+			await gc.reloadTimeline();
+			stickToBottom();
+		} catch {
+			// Already sent; a timeline refresh error must not trigger rollback or duplicate sends.
+		}
+		return true;
 	}
 
 	async function groupSend(text: string): Promise<void> {
@@ -5108,6 +5113,9 @@
 		const msgs = await gc.store.listMessages(gid).catch(() => []);
 		const goneMedia = extractMessageMedia(msgs);
 		await gc.engine.deleteLocal(gid);
+		const nextLast = { ...gc.last };
+		delete nextLast[gid];
+		gc.last = nextLast;
 		gc.records = gc.engine.list();
 		gc.clearUnread(gid);
 		scheduleMediaGc(goneMedia);
