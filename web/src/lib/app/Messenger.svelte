@@ -2015,6 +2015,7 @@
 					state: 'received',
 					...(plain.reply ? { reply: plain.reply } : {}),
 					...(plain.att ? { att: plain.att } : {}),
+					...(plain.unknown ? { unknown: true as const } : {}),
 					...(plain.prev ? { preview: plain.prev } : {})
 				};
 				// Every online device gets the message from the relay; offline ones get this copy.
@@ -3757,7 +3758,7 @@
 	function startEdit(message: Message): void {
 		message = captionOf(chatView.albums, message);
 		msgMenu = null;
-		if (!active || !message.mine || message.state !== 'sent' || isVoice(message.att)) return;
+		if (!active || !message.mine || message.state !== 'sent' || isVoice(message.att) || message.unknown) return;
 		emojiOpen = false;
 		gifOpen = false;
 		editing = { peer: active, id: message.id, text: message.text };
@@ -5044,7 +5045,7 @@
 	function startGroupEdit(message: GroupMessage): void {
 		message = captionOf(groupView.albums, message);
 		gMenu = null;
-		if (!active || !message.mine || message.sys) return;
+		if (!active || !message.mine || message.sys || message.unknown) return;
 		emojiOpen = false;
 		gifOpen = false;
 		editing = { peer: active, id: message.id, text: message.text };
@@ -6798,7 +6799,10 @@
 								{:else if message.att}
 									<Attachment att={message.att} onview={showPhoto} />
 								{/if}
-								{#if message.text || !message.att}
+								{#if message.unknown}
+									<p class="unknown-msg" data-unknown-msg>{t('msg_unknown')}</p>
+								{/if}
+								{#if message.text || (!message.att && !message.unknown)}
 									<p class="selectable">{#if searchKeys.has(messageKey(message))}{#each segments(message.text, searchQuery) as seg, si (si)}{#if seg.hit}<mark class:cur={messageKey(message) === searchCurKey}>{seg.t}</mark>{:else}{seg.t}{/if}{/each}{:else}{#each mentionParts(message.text, message.mentions, (a) => (a === identity?.address ? myName || t('you') : gName(a))) as part, pi (pi)}{#if part.mention}<span class="mention" class:me={part.mention === identity?.address} data-mention-chip={part.mention}>{part.t}</span>{:else}{#each linkify(part.t) as lp, li (li)}{#if lp.url}<a href={lp.url} target="_blank" rel="noopener noreferrer" onclick={(e) => (e.preventDefault(), platform.openExternal(lp.url as string))}>{lp.t}</a>{:else}{lp.t}{/if}{/each}{/if}{/each}{/if}</p>
 								{/if}
 								<div class="foot">
@@ -6985,7 +6989,10 @@
 							{:else if message.att}
 								<Attachment att={message.att} onview={showPhoto} />
 							{/if}
-							{#if message.text || !message.att}
+							{#if message.unknown}
+								<p class="unknown-msg" data-unknown-msg>{t('msg_unknown')}</p>
+							{/if}
+							{#if message.text || (!message.att && !message.unknown)}
 								<p class="selectable">{#if searchKeys.has(messageKey(message))}{#each segments(message.text, searchQuery) as seg, si (si)}{#if seg.hit}<mark class:cur={messageKey(message) === searchCurKey}>{seg.t}</mark>{:else}{seg.t}{/if}{/each}{:else}{#each linkify(message.text) as part, pi (pi)}{#if part.url}<a href={part.url} target="_blank" rel="noopener noreferrer" onclick={(e) => (e.preventDefault(), platform.openExternal(part.url as string))}>{part.t}</a>{:else}{part.t}{/if}{/each}{/if}</p>
 							{/if}
 							{#if message.preview}
@@ -7134,7 +7141,7 @@
 			{ icon: 'reply', label: t('reply'), run: () => reply(target) },
 			{ icon: pinnedNow(target) ? 'pin-off' : 'pin', label: t(pinnedNow(target) ? 'unpin_msg' : 'pin_msg'), run: () => toggleMessagePin(target) },
 			...(target.text ? [{ icon: 'copy' as const, label: t('msg_copy'), run: () => void copyMessage(target) }] : []),
-			...(target.mine && target.state === 'sent' && !isVoice(target.att) ? [{ icon: 'edit' as const, label: t('edit_msg'), run: () => startEdit(target) }] : []),
+			...(target.mine && target.state === 'sent' && !isVoice(target.att) && !target.unknown ? [{ icon: 'edit' as const, label: t('edit_msg'), run: () => startEdit(target) }] : []),
 			...(!target.mine && activeContact ? [{ icon: 'alert' as const, label: t('report'), danger: true, run: () => openReport({ target: activeContact.address, kind: 'message', chatId: activeContact.address, messageId: target.id }) }] : []),
 			{ icon: 'trash', label: t('delete_msg_me'), danger: true, run: () => void deleteForMe(target) },
 			...(target.mine ? [{ icon: 'trash' as const, label: t('delete_msg_all'), danger: true, run: () => void deleteForEveryone(target) }] : [])
@@ -7162,7 +7169,7 @@
 				<Icon name="copy" size={16} />{t('msg_copy')}
 			</button>
 		{/if}
-		{#if target.mine && target.state === 'sent' && !isVoice(target.att)}
+		{#if target.mine && target.state === 'sent' && !isVoice(target.att) && !target.unknown}
 			<button type="button" role="menuitem" onclick={() => startEdit(target)}>
 				<Icon name="edit" size={16} />{t('edit_msg')}
 			</button>
@@ -7192,7 +7199,7 @@
 			{ icon: 'reply', label: t('reply'), run: () => startGroupReply(target) },
 			{ icon: pinnedNow(target) ? 'pin-off' : 'pin', label: t(pinnedNow(target) ? 'unpin_msg' : 'pin_msg'), run: () => toggleMessagePin(target) },
 			...(target.text ? [{ icon: 'copy' as const, label: t('msg_copy'), run: () => void copyGroupMessage(target) }] : []),
-			...(target.mine && !isVoice(target.att) && activeGroup && canWrite(activeGroup) ? [{ icon: 'edit' as const, label: t('edit_msg'), run: () => startGroupEdit(target) }] : []),
+			...(target.mine && !isVoice(target.att) && !target.unknown && activeGroup && canWrite(activeGroup) ? [{ icon: 'edit' as const, label: t('edit_msg'), run: () => startGroupEdit(target) }] : []),
 			...(!target.mine && activeGroup ? [{ icon: 'alert' as const, label: t('report'), danger: true, run: () => openReport({ target: target.from, kind: 'message', groupId: activeGroup.state.id, messageId: target.id }) }] : []),
 			{ icon: 'trash', label: t('delete_msg_me'), danger: true, run: () => void groupDeleteMe(target) },
 			...(target.mine ? [{ icon: 'trash' as const, label: t('delete_msg_all'), danger: true, run: () => void groupDeleteAll(target) }] : [])
@@ -7206,7 +7213,7 @@
 			<Icon name={pinnedNow(target) ? 'pin-off' : 'pin'} size={16} />{t(pinnedNow(target) ? 'unpin_msg' : 'pin_msg')}
 		</button>
 		{#if target.text}<button type="button" role="menuitem" onclick={() => void copyGroupMessage(target)}><Icon name="copy" size={16} />{t('msg_copy')}</button>{/if}
-		{#if target.mine && !isVoice(target.att) && activeGroup && canWrite(activeGroup)}<button type="button" role="menuitem" onclick={() => startGroupEdit(target)}><Icon name="edit" size={16} />{t('edit_msg')}</button>{/if}
+		{#if target.mine && !isVoice(target.att) && !target.unknown && activeGroup && canWrite(activeGroup)}<button type="button" role="menuitem" onclick={() => startGroupEdit(target)}><Icon name="edit" size={16} />{t('edit_msg')}</button>{/if}
 		{#if !target.mine && activeGroup}<button type="button" role="menuitem" class="danger" data-msg-report onclick={() => openReport({ target: target.from, kind: 'message', groupId: activeGroup.state.id, messageId: target.id })}><Icon name="alert" size={16} />{t('report')}</button>{/if}
 		<button type="button" role="menuitem" class="danger" onclick={() => void groupDeleteMe(target)}><Icon name="trash" size={16} />{t('delete_msg_me')}</button>
 		{#if target.mine}<button type="button" role="menuitem" class="danger" onclick={() => void groupDeleteAll(target)}><Icon name="trash" size={16} />{t('delete_msg_all')}</button>{/if}
@@ -7614,6 +7621,12 @@
 	}
 	.hint.warn {
 		color: var(--link);
+	}
+	.unknown-msg {
+		margin: 0;
+		font-size: 0.86rem;
+		color: var(--dim);
+		line-height: 1.4;
 	}
 	.page-idle {
 		min-height: 100%;

@@ -37,6 +37,8 @@ export type Plain = {
 	edit?: Edit;
 	/** Attachment (photo, GIF, video). `text` is then the caption, possibly empty. */
 	att?: Att;
+	/** Payload carried `att` this version cannot read. Raw attachment bytes are never kept. */
+	unknown?: true;
 	/** Link preview of the first link in `text`, fetched by the SENDER (receivers never contact the site). Old clients ignore it. */
 	prev?: Preview;
 	/** Live typing (ephemeral, no bubble): the sender's unfinished text; empty = cleared. */
@@ -537,6 +539,18 @@ function parsePlain(parsed: Record<string, any>): Plain | null {
 		if (typeof parsed.text !== 'string') {
 			const ts = Number(parsed.ts) || Date.now();
 			const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+			if (parsed.att !== undefined) {
+				const att = cleanAtt(parsed.att);
+				const text = typeof parsed.cap === 'string' ? parsed.cap.slice(0, MAX_TEXT) : '';
+				return {
+					text,
+					ts,
+					...(att ? { att } : { unknown: true as const }),
+					name: typeof parsed.name === 'string' ? parsed.name : undefined,
+					reply: cleanReply(parsed.reply) ?? undefined,
+					pow: cleanPow(parsed.pow) ?? undefined
+				};
+			}
 			if (isObj(parsed.group) || isObj(parsed.g)) {
 				return {
 					text: '',
@@ -565,7 +579,17 @@ function parsePlain(parsed: Record<string, any>): Plain | null {
 		}
 		// A voice message this version cannot read stays what its text says.
 		const att = cleanVoice(parsed.voice) ?? (parsed.att === undefined ? null : cleanAtt(parsed.att));
-		if (parsed.att !== undefined && !att) return null;
+		if (parsed.att !== undefined && !att) {
+			const text = typeof parsed.cap === 'string' ? parsed.cap.slice(0, MAX_TEXT) : parsed.text.slice(0, MAX_TEXT);
+			return {
+				text,
+				ts: Number(parsed.ts) || Date.now(),
+				unknown: true,
+				name: typeof parsed.name === 'string' ? parsed.name : undefined,
+				reply: cleanReply(parsed.reply) ?? undefined,
+				pow: cleanPow(parsed.pow) ?? undefined
+			};
+		}
 		const text = att ? (typeof parsed.cap === 'string' ? parsed.cap.slice(0, MAX_TEXT) : '') : parsed.text;
 		const prev = att || parsed.prev === undefined ? null : cleanPreview(parsed.prev, text.slice(0, MAX_TEXT));
 		return {

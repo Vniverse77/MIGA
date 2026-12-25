@@ -233,7 +233,7 @@ export function cleanMessage(value: unknown, maxText: number): Message | null {
 	const state = message.mine ? (message.state === 'failed' ? 'failed' : 'sent') : 'received';
 	const reply = message.reply === undefined ? null : cleanReply(message.reply);
 	const att = message.att === undefined ? null : cleanMessageAtt(message.att, message.mine);
-	if (message.att !== undefined && !att) return null;
+	const unknown = message.unknown === true || (message.att !== undefined && !att);
 	const preview = message.preview === undefined || att ? null : cleanPreview(message.preview, message.text, message.mine);
 	return {
 		id: message.id,
@@ -243,6 +243,7 @@ export function cleanMessage(value: unknown, maxText: number): Message | null {
 		state,
 		...(reply ? { reply } : {}),
 		...(att ? { att } : {}),
+		...(unknown ? { unknown: true as const } : {}),
 		...(preview ? { preview } : {}),
 		...(Number.isFinite(Number(message.edited)) && Number(message.edited) > 0 ? { edited: editTime(message.edited) } : {}),
 		...(message.mine && (message.delivery === 'delivered' || message.delivery === 'read')

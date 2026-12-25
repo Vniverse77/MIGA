@@ -62,6 +62,7 @@ export type GroupMessage = {
 	text: string;
 	ts: number;
 	att?: Att;
+	unknown?: true;
 	reply?: Reply;
 	mentions?: string[];
 	/** Received: I am mentioned. A muted group still notifies for it. */
@@ -342,7 +343,7 @@ export function cleanGroupMessage(value: unknown, gid: string, members: string[]
 	const sys = m.sys === undefined ? undefined : cleanSys(m.sys, [...members, m.from]);
 	if (m.sys !== undefined && !sys) return null;
 	const att = m.att === undefined ? undefined : cleanMessageAtt(m.att, true);
-	if (m.att !== undefined && !att) return null;
+	const unknown = m.unknown === true || (m.att !== undefined && !att);
 	const reply = m.reply === undefined ? undefined : cleanReply(m.reply);
 	const to: GroupMessage['to'] = {};
 	for (const [a, s] of Object.entries(m.to ?? {})) {
@@ -356,6 +357,7 @@ export function cleanGroupMessage(value: unknown, gid: string, members: string[]
 		text: m.text,
 		ts: Number(m.ts) || Date.now(),
 		...(att ? { att } : {}),
+		...(unknown ? { unknown: true as const } : {}),
 		...(reply ? { reply } : {}),
 		...(cleanMentions(m.mentions, members).length ? { mentions: cleanMentions(m.mentions, members) } : {}),
 		...(m.mentionsMe === true ? { mentionsMe: true } : {}),

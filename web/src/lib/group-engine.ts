@@ -674,15 +674,15 @@ export class GroupEngine {
 			if (rec.gone?.includes(g.id) || (await this.d.store.getMessage(gid, g.id))) return;
 			const voice = cleanVoice(g.voice); // unreadable: the text stays
 			const att = voice ?? (g.att === undefined ? null : cleanAtt(g.att));
-			if (g.att !== undefined && !att) return;
-			if (!g.text.trim() && !att) return;
+			const unknown = g.att !== undefined && !att;
+			if (!g.text.trim() && !att && !unknown) return;
 			const mentions = cleanMentions(g.mentions, rec.state.members);
 			const mentionsMe = mentions.includes(this.me);
 			const reply = cleanReply(g.reply);
 			const name = typeof g.name === 'string' && g.name.trim() ? cleanGroupName(g.name) : '';
 			const message: GroupMessage = {
 				gid, id: g.id, from, mine: false, text: voice ? '' : g.text, ts,
-				...(att ? { att } : {}), ...(reply ? { reply } : {}), ...(mentions.length ? { mentions } : {}),
+				...(att ? { att } : {}), ...(unknown ? { unknown: true as const } : {}), ...(reply ? { reply } : {}), ...(mentions.length ? { mentions } : {}),
 				...(mentionsMe ? { mentionsMe: true } : {}), ...(name ? { name } : {})
 			};
 			await this.d.store.putMessage(message);

@@ -53,6 +53,8 @@ export type Message = {
 	reply?: Reply;
 	/** Photo, GIF or video. `text` is then the caption (may be empty). Own messages also keep the blob delete token. */
 	att?: Att;
+	/** This version cannot show the attachment kind. Raw attachment data is not stored. */
+	unknown?: true;
 	/** Link preview card made by the sender's device (never fetched by the reader). Own messages keep the image delete token. */
 	preview?: Preview;
 	/** Time (ms) of the last edit; set means the bubble shows "edited". Only the latest text is kept. */

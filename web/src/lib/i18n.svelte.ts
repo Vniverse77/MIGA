@@ -849,7 +849,8 @@ const en = {
 	lock_pad: 'Number pad',
 	lock_keys: 'Keyboard',
 	page_other_tab: 'MIGA is open in another tab',
-	page_use_here: 'Use it here'
+	page_use_here: 'Use it here',
+	msg_unknown: 'This version of MIGA cannot show this message. Update MIGA and ask for it again.'
 };
 
 export type MessageKey = keyof typeof en;
@@ -1700,7 +1701,8 @@ const tr: Dictionary = {
 	lock_pad: 'Sayı tuşları',
 	lock_keys: 'Klavye',
 	page_other_tab: 'MIGA başka bir sekmede açık',
-	page_use_here: 'Burada kullan'
+	page_use_here: 'Burada kullan',
+	msg_unknown: 'MIGA\'nın bu sürümü bu mesajı gösteremiyor. MIGA\'yı güncelleyin ve mesajı yeniden isteyin.'
 };
 
 // Turkmen: first draft, to be reviewed by a native speaker.
@@ -2550,7 +2552,8 @@ const tk: Dictionary = {
 	lock_pad: 'San düwmeleri',
 	lock_keys: 'Klaviatura',
 	page_other_tab: 'MIGA başga goýmada açyk',
-	page_use_here: 'Şu ýerde ulan'
+	page_use_here: 'Şu ýerde ulan',
+	msg_unknown: 'MIGA-nyň bu wersiýasy bu habary görkezip bilenok. MIGA-ny täzeläň we habary täzeden soraň.'
 };
 
 const dictionaries = { en, tk, tr } satisfies Record<string, Dictionary>;
