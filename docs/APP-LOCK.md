@@ -39,7 +39,7 @@ All of this stays on this device. It is not in backups, not synced to linked dev
 | --- | --- | --- |
 | `miga.lock` | `localStorage` | Salt, scrypt hash of the code (same KDF family as backups), delay, biometric flag, enrolled-biometric marker, fail count, remaining wait. Never the code. |
 | `miga.lock-on` | `localStorage` | Older marker, still read after an upgrade. |
-| `miga_lock_on` | cookie and IndexedDB `miga-lock` | Independent marker that the lock is on. If this is set and `miga.lock` is missing, the setting is treated as damaged. |
+| `on` | IndexedDB `miga-lock` | Independent marker that the lock is on. If this is set and `miga.lock` is missing, the setting is treated as damaged. The page waits for this store before it draws chats. |
 | `lock_on`, `lock_held`, `lock_bio_mark` | Android preferences | Native copies used for recents, notifications and biometrics. The page reads `lock_on` when the web record is missing. |
 
 Unlocked state lives only in the page memory. A reload starts locked.
