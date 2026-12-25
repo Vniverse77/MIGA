@@ -36,7 +36,7 @@
 	import { formatAttLabel } from '../att-label';
 	import { orderChatRows, wireContact } from '../chat-order';
 	import { cleanSession, hasAnyChat, isGid, resolveSessionTarget, stepChatKey, type RestoredSession } from '../chat-nav';
-	import { DRAFTS_KEY, DRAFT_SAVE_MS, deleteDraft, draftPreview as formatDraftPreview, loadDrafts, migrateSessionDraft, saveDrafts, setDraft, type DraftMap } from '../drafts';
+	import { DRAFTS_KEY, DRAFT_SAVE_MS, deleteDraft, draftPreview as formatDraftPreview, loadDrafts, migrateSessionDraft, saveDraftEntry, setDraft, type DraftMap } from '../drafts';
 	import { canDeliverToPeer } from '../send-guard';
 	import { noticeDuration, whereNoticeShows, type NoticeKind } from '../notice';
 	import PhotoCrop from './PhotoCrop.svelte';
@@ -618,6 +618,7 @@
 		if (draftPreview?.src) URL.revokeObjectURL(draftPreview.src);
 		draftPreview = null;
 	}
+	let draftDirtyPeer: string | null = null;
 	function syncCurrentDraftToMap(now = Date.now()): void {
 		if (erasing || replacingAccount) return;
 		if (picked) {
@@ -631,24 +632,62 @@
 	function canPersistDrafts(): boolean {
 		return ready && !erasing && !replacingAccount && !!identity && hasStoredIdentity(bytesToHex(identity.secret));
 	}
-	function persistDrafts(): void {
-		if (!canPersistDrafts()) return;
-		saveDrafts($state.snapshot(drafts));
+	function persistDraftFor(peer: string): void {
+		if (!peer || !canPersistDrafts()) return;
+		const entry = drafts[peer] ? $state.snapshot(drafts[peer]) : null;
+		drafts = saveDraftEntry(peer, entry);
+	}
+	function syncDraftsFromStorage(): void {
+		if (!ready || erasing || replacingAccount || !identity) return;
+		if (!hasStoredIdentity(bytesToHex(identity.secret))) {
+			drafts = {};
+			return;
+		}
+		const fresh = loadDrafts();
+		if (draftDirtyPeer) {
+			const pending = drafts[draftDirtyPeer];
+			drafts = pending ? { ...fresh, [draftDirtyPeer]: pending } : fresh;
+		} else {
+			drafts = fresh;
+		}
+		if (active && !picked && draftDirtyPeer !== active) {
+			const incoming = fresh[active];
+			draft = incoming?.text ?? '';
+			replyTo = incoming?.reply ? { ...incoming.reply } : null;
+		}
 	}
 	function flushDraftsNow(): void {
 		clearTimeout(draftSaveTimer);
 		draftSaveTimer = undefined;
+		const dirty = draftDirtyPeer;
+		draftDirtyPeer = null;
 		if (!canPersistDrafts()) return;
-		syncCurrentDraftToMap();
-		persistDrafts();
+		const curPeer = picked ? picked.peer : active;
+		let curChanged = false;
+		if (curPeer) {
+			const curText = picked ? pickedCaption : draft;
+			const curReply = picked
+				? (picked.peer === active ? (replyTo ? $state.snapshot(replyTo) : null) : (drafts[picked.peer]?.reply ?? null))
+				: (replyTo ? $state.snapshot(replyTo) : null);
+			const prev = drafts[curPeer];
+			curChanged = (prev?.text ?? '') !== curText || JSON.stringify(prev?.reply ?? null) !== JSON.stringify(curReply);
+			if (curChanged) syncCurrentDraftToMap();
+		}
+		if (curPeer && (curChanged || dirty === curPeer)) persistDraftFor(curPeer);
+		if (dirty && dirty !== curPeer) persistDraftFor(dirty);
 	}
 	function scheduleDraftSave(): void {
 		if (!canPersistDrafts()) return;
+		const target = picked ? picked.peer : active;
+		if (!target) return;
 		syncCurrentDraftToMap();
+		draftDirtyPeer = target;
 		clearTimeout(draftSaveTimer);
 		draftSaveTimer = setTimeout(() => {
 			draftSaveTimer = undefined;
-			persistDrafts();
+			const peer = draftDirtyPeer;
+			draftDirtyPeer = null;
+			if (peer) persistDraftFor(peer);
 		}, DRAFT_SAVE_MS);
 	}
 	function clearDraftFor(key: string): void {
@@ -662,11 +701,15 @@
 			pickedCaption = '';
 		}
 		const next = deleteDraft(drafts, key);
-		if (next !== drafts) {
-			drafts = next;
+		const wasDirty = draftDirtyPeer === key;
+		if (wasDirty) {
 			clearTimeout(draftSaveTimer);
 			draftSaveTimer = undefined;
-			persistDrafts();
+			draftDirtyPeer = null;
+		}
+		if (next !== drafts || wasDirty) {
+			drafts = next;
+			persistDraftFor(key);
 		}
 	}
 	const peerSendEpoch = new Map<string, number>();
@@ -720,10 +763,10 @@
 			draft = text;
 			replyTo = reply ? { ...reply } : null;
 			drafts = setDraft(drafts, peer, draft, replyTo);
-			persistDrafts();
+			persistDraftFor(peer);
 		} else if (active !== peer && !drafts[peer]?.text.trim() && !drafts[peer]?.reply) {
 			drafts = setDraft(drafts, peer, text, reply ?? null);
-			persistDrafts();
+			persistDraftFor(peer);
 		}
 	}
 	function cancelPicked(): void {
@@ -738,25 +781,37 @@
 		} else {
 			drafts = setDraft(drafts, peer, cap, drafts[peer]?.reply ?? null);
 		}
-		persistDrafts();
+		persistDraftFor(peer);
 	}
 	/** The one place that changes `active`, swapping `draft`, `replyTo` and `editing` together so no effect sees a mixed pair. */
 	function switchChat(next: string | null): void {
 		if (next === active) return;
 		liveUpdate(null, '');
+		const dirty = draftDirtyPeer;
+		draftDirtyPeer = null;
+		clearTimeout(draftSaveTimer);
+		draftSaveTimer = undefined;
+		let touchedPeer: string | null = null;
+		let touchedChanged = false;
 		if (picked) {
 			const pPeer = picked.peer;
 			const pCap = pickedCaption;
 			const pReply = pPeer === active ? (replyTo ? $state.snapshot(replyTo) : null) : (drafts[pPeer]?.reply ?? null);
+			const prev = drafts[pPeer];
+			touchedPeer = pPeer;
+			touchedChanged = (prev?.text ?? '') !== pCap || JSON.stringify(prev?.reply ?? null) !== JSON.stringify(pReply);
 			picked = null;
 			pickedCaption = '';
-			drafts = setDraft(drafts, pPeer, pCap, pReply);
+			if (touchedChanged) drafts = setDraft(drafts, pPeer, pCap, pReply);
 		} else if (active) {
-			drafts = setDraft(drafts, active, draft, replyTo ? $state.snapshot(replyTo) : null);
+			const curReply = replyTo ? $state.snapshot(replyTo) : null;
+			const prev = drafts[active];
+			touchedPeer = active;
+			touchedChanged = (prev?.text ?? '') !== draft || JSON.stringify(prev?.reply ?? null) !== JSON.stringify(curReply);
+			if (touchedChanged) drafts = setDraft(drafts, active, draft, curReply);
 		}
-		clearTimeout(draftSaveTimer);
-		draftSaveTimer = undefined;
-		persistDrafts();
+		if (touchedPeer && (touchedChanged || dirty === touchedPeer)) persistDraftFor(touchedPeer);
+		if (dirty && dirty !== touchedPeer) persistDraftFor(dirty);
 		editing = null;
 		editText = '';
 		emojiOpen = false;
@@ -1578,6 +1633,9 @@
 			if (!event.key || event.key === 'miga.report-pending') {
 				reportStore.load();
 				syncPendingReports();
+			}
+			if (!event.key || event.key === DRAFTS_KEY || event.key === 'miga.identity') {
+				syncDraftsFromStorage();
 			}
 		};
 		window.addEventListener('storage', onReports);
@@ -4079,7 +4137,7 @@
 			replyTo = null;
 		} else if (reply) {
 			drafts = setDraft(drafts, peer, drafts[peer]?.text ?? '', null);
-			persistDrafts();
+			persistDraftFor(peer);
 		}
 		const key = randomId();
 		uploads.push({ key, peer, caption: '', ...(reply ? { reply } : {}), ts: Date.now(), state: 'sending', progress: 0, error: '', thumb: '', w: 1, h: 1, voice: { ms: file.ms, wave: file.wave } });

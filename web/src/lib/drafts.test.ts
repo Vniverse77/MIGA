@@ -170,7 +170,7 @@ Deno.test('storage.ts: loadIdentity and hasStoredIdentity never throw when local
 
 Deno.test('Messenger draft guards: restore different account and cross-tab erase never write old drafts back', async () => {
 	const src = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
-	const { loadDrafts, saveDrafts, setDraft, deleteDraft, DRAFTS_KEY, DRAFT_SAVE_MS } = await import('./drafts.ts');
+	const { loadDrafts, saveDrafts, saveDraftEntry, setDraft, deleteDraft, DRAFTS_KEY, DRAFT_SAVE_MS } = await import('./drafts.ts');
 	const storageMod = await import('./storage.ts');
 	const idA = newIdentity();
 	const idB = newIdentity();
@@ -182,11 +182,11 @@ Deno.test('Messenger draft guards: restore different account and cross-tab erase
 	Object.defineProperty(globalThis, 'localStorage', { value: ls, configurable: true, writable: true });
 
 	const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
-	const hasPersist = src.includes('function persistDrafts(');
+	const hasPersist = src.includes('function persistDraftFor(');
 	const hasCanPersist = src.includes('function canPersistDrafts(');
 	const fns = [
 		...(hasCanPersist ? [extractMessengerFn(src, 'canPersistDrafts')] : []),
-		...(hasPersist ? [extractMessengerFn(src, 'persistDrafts')] : []),
+		...(hasPersist ? [extractMessengerFn(src, 'persistDraftFor')] : []),
 		extractMessengerFn(src, 'syncCurrentDraftToMap'),
 		extractMessengerFn(src, 'flushDraftsNow'),
 		extractMessengerFn(src, 'scheduleDraftSave'),
@@ -205,10 +205,10 @@ Deno.test('Messenger draft guards: restore different account and cross-tab erase
 		const runCrossTabErase = new AsyncFn(
 			'deps',
 			`
-			const { loadDrafts, saveDrafts, setDraft, deleteDraft, DRAFTS_KEY, DRAFT_SAVE_MS, loadIdentity, hasStoredIdentity, bytesToHex, idA, peerA, peerB, ls } = deps;
+			const { loadDrafts, saveDrafts, saveDraftEntry, setDraft, deleteDraft, DRAFTS_KEY, DRAFT_SAVE_MS, loadIdentity, hasStoredIdentity, bytesToHex, idA, peerA, peerB, ls } = deps;
 			let ready = true, erasing = false, replacingAccount = false;
 			let identity = idA;
-			let draftSaveTimer;
+			let draftSaveTimer, draftDirtyPeer = null;
 			let active = peerA, draft = 'secret A', replyTo = null, picked = { peer: peerA }, pickedCaption = 'cap A';
 			let editing = null, editText = '', emojiOpen = false, gifOpen = false, previewTried = '';
 			let drafts = loadDrafts(ls);
@@ -256,6 +256,7 @@ Deno.test('Messenger draft guards: restore different account and cross-tab erase
 		const res1 = await runCrossTabErase({
 			loadDrafts,
 			saveDrafts,
+			saveDraftEntry,
 			setDraft,
 			deleteDraft,
 			DRAFTS_KEY,
@@ -285,10 +286,11 @@ Deno.test('Messenger draft guards: restore different account and cross-tab erase
 		const runDifferentRestore = new AsyncFn(
 			'deps',
 			`
-			const { loadDrafts, saveDrafts, setDraft, deleteDraft, DRAFTS_KEY, DRAFT_SAVE_MS, loadIdentity, hasStoredIdentity, bytesToHex, idA, idB, peerA, ls } = deps;
+			const { loadDrafts, saveDrafts, saveDraftEntry, setDraft, deleteDraft, DRAFTS_KEY, DRAFT_SAVE_MS, loadIdentity, hasStoredIdentity, bytesToHex, idA, idB, peerA, ls } = deps;
 			let ready = true, erasing = false, replacingAccount = false;
 			let identity = idA;
-			let draftSaveTimer;
+			let draftSaveTimer, draftDirtyPeer = null;
+			const ERASE_DISABLE_MS = 2500;
 			let active = peerA, draft = 'account A private draft', replyTo = null, picked = null, pickedCaption = '';
 			let drafts = loadDrafts(ls);
 			const reportStore = { clearPending() {} };
@@ -325,6 +327,7 @@ Deno.test('Messenger draft guards: restore different account and cross-tab erase
 		const res2 = await runDifferentRestore({
 			loadDrafts,
 			saveDrafts,
+			saveDraftEntry,
 			setDraft,
 			deleteDraft,
 			DRAFTS_KEY,
@@ -341,6 +344,79 @@ Deno.test('Messenger draft guards: restore different account and cross-tab erase
 		assertEquals(res2.storedDrafts, null, 'account A draft must not be written back after restoring account B');
 		assertEquals(res2.memDraft, '');
 		assertEquals(res2.memDrafts, {});
+	} finally {
+		Object.defineProperty(globalThis, 'localStorage', { value: origLocal, configurable: true, writable: true });
+	}
+});
+
+Deno.test('Finding 6: two tabs do not overwrite each other drafts and sync via storage event', async () => {
+	const draftsMod = await import('./drafts.ts');
+	const ls = makeStorage();
+	const peerA = 'a'.repeat(64);
+	const peerB = 'b'.repeat(64);
+
+	assertEquals(typeof (draftsMod as Record<string, unknown>).saveDraftEntry, 'function', 'drafts.ts must export saveDraftEntry');
+	const saveDraftEntry = (
+		draftsMod as {
+			saveDraftEntry: (key: string, entry: { text: string; at: number } | null | undefined, storage?: Storage | null) => Record<string, { text: string; at: number }>;
+		}
+	).saveDraftEntry;
+
+	// Tab 1 writes peerA; Tab 2 writes peerB without erasing peerA.
+	saveDraftEntry(peerA, { text: 'from tab 1', at: 1000 }, ls);
+	const merged1 = saveDraftEntry(peerB, { text: 'from tab 2', at: 2000 }, ls);
+	assertEquals(merged1[peerA]?.text, 'from tab 1');
+	assertEquals(merged1[peerB]?.text, 'from tab 2');
+
+	// Tab 1 sends peerA (clears it); Tab 2 edits peerB and does NOT resurrect peerA.
+	saveDraftEntry(peerA, null, ls);
+	const merged2 = saveDraftEntry(peerB, { text: 'from tab 2 edited', at: 3000 }, ls);
+	assertEquals(merged2[peerA], undefined);
+	assertEquals(merged2[peerB]?.text, 'from tab 2 edited');
+	assertEquals(draftsMod.loadDrafts(ls)[peerA], undefined);
+
+	// Verify Messenger.svelte syncDraftsFromStorage updates open composer & map on cross-tab storage change.
+	const src = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	assertEquals(src.includes('function syncDraftsFromStorage('), true, 'Messenger.svelte must define syncDraftsFromStorage');
+	const storageMod = await import('./storage.ts');
+	const idA = newIdentity();
+	const origLocal = globalThis.localStorage;
+	Object.defineProperty(globalThis, 'localStorage', { value: ls, configurable: true, writable: true });
+	try {
+		ls.clear();
+		ls.setItem('miga.identity', bytesToHex(idA.secret));
+		saveDraftEntry(peerA, { text: 'tab 1 live draft', at: 4000 }, ls);
+		const syncCode = extractMessengerFn(src, 'syncDraftsFromStorage');
+		const fn = new Function(
+			'deps',
+			`
+			const { loadDrafts, hasStoredIdentity, bytesToHex, idA, peerA } = deps;
+			let ready = true, erasing = false, replacingAccount = false;
+			let identity = idA;
+			let drafts = {};
+			let active = peerA, draft = '', replyTo = null, picked = null;
+			let draftDirtyPeer = null;
+			${syncCode}
+			syncDraftsFromStorage();
+			const afterAdd = { draft, mapA: drafts[peerA]?.text ?? null };
+			// Tab 1 clears peerA after sending
+			deps.saveDraftEntry(peerA, null, deps.ls);
+			syncDraftsFromStorage();
+			const afterClear = { draft, mapA: drafts[peerA]?.text ?? null };
+			return { afterAdd, afterClear };
+		`
+		);
+		const res = fn({
+			loadDrafts: draftsMod.loadDrafts,
+			saveDraftEntry,
+			hasStoredIdentity: storageMod.hasStoredIdentity,
+			bytesToHex,
+			idA,
+			peerA,
+			ls
+		});
+		assertEquals(res.afterAdd, { draft: 'tab 1 live draft', mapA: 'tab 1 live draft' });
+		assertEquals(res.afterClear, { draft: '', mapA: null });
 	} finally {
 		Object.defineProperty(globalThis, 'localStorage', { value: origLocal, configurable: true, writable: true });
 	}

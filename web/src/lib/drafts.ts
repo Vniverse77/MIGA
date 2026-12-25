@@ -105,6 +105,22 @@ export function saveDrafts(map: DraftMap, storage: Storage | null = defaultStora
 }
 
 /**
+ * Read-modify-write a single chat key in storage so two open tabs do not overwrite each other's drafts.
+ * Returns the freshly merged map.
+ */
+export function saveDraftEntry(
+	key: string,
+	entry: Draft | null | undefined,
+	storage: Storage | null = defaultStorage()
+): DraftMap {
+	const fresh = loadDrafts(storage);
+	if (!isChatKey(key)) return fresh;
+	const next = entry ? setDraft(fresh, key, entry.text, entry.reply ?? null, entry.at || Date.now()) : deleteDraft(fresh, key);
+	saveDrafts(next, storage);
+	return next;
+}
+
+/**
  * Migrate a legacy draft from `miga.session` into `miga.drafts` once, then strip `draft` from `miga.session`
  * so `restoreSession` / `pendingSession` can never bring back a second copy of the text.
  */
