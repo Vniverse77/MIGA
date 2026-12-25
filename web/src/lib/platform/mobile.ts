@@ -75,7 +75,7 @@ type Native = {
 	setLockLang?(lang: string): void;
 };
 // MainActivity.kt registers this object; it is absent in a plain browser.
-const native = () => (window as unknown as { MigaNative?: Native }).MigaNative;
+const native = () => (typeof window === 'undefined' ? undefined : (window as unknown as { MigaNative?: Native }).MigaNative);
 
 let saving: { resolve: (r: 'saved' | 'cancelled') => void; reject: (e: Error) => void } | null = null;
 let sharing: ((r: 'done' | 'unavailable') => void) | null = null;
