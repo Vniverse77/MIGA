@@ -5390,8 +5390,10 @@
 {/snippet}
 
 <input bind:this={fileInput} class="file-input" type="file" multiple accept="image/*,video/mp4,video/webm" tabindex="-1" aria-hidden="true" onchange={(e) => { previewFiles([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ''; }} />
-{#if appLock.held}
+{#if appLock.held && appLock.ready}
 	<LockScreen lock={appLock} onerase={() => eraseThisDevice(true)} />
+{:else if !appLock.ready}
+	<div class="lock-boot" hidden></div>
 {:else}
 <div class="shell" use:swipeNav={{ rules: navRules, haptic: () => platform.haptic?.(), ondrag: () => (pressEnd(), rowPressEnd()) }} class:desktop={wide} class:sub={view !== 'chat' && !!identity} class:chat-open={active !== null || view !== 'chat'} class:nav-fwd={nav === 'fwd'} class:nav-back={nav === 'back'} class:nav-fade={nav === 'fade'} class:nav-panel={nav === 'panel'}>
 	{#if ready && !identity}

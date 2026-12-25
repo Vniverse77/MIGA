@@ -38,6 +38,9 @@ import { platform } from '../platform';
 const mono = monoClock();
 
 function browserStore(): Store {
+	if (typeof localStorage === 'undefined') {
+		return { get: () => null, set: () => {}, remove: () => {} };
+	}
 	try {
 		return storageStore(localStorage);
 	} catch {
@@ -71,6 +74,10 @@ function idbMark(mode: IDBTransactionMode, value?: string | null): Promise<strin
 		const timer = setTimeout(() => finish(new Error('blocked')), MARK_WAIT_MS);
 		let open: IDBOpenDBRequest;
 		try {
+			if (typeof indexedDB === 'undefined') {
+				finish(new Error('idb'));
+				return;
+			}
 			open = indexedDB.open(MARK_DB, 1);
 		} catch (e) {
 			finish(e);
@@ -141,7 +148,7 @@ export function createLockRuntime() {
 	const pending: (() => void)[] = [];
 	let lastWritten = '';
 	let storeFailed = $state(false);
-	let markReady = $state(false);
+	let markReady = $state(typeof window === 'undefined');
 
 	function reread(): void {
 		record = readLockState(store, independentMark());
@@ -181,10 +188,14 @@ export function createLockRuntime() {
 			mustRenew = false;
 			wait.reset();
 			platform.setLockScreen?.(false, false);
+			drainPending();
 			return;
 		}
 		if (first || !wasOn) unlocked = false;
-		if (!unlocked) wait.load(storedSnap());
+		if (!unlocked) {
+			if (first) wait.load(storedSnap());
+			else wait.take(storedSnap());
+		}
 		platform.setLockScreen?.(true, held());
 	}
 
@@ -204,8 +215,14 @@ export function createLockRuntime() {
 	}
 
 	function lockOn(): boolean {
-		if (!markReady) return true;
+		if (!markReady) return false;
 		return view().state !== 'off';
+	}
+
+	function drainPending(): void {
+		if (held()) return;
+		const jobs = pending.splice(0);
+		for (const job of jobs) job();
 	}
 
 	function remain(): number {
@@ -243,6 +260,7 @@ export function createLockRuntime() {
 	}
 
 	function persistRemain(): void {
+		if (!markReady) return;
 		reread();
 		if (unlocked && record !== 'damaged') return;
 		const stored = storedSnap();
@@ -284,8 +302,7 @@ export function createLockRuntime() {
 			save({ ...record, fails: 0, waitRemain: 0, round, bioMark: record.bio ? mark || record.bioMark : '' });
 		}
 		platform.setLockScreen?.(true, false);
-		const jobs = pending.splice(0);
-		for (const job of jobs) job();
+		drainPending();
 	}
 
 	function gate(job: () => void): void {
@@ -507,7 +524,6 @@ export function createLockRuntime() {
 		window.addEventListener('pagehide', hide);
 		window.addEventListener('miga-pause', hide);
 		window.addEventListener('storage', onStorage);
-		platform.setLockScreen?.(lockOn(), held());
 		platform.setLockLang?.();
 		const waitTick = setInterval(() => {
 			persistRemain();
@@ -577,6 +593,9 @@ export function createLockRuntime() {
 		load,
 		afterUnlock,
 		renew,
+		get ready() {
+			return markReady;
+		},
 		get mustRenew() {
 			return mustRenew;
 		},

@@ -470,6 +470,31 @@ Deno.test('damaged LOCK_WAIT uses the same fails-tied expiry', () => {
 	assertEquals(tab.remain(), 0);
 });
 
+Deno.test('mobile lockNativeOn does not touch window during prerender', async () => {
+	const mobile = await Deno.readTextFile(new URL('./platform/mobile.ts', import.meta.url));
+	const nativeFn = mobile.split('const native =')[1]?.split('let saving')[0] ?? '';
+	assert(nativeFn.includes("typeof window"));
+	assert(mobile.includes('lockNativeOn:'));
+});
+
+Deno.test('boot does not persist an interim lock or revive a finished wait', async () => {
+	const runtime = await Deno.readTextFile(new URL('./app/lock.svelte.ts', import.meta.url));
+	const start = runtime.split('function start()')[1]?.split('function bioNeedsCode')[0] ?? '';
+	assertEquals(start.includes('setLockScreen?.(lockOn(), held())'), false);
+	assert(runtime.includes('markReady'));
+	assert(runtime.includes('drainPending'));
+	const refresh = runtime.split('async function refreshMark')[1]?.split('function storedSnap')[0] ?? '';
+	assert(refresh.includes('wait.take'));
+	assert(refresh.includes('if (first) wait.load'));
+});
+
+Deno.test('never-enabled boot and SSR do not draw the lock screen', async () => {
+	const app = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	assert(app.includes('appLock.held && appLock.ready'));
+	const runtime = await Deno.readTextFile(new URL('./app/lock.svelte.ts', import.meta.url));
+	assert(runtime.includes('get ready()'));
+});
+
 Deno.test('scanner file input stays mounted while the lock holds the result', async () => {
 	const app = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
 	const scanner = await Deno.readTextFile(new URL('./app/Scanner.svelte', import.meta.url));
