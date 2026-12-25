@@ -424,7 +424,10 @@ export const platform: Platform = {
 			(window as unknown as { __migaBio?: (ok: boolean) => void }).__migaBio = (ok) => resolve(!!ok);
 			n.askLockBio();
 		}),
-	lockElapsed: () => native()?.lockElapsed?.() ?? 0,
+	lockElapsed: () => {
+		const n = native()?.lockElapsed?.();
+		return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
+	},
 	clearLockNative: () => native()?.clearLockNative?.(),
 	setLockLang: () => {
 		const lang = document.documentElement.lang || 'en';

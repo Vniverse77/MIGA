@@ -23,6 +23,9 @@ import {
 	writeLock,
 	writeLockChecked,
 	LOCK_MARK,
+	LOCK_WAIT,
+	longerWait,
+	cleanDamagedWait,
 	delayElapsed,
 	type HideStamp,
 	type Store
@@ -129,6 +132,20 @@ Deno.test('marker on and record missing is damaged, not silently open', () => {
 	assertEquals(lockHidesContent(viewOf(readLockState(store)), false), true);
 });
 
+Deno.test('a stale tab cannot shorten another tab wait', () => {
+	assertEquals(longerWait(0, 12_000), 12_000);
+	assertEquals(longerWait(5_000, 12_000), 12_000);
+	assertEquals(longerWait(8_000, 1_000), 8_000);
+});
+
+Deno.test('damaged lock keeps a wait that survives a restart', () => {
+	assertEquals(cleanDamagedWait(null).waitRemain, 0);
+	assertEquals(cleanDamagedWait({ fails: 5, waitRemain: 12_000 }).waitRemain, 12_000);
+	const store = mem();
+	store.set(LOCK_WAIT, JSON.stringify({ fails: 5, waitRemain: 9_000 }));
+	assertEquals(cleanDamagedWait(store.get(LOCK_WAIT)).fails, 5);
+});
+
 Deno.test('writeLockChecked fails when the store refuses the write', async () => {
 	const rec = await makeRecord('123456', { kdf: FAST });
 	const store: Store = {
@@ -168,9 +185,11 @@ Deno.test('eraseAll removes the lock key', async () => {
 	const { eraseAll } = await import('./storage.ts');
 	localStorage.setItem(LOCK_KEY, '{"v":1}');
 	localStorage.setItem('miga.lock-on', '1');
+	localStorage.setItem('miga.lock-wait', '{"fails":5,"waitRemain":1000}');
 	sessionStorage.setItem('miga.lock-session', '1');
 	await eraseAll();
 	assertEquals(localStorage.getItem(LOCK_KEY), null);
 	assertEquals(sessionStorage.getItem('miga.lock-session'), null);
 	assertEquals(localStorage.getItem('miga.lock-on'), null);
+	assertEquals(localStorage.getItem('miga.lock-wait'), null);
 });

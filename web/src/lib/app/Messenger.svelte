@@ -455,6 +455,20 @@
 	const isDesktop = platform.target === 'desktop';
 	type SettingsPage = 'profile' | 'address' | 'appearance' | 'language' | 'notifications' | 'data' | 'privacy' | 'lock' | 'devices' | 'key' | 'about' | 'advanced';
 	const appLock = createLockRuntime();
+	let lockHeldPrev = false;
+	let lockOnPrev = false;
+	$effect.pre(() => {
+		const held = appLock.held;
+		const on = appLock.on;
+		if (held && !lockHeldPrev) dismissConfirm();
+		if (on && !lockOnPrev) {
+			for (const c of contacts) platform.notifier.close('chat-' + c.address);
+			if (gc) for (const g of gc.records) platform.notifier.close('chat-' + g.state.id);
+			platform.notifier.close('requests');
+		}
+		lockHeldPrev = held;
+		lockOnPrev = on;
+	});
 	/** Phone layout: the settings list is one screen and each row opens a sub screen. Wide layout: list and page side by side. */
 	let setPage = $state<SettingsPage | ''>('');
 	let narrow = $state(false);
@@ -1296,7 +1310,6 @@
 		});
 		baseTitle = document.title || 'MIGA';
 		const stopLock = appLock.start();
-		let lockWasHeld = appLock.held;
 		const onVisible = () => {
 			visible = pageShown();
 			if (visible) void refreshPermission();
@@ -1306,17 +1319,6 @@
 		};
 		onVisible();
 		document.addEventListener('visibilitychange', onVisible);
-		let lockWasOn = appLock.on;
-		const lockWatch = setInterval(() => {
-			if (appLock.held && !lockWasHeld) dismissConfirm();
-			if (appLock.on && !lockWasOn) {
-				for (const c of contacts) platform.notifier.close('chat-' + c.address);
-				if (gc) for (const g of gc.records) platform.notifier.close('chat-' + g.state.id);
-				platform.notifier.close('requests');
-			}
-			lockWasHeld = appLock.held;
-			lockWasOn = appLock.on;
-		}, 400);
 		window.addEventListener('focus', onWindowFocus);
 		const onReports = (event: StorageEvent) => {
 			if (!event.key || event.key === 'miga.report-pending') {
@@ -1347,7 +1349,6 @@
 			clearInterval(hxTimer);
 			clearTimeout(hxFlashTimer);
 			stopLock();
-			clearInterval(lockWatch);
 		};
 	});
 
@@ -5380,9 +5381,9 @@
 	</div>
 {/snippet}
 
+<input bind:this={fileInput} class="file-input" type="file" multiple accept="image/*,video/mp4,video/webm" tabindex="-1" aria-hidden="true" onchange={(e) => { previewFiles([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ''; }} />
 {#if appLock.held}
 	<LockScreen lock={appLock} onerase={() => eraseThisDevice(true)} />
-	<input bind:this={fileInput} class="file-input" type="file" multiple accept="image/*,video/mp4,video/webm" tabindex="-1" aria-hidden="true" onchange={(e) => { previewFiles([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ''; }} />
 {:else}
 <div class="shell" use:swipeNav={{ rules: navRules, haptic: () => platform.haptic?.(), ondrag: () => (pressEnd(), rowPressEnd()) }} class:desktop={wide} class:sub={view !== 'chat' && !!identity} class:chat-open={active !== null || view !== 'chat'} class:nav-fwd={nav === 'fwd'} class:nav-back={nav === 'back'} class:nav-fade={nav === 'fade'} class:nav-panel={nav === 'panel'}>
 	{#if ready && !identity}

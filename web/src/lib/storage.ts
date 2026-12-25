@@ -580,7 +580,8 @@ export async function eraseAll(): Promise<void> {
 		KEY_STORE,
 		RECENT_EMOJI_KEY,
 		'miga.lock',
-		'miga.lock-on'
+		'miga.lock-on',
+		'miga.lock-wait'
 	]) {
 		localStorage.removeItem(key);
 	}

@@ -5,6 +5,7 @@ import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils';
 
 export const LOCK_KEY = 'miga.lock';
 export const LOCK_MARK = 'miga.lock-on';
+export const LOCK_WAIT = 'miga.lock-wait';
 export const MIN_DIGITS = 6;
 export const MIN_TEXT = 7;
 export const FAILS_BEFORE_WAIT = 5;
@@ -222,6 +223,32 @@ export function shouldLockAfterHide(
 
 export function persistWait(record: LockRecord, remainNow: number): LockRecord {
 	return { ...record, waitRemain: Math.max(0, Math.min(WAIT_CAP_MS, Math.floor(remainNow))) };
+}
+
+/** Keep the longer remaining wait so a stale tab cannot wipe another tab's wait. */
+export function longerWait(a: number, b: number): number {
+	const n = (v: number) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+	return Math.min(WAIT_CAP_MS, Math.max(n(a), n(b)));
+}
+
+export type DamagedWait = { fails: number; waitRemain: number };
+
+export function cleanDamagedWait(raw: unknown): DamagedWait {
+	let value: unknown = raw;
+	if (typeof raw === 'string') {
+		try {
+			value = JSON.parse(raw);
+		} catch {
+			return { fails: 0, waitRemain: 0 };
+		}
+	}
+	const s = (value ?? {}) as Partial<DamagedWait>;
+	const fails = typeof s.fails === 'number' && Number.isInteger(s.fails) && s.fails >= 0 && s.fails <= 10_000 ? s.fails : 0;
+	const waitRemain =
+		typeof s.waitRemain === 'number' && Number.isFinite(s.waitRemain) && s.waitRemain >= 0
+			? Math.min(WAIT_CAP_MS, Math.floor(s.waitRemain))
+			: 0;
+	return { fails, waitRemain };
 }
 
 export type Store = {
