@@ -31,6 +31,7 @@
 		ondelete,
 		onsearch,
 		onprofile,
+		onreport,
 		onclose
 	}: {
 		rec: GroupRecord;
@@ -54,6 +55,8 @@
 		onsearch?: () => void;
 		/** Opens the profile of a member (my own row: my profile in the settings). */
 		onprofile: (address: string) => void;
+		/** Opens the in-app report sheet for a group member (never includes member list). */
+		onreport?: (address: string) => void;
 		onclose: () => void;
 	} = $props();
 
@@ -147,6 +150,9 @@
 					{#if a === st.admin}<span class="badge" title={t('g_admin')} aria-label={t('g_admin')} role="img"><Icon name="crown" size={15} /></span>{/if}
 					{#if !rec.accepted.includes(a) && a !== me}<span class="wait" title={t('g_pending')} aria-label={t('g_pending')} role="img">&hellip;</span>{/if}
 					<span class="acts">
+						{#if onreport && a !== me}
+							<button type="button" class="ic danger" title={t('report')} aria-label={t('report')} disabled={busy} data-act="report" onclick={() => onreport(a)}><Icon name="alert" size={19} /></button>
+						{/if}
 						{#each memberActions(rec, me, a) as action (action)}
 							<button type="button" class="ic" class:danger={action !== 'admin'} title={t(TITLE[action])} aria-label={t(TITLE[action])} disabled={busy} data-act={action} onclick={() => act(action, a)}><Icon name={ICON[action]} size={19} /></button>
 						{/each}

@@ -146,6 +146,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { pwa, promptInstall, setUnreadBadge } from '../pwa.svelte';
 	import BackgroundSetting from './BackgroundSetting.svelte';
 	import NotifyCheck from './NotifyCheck.svelte';
+	import ReportSheet from './ReportSheet.svelte';
 	import { closeTopLayer, layers, onShortcutKey, shortcutsOn, type ShortcutActions } from './shortcuts.svelte';
 	import { getTheme, isLight, panelColor, shownPalette, toggleTheme } from '../theme.svelte';
 	import Appearance from './Appearance.svelte';
@@ -228,8 +229,17 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let chats = $state<Chats>({});
 	let profile = $state<Profile>({ name: '', share: true });
 	let devices = $state<Device[]>([]);
-	/** Abuse contact of the operator; same address as in the Privacy Policy and Terms. */
-	const ABUSE_MAIL = 'support@vniverse77.com';
+	import {
+		ABUSE_MAIL,
+		ReportStore,
+		buildMailtoUrl,
+		configuredSupportAddress,
+		mediaKindOf,
+		sealReportMessage,
+		type ReportCandidate,
+		type ReportDestination,
+		type ReportEntryKind
+	} from '../report';
 	/** First-run acceptance of the Terms (Google Play User Generated Content policy). */
 	let agreed = $state(false);
 	let blocked = $state<string[]>([]);
@@ -290,6 +300,91 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let unread = $state<Unread>({});
 	/** Muted chats still count unread messages but never notify. Synced to linked devices. */
 	let muted = $state<string[]>([]);
+	let reportCtx = $state<{
+		target: string;
+		kind: ReportEntryKind;
+		chatId?: string;
+		groupId?: string;
+		messageId?: string;
+	} | null>(null);
+	const reportStore = new ReportStore();
+	const reportRetryAt = new Map<string, number>();
+	let pendingReports = $state(reportStore.pending.map((p) => p.id));
+	let sentReportIds = $state<string[]>([]);
+	const supportAddress = configuredSupportAddress();
+
+	function syncPendingReports(): void {
+		pendingReports = reportStore.pending.map((p) => p.id);
+	}
+
+	function pumpReports(force = false): void {
+		if (!relay?.isReady || reportStore.pending.length === 0) return;
+		const now = Date.now();
+		for (const item of reportStore.pending) {
+			if (!force && (reportRetryAt.get(item.id) ?? 0) > now) continue;
+			if (relay.pacer.free(now) < 1) break;
+			if (relay.send(item.to, item.id, item.body)) {
+				reportRetryAt.set(item.id, now + 5000);
+			}
+		}
+	}
+
+	function cancelPendingReport(id: string): void {
+		reportRetryAt.delete(id);
+		const removed = reportStore.cancel(id);
+		syncPendingReports();
+		if (removed && relay?.isReady) relay.unsend(removed.to, removed.id);
+	}
+
+	const reportDestination: ReportDestination = supportAddress
+		? {
+				kind: 'miga',
+				address: supportAddress,
+				async submit({ target, reason, payload }) {
+					if (!identity) return { ok: false, error: 'offline_key' };
+					const check = reportStore.checkLimit(target, reason);
+					if (check !== 'ok') return { ok: false, error: check };
+					const id = 'rep-' + randomId();
+					const pow = await solvePow(identity.address, supportAddress, powDay());
+					const body = sealReportMessage(identity, supportAddress, id, payload, pow);
+					const queued = reportStore.enqueue({
+						id,
+						to: supportAddress,
+						target,
+						reason,
+						body,
+						createdAt: Date.now()
+					});
+					if (queued !== 'ok') return { ok: false, error: queued };
+					syncPendingReports();
+					pumpReports();
+					return { ok: true, id };
+				},
+				cancel: cancelPendingReport
+			}
+		: {
+				kind: 'mail',
+				email: ABUSE_MAIL,
+				open: (subject, payload) => {
+					platform.openExternal(buildMailtoUrl(ABUSE_MAIL, subject, payload));
+				}
+			};
+
+	const reportCandidates = $derived.by<ReportCandidate[]>(() => {
+		const r = reportCtx;
+		if (!r) return [];
+		if (r.groupId) {
+			const list = activeGroup?.state.id === r.groupId ? gTimeline : [];
+			return list
+				.filter((m) => !m.sys && !m.mine && m.from === r.target)
+				.map((m) => ({ id: m.id, ts: m.ts, text: m.text, edited: m.edited, media: mediaKindOf(m.att) }));
+		}
+		const peer = r.chatId ?? r.target;
+		return (chats[peer] ?? [])
+			.filter((m) => !m.mine)
+			.map((m) => ({ id: m.id, ts: m.ts, text: m.text, edited: m.edited, media: mediaKindOf(m.att) }));
+	});
+
 	let notifyMode = $state<NotifyMode>('name');
 	let notifyPerm = $state<NotifyPermission>('unsupported');
 	let notifySnap = $state<NotifyCheckSnapshot | null>(null);
@@ -1258,7 +1353,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				gc?.reconnected();
 				retryTrack.clear();
 				held.clear();
+				reportRetryAt.clear();
 				pumpRetries();
+				pumpReports(true);
 				flushAcks();
 				checkSeen();
 			},
@@ -1455,6 +1552,16 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				return job;
 			},
 			onSent: (id) => {
+				if (reportStore.owns(id)) {
+					reportRetryAt.delete(id);
+					const done = reportStore.markSent(id);
+					syncPendingReports();
+					if (done) {
+						sentReportIds = [...sentReportIds.slice(-19), done.id];
+						if (!reportCtx) notice = t('rep_sent');
+					}
+					return;
+				}
 				if (gc?.engine.owns(id)) return void gc.sent(id);
 				retryTrack.delete(id);
 				const found = setMessageState(id, 'sent');
@@ -2985,6 +3092,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			controls.flush();
 			if (ackQueue.size) flushAcks();
 			if (seenWaiting) checkSeen();
+			if (reportStore.pending.length) pumpReports();
 			const half = relay.pacer.free(Date.now()) / 2;
 			groupsRoundUp = !groupsRoundUp;
 			keepForChats = groupsRoundUp ? Math.floor(half) : Math.ceil(half);
@@ -4497,31 +4605,32 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		syncAll({ k: 'state', blocked: $state.snapshot(blocked) });
 	}
 
-	/** Report: nothing is sent by MIGA. Opens the e-mail app with a prefilled message to the operator; message text is never attached. */
-	async function reportAddress(address: string): Promise<void> {
+	/** Opens the in-app report sheet (0.10.22) from a message, contact, group member or request. */
+	function openReport(opts: {
+		target: string;
+		kind: ReportEntryKind;
+		chatId?: string;
+		groupId?: string;
+		messageId?: string;
+	}): void {
 		menuOpen = false;
 		ctx = null;
+		msgMenu = null;
 		gMenu = null;
-		const contact = contacts.find((c) => c.address === address);
-		const name = contact?.name ?? gName(address);
-		const wasBlocked = blocked.includes(address);
-		const body = t('report_body', { name, mail: ABUSE_MAIL });
-		const copy = { label: t('report_copy'), text: ABUSE_MAIL, done: t('dl_copied') };
-		const choice = wasBlocked
-			? (await ask({ title: t('report_title'), body, confirm: t('report_mail'), copy })) ? 'confirm' : 'cancel'
-			: await askChoice({ title: t('report_title'), body, confirm: t('report_mail'), alt: t('report_block_mail'), copy });
-		if (choice === 'cancel') return;
-		if (choice === 'alt' && !blocked.includes(address)) {
+		infoFor = null;
+		gSettingsOpen = false;
+		reportCtx = opts;
+	}
+
+	async function blockReportedAddress(address: string): Promise<void> {
+		if (!blocked.includes(address)) {
 			// Keep the newest entries: the address just blocked must not be the one dropped when the list is full.
 			blocked = [...blocked, address].slice(-MAX_BLOCKED);
 			saveBlocked($state.snapshot(blocked));
 			syncAll({ k: 'state', blocked: $state.snapshot(blocked) });
 			denyRequest(address);
-			// Their pending group invites go too, as with "Block" on an invite.
 			for (const g of [...gInvites]) if (g.state.admin === address) await declineGroup(g.state.id);
 		}
-		const text = `Report about a MIGA address.\n\nReported address: ${address}\nDate: ${new Date().toISOString().slice(0, 10)}\nWhat happened (please write here; paste a message only if you choose to):\n\n`;
-		platform.openExternal(`mailto:${ABUSE_MAIL}?subject=${encodeURIComponent('MIGA report')}&body=${encodeURIComponent(text)}`);
 	}
 
 	/** Plain site links: a packaged app hands them to the system browser, its own web view never leaves the app. */
@@ -5078,6 +5187,15 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	<BackupReminder {auto} missing={needsBackup} onprotect={() => (protectSkipped = false)} onrestore={() => (restoreOpen = true)} />
 {/snippet}
 
+{#snippet reportPendingBanner()}
+	{#if pendingReports.length > 0 && identity}
+		<div class="notify-banner" role="status" data-report-pending-bar>
+			<p>{t('rep_pending_bar')}</p>
+			<button type="button" class="quiet" data-report-pending-cancel onclick={() => cancelPendingReport(pendingReports[0])}>{t('rep_cancel_btn')}</button>
+		</div>
+	{/if}
+{/snippet}
+
 {#snippet notifyBanner()}
 	{#if notifyHint !== 'none' && identity}
 		<div class="notify-banner" role="region" aria-label={t('notif_title')} data-notify-hint={notifyHint}>
@@ -5216,7 +5334,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 			{@render searchResults()}
 			<div class="list-scroll" class:hidden={gResults !== null} onscroll={onListScroll}>
-				{@render backupBanner()}{@render hxBanner()}{@render notifyBanner()}
+				{@render backupBanner()}{@render hxBanner()}{@render reportPendingBanner()}{@render notifyBanner()}
 				{#if notice && view === 'chat'}
 					<p class="notice" role="status">{notice}</p>
 				{/if}
@@ -5550,7 +5668,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 								<button type="button" class="ibtn req-accept" title={t('req_accept')} aria-label={t('req_accept')} onclick={() => acceptGroup(g.state.id)}><Icon name="check" size={22} /></button>
 								<button type="button" class="ibtn req-delete" title={t('req_delete')} aria-label={t('req_delete')} onclick={() => declineGroup(g.state.id)}><Icon name="trash" size={22} /></button>
 								<button type="button" class="ibtn req-block" title={t('block')} aria-label={t('block')} onclick={() => blockGroupInvite(g.state.id)}><Icon name="block" size={22} /></button>
-								<button type="button" class="ibtn req-block" title={t('report')} aria-label={t('report')} onclick={() => reportAddress(g.state.admin)}><Icon name="alert" size={22} /></button>
+								<button type="button" class="ibtn req-block" title={t('report')} aria-label={t('report')} data-req-report onclick={() => openReport({ target: g.state.admin, kind: 'request' })}><Icon name="alert" size={22} /></button>
 							</div>
 						</section>
 					{/each}
@@ -5585,7 +5703,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 								<button type="button" class="ibtn req-accept" title={t('req_accept')} aria-label={t('req_accept')} onclick={() => acceptRequest(r.address)}><Icon name="check" size={22} /></button>
 								<button type="button" class="ibtn req-delete" title={t('req_delete')} aria-label={t('req_delete')} onclick={() => denyRequest(r.address)}><Icon name="trash" size={22} /></button>
 								<button type="button" class="ibtn req-block" title={t('block')} aria-label={t('block')} onclick={() => blockRequest(r.address)}><Icon name="block" size={22} /></button>
-								<button type="button" class="ibtn req-block" title={t('report')} aria-label={t('report')} onclick={() => reportAddress(r.address)}><Icon name="alert" size={22} /></button>
+								<button type="button" class="ibtn req-block" title={t('report')} aria-label={t('report')} data-req-report onclick={() => openReport({ target: r.address, kind: 'request', chatId: r.address })}><Icon name="alert" size={22} /></button>
 							</div>
 						</section>
 					{/each}
@@ -5891,7 +6009,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 								>
 									<Icon name="block" size={16} />{t(blocked.includes(activeContact.address) ? 'unblock' : 'block')}
 								</button>
-								<button type="button" role="menuitem" class="danger" onclick={() => reportAddress(activeContact.address)}>
+								<button type="button" role="menuitem" class="danger" data-contact-report onclick={() => openReport({ target: activeContact.address, kind: 'contact', chatId: activeContact.address })}>
 									<Icon name="alert" size={16} />{t('report')}
 								</button>
 							</div>
@@ -6106,7 +6224,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		<button type="button" role="menuitem" onclick={() => ctx && toggleBlock(ctx.address)}>
 			<Icon name="block" size={16} />{t(ctx && blocked.includes(ctx.address) ? 'unblock' : 'block')}
 		</button>
-		<button type="button" role="menuitem" class="danger" onclick={() => ctx && reportAddress(ctx.address)}>
+		<button type="button" role="menuitem" class="danger" data-ctx-report onclick={() => ctx && openReport({ target: ctx.address, kind: 'contact', chatId: ctx.address })}>
 			<Icon name="alert" size={16} />{t('report')}
 		</button>
 	{/if}
@@ -6136,6 +6254,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			{ icon: pinnedNow(target) ? 'pin-off' : 'pin', label: t(pinnedNow(target) ? 'unpin_msg' : 'pin_msg'), run: () => toggleMessagePin(target) },
 			...(target.text ? [{ icon: 'copy' as const, label: t('msg_copy'), run: () => void copyMessage(target) }] : []),
 			...(target.mine && target.state === 'sent' && !isVoice(target.att) ? [{ icon: 'edit' as const, label: t('edit_msg'), run: () => startEdit(target) }] : []),
+			...(!target.mine && activeContact ? [{ icon: 'alert' as const, label: t('report'), danger: true, run: () => openReport({ target: activeContact.address, kind: 'message', chatId: activeContact.address, messageId: target.id }) }] : []),
 			{ icon: 'trash', label: t('delete_msg_me'), danger: true, run: () => void deleteForMe(target) },
 			...(target.mine ? [{ icon: 'trash' as const, label: t('delete_msg_all'), danger: true, run: () => void deleteForEveryone(target) }] : [])
 		]}
@@ -6167,6 +6286,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				<Icon name="edit" size={16} />{t('edit_msg')}
 			</button>
 		{/if}
+		{#if !target.mine && activeContact}
+			<button type="button" role="menuitem" class="danger" data-msg-report onclick={() => openReport({ target: activeContact.address, kind: 'message', chatId: activeContact.address, messageId: target.id })}>
+				<Icon name="alert" size={16} />{t('report')}
+			</button>
+		{/if}
 		<button type="button" role="menuitem" class="danger" onclick={() => deleteForMe(target)}>
 			<Icon name="trash" size={16} />{t('delete_msg_me')}
 		</button>
@@ -6188,7 +6312,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			{ icon: pinnedNow(target) ? 'pin-off' : 'pin', label: t(pinnedNow(target) ? 'unpin_msg' : 'pin_msg'), run: () => toggleMessagePin(target) },
 			...(target.text ? [{ icon: 'copy' as const, label: t('msg_copy'), run: () => void copyGroupMessage(target) }] : []),
 			...(target.mine && !isVoice(target.att) && activeGroup && canWrite(activeGroup) ? [{ icon: 'edit' as const, label: t('edit_msg'), run: () => startGroupEdit(target) }] : []),
-			...(!target.mine ? [{ icon: 'alert' as const, label: t('report'), danger: true, run: () => void reportAddress(target.from) }] : []),
+			...(!target.mine && activeGroup ? [{ icon: 'alert' as const, label: t('report'), danger: true, run: () => openReport({ target: target.from, kind: 'message', groupId: activeGroup.state.id, messageId: target.id }) }] : []),
 			{ icon: 'trash', label: t('delete_msg_me'), danger: true, run: () => void groupDeleteMe(target) },
 			...(target.mine ? [{ icon: 'trash' as const, label: t('delete_msg_all'), danger: true, run: () => void groupDeleteAll(target) }] : [])
 		]}
@@ -6202,7 +6326,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		</button>
 		{#if target.text}<button type="button" role="menuitem" onclick={() => void copyGroupMessage(target)}><Icon name="copy" size={16} />{t('msg_copy')}</button>{/if}
 		{#if target.mine && !isVoice(target.att) && activeGroup && canWrite(activeGroup)}<button type="button" role="menuitem" onclick={() => startGroupEdit(target)}><Icon name="edit" size={16} />{t('edit_msg')}</button>{/if}
-		{#if !target.mine}<button type="button" role="menuitem" class="danger" onclick={() => void reportAddress(target.from)}><Icon name="alert" size={16} />{t('report')}</button>{/if}
+		{#if !target.mine && activeGroup}<button type="button" role="menuitem" class="danger" data-msg-report onclick={() => openReport({ target: target.from, kind: 'message', groupId: activeGroup.state.id, messageId: target.id })}><Icon name="alert" size={16} />{t('report')}</button>{/if}
 		<button type="button" role="menuitem" class="danger" onclick={() => void groupDeleteMe(target)}><Icon name="trash" size={16} />{t('delete_msg_me')}</button>
 		{#if target.mine}<button type="button" role="menuitem" class="danger" onclick={() => void groupDeleteAll(target)}><Icon name="trash" size={16} />{t('delete_msg_all')}</button>{/if}
 	</div>
@@ -6261,6 +6385,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		ondelete={groupDelete}
 		onsearch={() => ((gSettingsOpen = false), openSearch())}
 		onprofile={openProfile}
+		onreport={(a) => openReport({ target: a, kind: 'group_member', groupId: gid })}
 		onclose={() => (gSettingsOpen = false)}
 	/>
 {/if}
@@ -6289,9 +6414,36 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		onverify={() => fromProfile(address, openVerify)}
 		onphoto={() => toggleHidePhoto(address)}
 		onblock={() => (target === 'request' ? blockRequest(address) : toggleBlock(address))}
-		onreport={() => reportAddress(address)}
+		onreport={() =>
+			openReport({
+				target: address,
+				kind: target === 'request' ? 'request' : activeGroup && activeGroup.state.members.includes(address) ? 'group_member' : 'contact',
+				chatId: activeGroup && activeGroup.state.members.includes(address) ? undefined : address,
+				groupId: activeGroup && activeGroup.state.members.includes(address) ? activeGroup.state.id : undefined
+			})}
 		ondeletechat={() => fromProfile(address, deleteConversation, false)}
 		ondelete={() => fromProfile(address, deleteContact, false)}
+	/>
+{/if}
+
+{#if reportCtx && identity}
+	{@const r = reportCtx}
+	{@const who = contacts.find((c) => c.address === r.target)}
+	<ReportSheet
+		target={r.target}
+		targetName={who?.name ?? gName(r.target)}
+		kind={r.kind}
+		inGroup={!!r.groupId}
+		candidates={reportCandidates}
+		focusMessageId={r.messageId}
+		blocked={blocked.includes(r.target)}
+		destination={reportDestination}
+		checkLimit={(addr, reason) => reportStore.checkLimit(addr, reason)}
+		pendingIds={pendingReports}
+		sentIds={sentReportIds}
+		onblock={() => blockReportedAddress(r.target)}
+		oncopy={copyText}
+		onclose={() => (reportCtx = null)}
 	/>
 {/if}
 

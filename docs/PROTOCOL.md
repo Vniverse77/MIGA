@@ -803,6 +803,25 @@ is the number: when this account's key is replaced (restore from a backup) a sto
 no longer matches. The app then removes it, sets `keyChanged`, and shows a warning in that chat
 until it is dismissed or the contact is verified again.
 
+## In-app reporting (0.10.22)
+
+A person can report from a message menu, a contact menu, a group member row, or a request from an
+unknown sender. Nothing from the chat is attached unless explicitly checked (default off, up to 10
+messages, text only; media is never attached and appears as `[photo, not included]` etc.; groups
+never include member lists). The review screen displays the exact payload verbatim before sending.
+
+Delivery goes through one destination interface with two modes controlled by the build setting
+`MIGA_SUPPORT_ADDRESS` (empty by default):
+
+- **Configured support address:** sealed with standard `encrypt()` + first-contact proof of work
+  (`pow`) and no profile name, sent over the normal relay with no relay changes, readable as an
+  ordinary message in v0.10.10 as well. Delivery is confirmed only on the relay's `sent` frame;
+  offline reports keep only their encrypted body in `localStorage` (`miga.report-pending`) until
+  delivered or cancelled, and only rate-limit state (`miga.report-state`: at most 5 reports per
+  day per device, one open report per person and reason) stays afterwards.
+- **Empty support address (default):** the review screen opens `mailto:support@vniverse77.com`
+  with the same prepared text and offers copy.
+
 ## What the relay can see
 
 Sender address, recipient address, time, approximate size, and the IP addresses of both

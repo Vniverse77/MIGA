@@ -12,6 +12,10 @@ One code base, three targets. Each build contains only its own platform code
 `npm run <task>` works in place of `deno task <task>`. Every build writes `version.json`
 (`target`, `version`, `commit`, `built`); the same data is shown next to the name in the app.
 
+Optional build setting for in-app reporting: set `MIGA_SUPPORT_ADDRESS=<64-hex MIGA address>`
+when building `web/` to send reports as encrypted MIGA messages to that support account instead
+of opening `mailto:support@vniverse77.com`. Leave it unset (default) to keep the e-mail fallback.
+
 ## Release checklist
 1. Bump the version in `web/package.json`, `desktop/package.json`, `desktop/src-tauri/Cargo.toml`,
    `desktop/src-tauri/tauri.conf.json`, `packaging/aur/PKGBUILD` and the `.deb` name in the Flatpak manifest.
