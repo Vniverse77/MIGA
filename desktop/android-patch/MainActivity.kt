@@ -124,13 +124,14 @@ class MainActivity : TauriActivity() {
       if (f != null && ok && uri != null) writingSaveFiles.add(f)
       f
     }
-    if (!ok || uri == null || (bytes == null && file == null)) {
+    if (!ok || uri == null) {
       try { file?.delete() } catch (_: Exception) {}
       web?.evaluateJavascript("window.__migaSaved && window.__migaSaved('cancelled')", null)
       return
     }
     Thread {
       val answer = try {
+        if (bytes == null && file == null) throw java.io.IOException("no pending data")
         contentResolver.openOutputStream(uri, "wt")?.use { out ->
           if (file != null) {
             java.io.FileInputStream(file).use { input ->

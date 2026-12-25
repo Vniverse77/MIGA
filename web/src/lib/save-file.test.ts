@@ -151,3 +151,26 @@ Deno.test('Item 1: stale miga-save-*.tmp files are swept in onCreate off main th
 		'local eraseThisDevice path must clear native save cache'
 	);
 });
+
+Deno.test('Item 2: finishDocumentSave deletes empty document and answers error when activity recreated', async () => {
+	const kt = await Deno.readTextFile(new URL('../../../desktop/android-patch/MainActivity.kt', import.meta.url));
+	const fnMatch = kt.match(/private fun finishDocumentSave\([\s\S]*?\n  \}/);
+	assertEquals(Boolean(fnMatch), true, 'MainActivity.kt must define finishDocumentSave');
+	const fn = fnMatch![0];
+	// Must NOT lump (bytes == null && file == null) into the cancelled branch
+	assertEquals(
+		fn.includes('!ok || uri == null || (bytes == null && file == null)'),
+		false,
+		'finishDocumentSave must not answer cancelled when uri is set and result is OK without pending data'
+	);
+	assertEquals(
+		fn.includes('if (!ok || uri == null)'),
+		true,
+		'Only a real cancel (!ok || uri == null) may answer cancelled'
+	);
+	assertEquals(
+		fn.includes('bytes == null && file == null') && fn.includes('dropIfEmpty(uri)'),
+		true,
+		'Missing pending data on RESULT_OK must drop the empty document and answer error'
+	);
+});
