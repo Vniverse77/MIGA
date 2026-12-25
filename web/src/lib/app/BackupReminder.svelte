@@ -34,7 +34,12 @@
 	}
 </script>
 
-{#if kind === 'chats'}
+{#if s.stale}
+	<div class="rem" role="alert">
+		<div class="txt">{t('ab_reload')}</div>
+		<button type="button" class="primary" onclick={() => location.reload()}>{t('update_reload')}</button>
+	</div>
+{:else if kind === 'chats'}
 	<div class="rem chats" role="alert">
 		<Icon name="alert" size={20} />
 		<div class="txt">

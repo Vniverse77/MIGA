@@ -81,7 +81,9 @@
 	<div class="state" class:bad={s.missing || !!s.error} role={s.missing || s.error ? 'alert' : undefined}>
 		<Icon name={s.missing || s.error ? 'alert' : 'shield'} size={18} />
 		<span>
-			{#if s.missing}
+			{#if s.stale}
+				{t('ab_reload')}
+			{:else if s.missing}
 				<strong>{t('ab_missing')}</strong>
 				{t('ab_missing_safe')}
 			{:else if s.error}

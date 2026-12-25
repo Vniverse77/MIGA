@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 (globalThis as Record<string, unknown>).__MIGA_TARGET__ = 'web';
 const ls = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: (k: string) => ls.get(k) ?? null, setItem: (k: string, v: string) => void ls.set(k, v), removeItem: (k: string) => void ls.delete(k) } });
-const { AutoBackup, DAILY_MS, RETRY_MS } = await import('./autobackup.ts');
+const { AutoBackup, DAILY_MS, RETRY_MS, buildFile } = await import('./autobackup.ts');
 const { decodeBackup } = await import('./backup-data.ts');
 const { BackupWriteError } = await import('./platform/types.ts');
 const { identityFromSecret, hexToBytes } = await import('./crypto.ts');
@@ -476,6 +476,7 @@ Deno.test('an older page cannot replace a newer file, change its settings or rep
 	old.flush();
 	assert.equal(await old.run(true), false);
 	assert.equal(old.status().missing, false);
+	assert.equal(old.status().stale, true);
 	assert.equal(loadAutoBackup()?.hold, undefined);
 	assert.equal(loadAutoBackup()?.chats, true);
 	assert.deepEqual(loadAutoBackup()?.counts, { contacts: 6, groups: 0, messages: 120 });
@@ -492,4 +493,32 @@ Deno.test('a stale page cannot clear a hold or repair over a different file', as
 	assert.equal(await old.run(false), false);
 	assert.equal(loadAutoBackup()?.hold, true);
 	assert.deepEqual(d.file(), before);
+});
+
+Deno.test('disable from a stale page releases the latest target before a different account is restored', async () => {
+	const d = await working();
+	const stale = d.auto;
+	const fresh = d.boot();
+	assert.equal(await fresh.changePlace(), true);
+	const before = d.file();
+	await stale.disable();
+	assert.equal(loadAutoBackup() === null, true);
+	assert.equal(d.forgotten.at(-1), d.pickRef);
+	assert.equal(await fresh.run(true), false);
+	assert.deepEqual(d.file(), before);
+});
+
+Deno.test('a valid file belonging to another account is never repaired or overwritten', async () => {
+	const d = await working();
+	const other = identityFromSecret(crypto.getRandomValues(new Uint8Array(32)));
+	const ref = d.auto.config!.ref;
+	const foreign = await buildFile(other, snap(), d.auto.config!);
+	d.files.set(ref, foreign);
+	const before = d.writes;
+	d.boot();
+	await d.advance(60_000);
+	assert.equal(d.writes, before);
+	assert.equal(await d.auto.run(true), false);
+	assert.equal(d.auto.status().missing, false);
+	assert.ok(d.files.get(ref)!.every((b, i) => b === foreign[i]) && d.files.get(ref)!.length === foreign.length);
 });

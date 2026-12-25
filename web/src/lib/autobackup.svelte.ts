@@ -34,11 +34,14 @@ export function createAutoBackup(identity: () => Identity | null, snapshot: () =
 			else engine.flush();
 		};
 		const leaving = (): void => engine.flush();
+		const updated = (e: StorageEvent) => { if (e.key === 'miga.autobackup' || !e.key) status = engine.status(); };
+		addEventListener('storage', updated);
 		document.addEventListener('visibilitychange', visible);
 		addEventListener('pagehide', leaving);
 		return () => {
 			off();
 			offRemoved();
+			removeEventListener('storage', updated);
 			document.removeEventListener('visibilitychange', visible);
 			removeEventListener('pagehide', leaving);
 			engine.stop();

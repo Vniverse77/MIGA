@@ -10,7 +10,7 @@
 // Never goes into the file: ratchet or session state (there is none today; if message encryption ever gets some, it must be
 // left out here, because a backup restored on another device would then reuse keys). Keys are never logged.
 import { randomBytes } from '@noble/hashes/utils';
-import { DEFAULT_KDF, KIND_FILE, SALT, deriveKey, openWithKey, sealWithKey, type Kdf } from './backup';
+import { DEFAULT_KDF, KIND_FILE, SALT, deriveKey, openWithKey, parseHeader, sealWithKey, type Kdf } from './backup';
 import { backupFileName, buildBackup, cleanBackup, decodeBackup, type BackupContent, type Snapshot } from './backup-data';
 import { backupGroups } from './group-backup';
 import { bytesToHex, hexToBytes, type Identity } from './crypto';
@@ -49,6 +49,7 @@ export type AutoStatus = {
 	due: boolean;
 	/** Chats are gone from this device or could not be loaded: the file is not touched until the person decides. */
 	missing: boolean;
+	stale?: boolean;
 };
 
 export type Timers = {
@@ -100,6 +101,8 @@ const less = (a: Counts, b: Counts): Counts => ({
 });
 const none = (): Counts => ({ contacts: 0, groups: 0, messages: 0 });
 
+class OtherAccount extends Error {}
+
 /** Reads a file back with the stored key and checks that it holds this account. Throws when it does not. */
 export async function verifyFile(bytes: Uint8Array, identity: Identity, config: Pick<AutoBackupConfig, 'key'>): Promise<BackupContent> {
 	const key = hexToBytes(config.key);
@@ -107,7 +110,7 @@ export async function verifyFile(bytes: Uint8Array, identity: Identity, config: 
 		const { kind, payload } = await openWithKey(bytes, key);
 		if (kind !== KIND_FILE) throw new Error('kind');
 		const content = cleanBackup(JSON.parse(new TextDecoder().decode(payload)));
-		if (content.secret !== toHex(identity.secret)) throw new Error('other account');
+		if (content.secret !== toHex(identity.secret)) throw new OtherAccount();
 		return content;
 	} finally {
 		key.fill(0);
@@ -187,7 +190,8 @@ export class AutoBackup {
 			error: c?.error,
 			// Only the daily rule asks for a tap: a banner after every change would just be noise.
 			due: !!c && !silent && this.overdue(),
-			missing: this.held
+			missing: this.held,
+			stale: !this.current()
 		};
 	}
 
@@ -223,16 +227,34 @@ export class AutoBackup {
 		this.update({ counts: countContent(content) });
 	}
 
+	// A valid backup from another account, or a replacement with a different salt, is not a
+	// damaged copy of our file. Detach it even if a manual write races the check at startup.
+	private async inspect(bytes: Uint8Array, identity: Identity, c: AutoBackupConfig): Promise<BackupContent> {
+		try {
+			if (toHex(parseHeader(bytes).salt) !== c.salt) throw new OtherAccount();
+			return await verifyFile(bytes, identity, c);
+		} catch (e) {
+			if (e instanceof OtherAccount && this.current() && this.cfg === c) await this.detach();
+			throw e;
+		}
+	}
+
 	/** True when `data` may replace the file. False: more is missing than was deleted, and the file is left alone from now on. */
-	private async guard(data: Snapshot, identity: Identity): Promise<boolean> {
+	private async guard(data: Snapshot, identity: Identity, inspect = true): Promise<boolean> {
 		if (!this.current() || this.held) return false;
 		const c = this.cfg;
 		if (this.deps.store?.state() === 'failed') return false;
 		if (!c) return true;
-		if (!c.counts && c.lastOk) {
+		if (inspect && c.lastOk && c.mode !== 'download') {
 			const bytes = await this.deps.target.read(c.ref).catch(() => null);
-			const content = bytes && (await verifyFile(bytes, identity, c).catch(() => null));
-			if (content) this.baseline(content, data);
+			if (bytes) {
+				try {
+					this.baseline(await this.inspect(bytes, identity, c), data);
+				} catch (e) {
+					if (e instanceof OtherAccount) return false;
+					// An unreadable older file has no usable baseline. Known counts still apply.
+				}
+			}
 		}
 		const have = countContent(buildBackup(identity, data, { extras: true, history: c.chats }));
 		const short = (): boolean => {
@@ -246,7 +268,7 @@ export class AutoBackup {
 			await this.deps.settled?.();
 			this.gone = less(this.gone, deficit);
 		}
-		if (!this.current() || this.held) return false;
+		if (!this.current() || !this.cfg || this.held) return false;
 		if (!short()) return true;
 		this.update({ hold: true, dirty: true });
 		this.emit();
@@ -390,6 +412,7 @@ export class AutoBackup {
 			const counts = less(await this.check(bytes, identity, next, password), this.gone);
 			// Set up while the database cannot be opened: the new file belongs to that state.
 			if (this.cfg?.solo || this.deps.store?.state() === 'failed') next.solo = true;
+			if (!this.current()) return false;
 			this.cfg = { ...next, revision: toHex(randomBytes(16)), counts, lastOk: this.now(), lastSize: bytes.length, dirty: this.dirty ? true : undefined };
 			this.deps.save(this.cfg);
 			this.retryAt = 0;
@@ -438,13 +461,20 @@ export class AutoBackup {
 
 	/** Turns it off and forgets the key. The file stays where it is. */
 	async disable(): Promise<void> {
-		if (!this.current()) return;
-		const c = this.cfg;
+		this.stop();
+		await this.running?.catch(() => {});
+		const off = () => this.detach();
+		if (typeof window !== 'undefined' && navigator.locks) await navigator.locks.request('miga.autobackup', off);
+		else await off();
+		await this.deps.store?.adopt();
+	}
+
+	private async detach(): Promise<void> {
+		const c = this.deps.load();
 		this.stop();
 		this.cfg = null;
 		this.deps.save(null);
 		if (c) await this.deps.target.forget(c.ref).catch(() => {});
-		await this.deps.store?.adopt();
 		this.emit();
 	}
 
@@ -499,8 +529,8 @@ export class AutoBackup {
 		const identity = this.deps.identity();
 		if (!this.current() || this.held) return false;
 		if (!c || !identity || !c.lastOk) return true;
-		if (c.counts && !(await this.guard(await this.deps.snapshot(), identity))) return false;
-		if (c.mode === 'download') return true;
+		const countsOk = async () => !c.counts || this.guard(await this.deps.snapshot(), identity, false);
+		if (c.mode === 'download') return countsOk();
 		if (this.running) return false;
 		const seq = this.writeSeq;
 		const state = await this.deps.target.check(c.ref).catch(() => 'ok' as const);
@@ -508,30 +538,29 @@ export class AutoBackup {
 		if (state !== 'ok') {
 			this.update({ error: state === 'lost' ? 'lost' : 'permission' });
 			this.emit();
-			return true;
+			return countsOk();
 		}
 		const bytes = await this.deps.target.read(c.ref).catch(() => null);
-		if (!bytes) return true;
+		if (!bytes) return countsOk();
 		let content: BackupContent;
 		try {
-			content = await verifyFile(bytes, identity, c);
+			content = await this.inspect(bytes, identity, c);
 			// The file is fine: a stale error (a failure that has since healed, a permission granted elsewhere) goes away.
 			if (this.cfg?.error && seq === this.writeSeq && !this.running) {
 				this.update({ error: undefined });
 				this.emit();
 			}
-		} catch {
-			if (!this.current() || this.running || seq !== this.writeSeq) return false;
+		} catch (e) {
+			if (e instanceof OtherAccount || !this.current() || this.running || seq !== this.writeSeq) return false;
 			this.update({ error: 'io', dirty: true });
 			this.emit();
-			void this.run(false);
-			return true;
+			return this.run(false);
 		}
 		if (!this.current() || this.running || seq !== this.writeSeq) return false;
-		if (this.cfg?.counts) return true;
+		if (this.cfg?.counts) return countsOk();
 		const data = await this.deps.snapshot();
 		this.baseline(content, data);
-		return this.guard(data, identity);
+		return this.guard(data, identity, false);
 	}
 
 	/** The page is being hidden or closed: write what is waiting now, best effort. */
