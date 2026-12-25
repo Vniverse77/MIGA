@@ -500,6 +500,12 @@ Deno.test('Android recents hide lock content before gesture overview, including 
 	const leave = main.split('private fun protectOnLeave')[1]?.split('private fun')[0] ?? main.split('private fun protectOnLeave')[1] ?? '';
 	assert(leave.includes('FLAG_SECURE'));
 	assert(leave.includes('showPrivacyCover'));
+	const resume = main.split('override fun onResume')[1]?.split('override fun')[0] ?? '';
+	assertEquals(resume.includes('hidePrivacyCover'), false);
+	const focusBack = main.split('override fun onWindowFocusChanged')[1]?.split('override fun')[0] ?? '';
+	assertEquals(focusBack.includes('hidePrivacyCover'), false);
+	const decided = main.split('fun setLockScreen')[1]?.split('fun ')[0] ?? '';
+	assert(decided.includes('hidePrivacyCover'));
 });
 
 Deno.test('lock screens keep controls inside a narrow large-text viewport', async () => {
