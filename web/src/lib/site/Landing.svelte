@@ -249,75 +249,85 @@
 
 				<div class="tabs" role="tablist" data-reveal>
 					{#each ['android', 'linux', 'web', 'windows'] as o (o)}
-						<button type="button" role="tab" aria-selected={os === o} class:on={os === o} onclick={() => (os = o as Os)}>
+						<button
+							type="button"
+							role="tab"
+							id="tab-{o}"
+							aria-controls="panel-{o}"
+							aria-selected={os === o}
+							class:on={os === o}
+							onclick={() => (os = o as Os)}
+						>
 							{o === 'android' ? 'Android' : o === 'linux' ? 'Linux' : o === 'web' ? 'Web' : 'Windows'}
 						</button>
 					{/each}
 				</div>
 
-				<div class="panel card" role="tabpanel" data-reveal>
-					{#if os === 'android'}
-						<ol class="steps">
-							{#each androidSteps as [title, body], i (i)}
-								<li>
-									<h3>{title}</h3>
-									<p>{body}</p>
-									{#if i === 2}
-										<div class="cmd"><code>{SHA_APK}</code><CopyButton {lang} text={SHA_APK} /></div>
-									{/if}
-								</li>
-							{/each}
-						</ol>
+				<!-- All four panels stay in the HTML. Inactive ones use hidden so crawlers still read the steps. -->
+				<div class="panel card" role="tabpanel" id="panel-android" aria-labelledby="tab-android" data-reveal hidden={os !== 'android'}>
+					<ol class="steps">
+						{#each androidSteps as [title, body], i (i)}
+							<li>
+								<h3>{title}</h3>
+								<p>{body}</p>
+								{#if i === 2}
+									<div class="cmd"><code>{SHA_APK}</code><CopyButton {lang} text={SHA_APK} /></div>
+								{/if}
+							</li>
+						{/each}
+					</ol>
+					<div class="actions">
+						<a class="btn primary" href={URLS.apk} download>{tt('dl_android_btn')}</a>
+						<a class="btn outline" href="/download/">{tt('lp_inst_files')}</a>
+					</div>
+					<div class="tester" id="tester">
+						<h3>{tt('lp_test_title')}</h3>
+						<p>{tt('lp_test_lead')}</p>
 						<div class="actions">
-							<a class="btn primary" href={URLS.apk} download>{tt('dl_android_btn')}</a>
-							<a class="btn outline" href="/download/">{tt('lp_inst_files')}</a>
+							<a class="btn outline" href={testerMail}>{tt('lp_test_btn')}</a>
+							<a class="btn outline" href={testerGmail} target="_blank" rel="noopener noreferrer">{tt('lp_test_gmail')}</a>
 						</div>
-						<div class="tester" id="tester">
-							<h3>{tt('lp_test_title')}</h3>
-							<p>{tt('lp_test_lead')}</p>
-							<div class="actions">
-								<a class="btn outline" href={testerMail}>{tt('lp_test_btn')}</a>
-								<a class="btn outline" href={testerGmail} target="_blank" rel="noopener noreferrer">{tt('lp_test_gmail')}</a>
-							</div>
-							<div class="cmd"><code>{TESTER_MAIL}</code><CopyButton {lang} text={TESTER_MAIL} /></div>
-							<p class="fine">{tt('lp_test_note')}</p>
-						</div>
-					{:else if os === 'linux'}
-						<p class="intro">{tt('lp_l_intro')}</p>
-						<div class="way">
-							<h3>{tt('lp_l_deb')}</h3>
-							<div class="cmd"><code>{DEB_CMD}</code><CopyButton {lang} text={DEB_CMD} /></div>
-							<a class="txt" href={URLS.deb}>{tt('dp_deb')} →</a>
-						</div>
-						<div class="way">
-							<h3>{tt('lp_l_flatpak')}</h3>
-							<div class="cmd"><code>{FLATPAK_CMD}</code><CopyButton {lang} text={FLATPAK_CMD} /></div>
-							<p class="hint">{tt('lp_l_flatpak_run')}</p>
-							<div class="cmd"><code>{FLATPAK_RUN}</code><CopyButton {lang} text={FLATPAK_RUN} /></div>
-							<a class="txt" href={URLS.flatpak}>{tt('dp_flatpak')} →</a>
-						</div>
-						<div class="way">
-							<h3>{tt('lp_l_aur')}</h3>
-							<div class="cmd"><code>{YAY}</code><CopyButton {lang} text={YAY} /></div>
-							<a class="txt" href={URLS.aur}>{tt('dl_aur_link')} →</a>
-						</div>
-						<div class="way">
-							<h3>{tt('lp_l_verify')}</h3>
-							<div class="cmd"><code>{SHA_LINUX}</code><CopyButton {lang} text={SHA_LINUX} /></div>
-							<a class="txt" href={URLS.sha}>{tt('dp_sha')} →</a>
-						</div>
-						<div class="actions"><a class="btn outline" href="/download/">{tt('lp_inst_files')}</a></div>
-					{:else if os === 'web'}
-						<ol class="steps">
-							{#each webSteps as [title, body], i (i)}
-								<li><h3>{title}</h3><p>{body}</p></li>
-							{/each}
-						</ol>
-						<div class="actions"><a class="btn primary" href="/app/">{tt('dl_web_btn')}</a></div>
-					{:else}
-						<p class="intro">{tt('lp_win_soon')}</p>
-						<div class="actions"><a class="btn primary" href="/app/">{tt('dl_web_btn')}</a></div>
-					{/if}
+						<div class="cmd"><code>{TESTER_MAIL}</code><CopyButton {lang} text={TESTER_MAIL} /></div>
+						<p class="fine">{tt('lp_test_note')}</p>
+					</div>
+				</div>
+				<div class="panel card" role="tabpanel" id="panel-linux" aria-labelledby="tab-linux" data-reveal hidden={os !== 'linux'}>
+					<p class="intro">{tt('lp_l_intro')}</p>
+					<div class="way">
+						<h3>{tt('lp_l_deb')}</h3>
+						<div class="cmd"><code>{DEB_CMD}</code><CopyButton {lang} text={DEB_CMD} /></div>
+						<a class="txt" href={URLS.deb}>{tt('dp_deb')} →</a>
+					</div>
+					<div class="way">
+						<h3>{tt('lp_l_flatpak')}</h3>
+						<div class="cmd"><code>{FLATPAK_CMD}</code><CopyButton {lang} text={FLATPAK_CMD} /></div>
+						<p class="hint">{tt('lp_l_flatpak_run')}</p>
+						<div class="cmd"><code>{FLATPAK_RUN}</code><CopyButton {lang} text={FLATPAK_RUN} /></div>
+						<a class="txt" href={URLS.flatpak}>{tt('dp_flatpak')} →</a>
+					</div>
+					<div class="way">
+						<h3>{tt('lp_l_aur')}</h3>
+						<div class="cmd"><code>{YAY}</code><CopyButton {lang} text={YAY} /></div>
+						<a class="txt" href={URLS.aur}>{tt('dl_aur_link')} →</a>
+					</div>
+					<div class="way">
+						<h3>{tt('lp_l_verify')}</h3>
+						<div class="cmd"><code>{SHA_LINUX}</code><CopyButton {lang} text={SHA_LINUX} /></div>
+						<a class="txt" href={URLS.sha}>{tt('dp_sha')} →</a>
+					</div>
+					<div class="actions"><a class="btn outline" href="/download/">{tt('lp_inst_files')}</a></div>
+				</div>
+				<div class="panel card" role="tabpanel" id="panel-web" aria-labelledby="tab-web" data-reveal hidden={os !== 'web'}>
+					<ol class="steps">
+						{#each webSteps as [title, body], i (i)}
+							<li><h3>{title}</h3><p>{body}</p></li>
+						{/each}
+					</ol>
+					<div class="actions"><a class="btn primary" href="/app/">{tt('dl_web_btn')}</a></div>
+				</div>
+				<div class="panel card" role="tabpanel" id="panel-windows" aria-labelledby="tab-windows" data-reveal hidden={os !== 'windows'}>
+					<p class="intro">{tt('lp_win_soon')}</p>
+					<div class="actions"><a class="btn primary" href="/app/">{tt('dl_web_btn')}</a></div>
 				</div>
 			</div>
 		</section>
@@ -781,6 +791,9 @@
 		grid-row: 1;
 	}
 
+	.panel[hidden] {
+		display: none;
+	}
 	.card,
 	.note {
 		padding: 1.35rem;
