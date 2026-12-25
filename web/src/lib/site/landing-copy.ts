@@ -3,6 +3,7 @@
 // split at the first "|" by the page. Turkmen (tk) is a careful draft: a native speaker should review it.
 
 export const landingEn = {
+	lp_h1: 'MIGA: private messaging without a phone number',
 	lp_chip_1: 'Open source',
 	lp_chip_2: 'No account',
 	lp_chip_3: 'End-to-end encrypted',
@@ -110,6 +111,7 @@ export const landingEn = {
 type LandingDict = Record<keyof typeof landingEn, string>;
 
 export const landingTr: LandingDict = {
+	lp_h1: 'MIGA: numarasız, gizli mesajlaşma uygulaması',
 	lp_chip_1: 'Açık kaynak',
 	lp_chip_2: 'Hesap yok',
 	lp_chip_3: 'Uçtan uca şifreli',
@@ -215,6 +217,7 @@ export const landingTr: LandingDict = {
 };
 
 export const landingTk: LandingDict = {
+	lp_h1: 'MIGA: telefon belgisiz gizlin habarlaşyk',
 	lp_chip_1: 'Açyk çeşme',
 	lp_chip_2: 'Hasap ýok',
 	lp_chip_3: 'Ahyryna çenli şifrlenen',

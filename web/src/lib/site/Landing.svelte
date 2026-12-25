@@ -189,7 +189,7 @@
 					<img class="badge-mascot" src="/santa-v77.webp" alt="Santa V77 seasonal mascot" width="22" height="22" />
 					<span>{tt('badge')}</span>
 				</p>
-				<h1>MIGA</h1>
+				<h1>{tt('lp_h1')}</h1>
 				<p class="sub">Make Internet Great Again</p>
 				<p class="lead">{tt('lead')}</p>
 				<div class="cta">
@@ -632,10 +632,11 @@
 	h1 {
 		margin: 0 0 0.55rem;
 		color: var(--heading);
-		font-size: clamp(3.3rem, 10vw, 5.8rem);
+		font-size: clamp(1.85rem, 4.6vw, 3.1rem);
 		font-weight: 900;
-		letter-spacing: -0.04em;
-		line-height: 0.96;
+		letter-spacing: -0.03em;
+		line-height: 1.08;
+		text-wrap: balance;
 	}
 	.sub {
 		margin: 0 0 1.45rem;
