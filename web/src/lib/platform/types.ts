@@ -246,6 +246,8 @@ export interface Platform {
 	lockBioMark?(): string;
 	/** Android: milliseconds since boot, including sleep. */
 	lockElapsed?(): number | undefined;
+	/** Android: native marker that the lock is on, even if the web record is missing. */
+	lockNativeOn?(): boolean;
 	/** Clears native lock prefs and the biometric key. */
 	clearLockNative?(): void;
 	setLockLang?(): void;

@@ -156,6 +156,7 @@
 		{/if}
 
 		{#if notice}<p class="notice" role="status">{notice}</p>{/if}
+		{#if lock.storeFailed}<p class="notice" role="status">{t('lock_store')}</p>{/if}
 	</form>
 </div>
 

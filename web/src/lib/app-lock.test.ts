@@ -22,6 +22,8 @@ import {
 	waitAfter,
 	writeLock,
 	writeLockChecked,
+	storageStore,
+	writeWaitChecked,
 	LOCK_MARK,
 	LOCK_WAIT,
 	longerWait,
@@ -134,6 +136,45 @@ Deno.test('marker on and record missing is damaged, not silently open', () => {
 	assertEquals(lockHidesContent(viewOf(readLockState(store)), false), true);
 });
 
+Deno.test('a getItem error on lock keys stays damaged, not open', () => {
+	const store: Store = {
+		get: (k) => {
+			if (k.startsWith('miga.lock')) throw new DOMException('denied');
+			return k === 'miga.identity' ? 'kept' : null;
+		},
+		set: () => {},
+		remove: () => {}
+	};
+	assertEquals(readLockState(store), 'damaged');
+	assertEquals(store.get('miga.identity'), 'kept');
+});
+
+Deno.test('missing record with an independent marker is damaged', () => {
+	const store = mem();
+	assertEquals(readLockState(store, '1'), 'damaged');
+	assertEquals(readLockState(store, null), null);
+});
+
+Deno.test('lock storage wrapper does not hide getItem errors', () => {
+	const raw = {
+		getItem: (k: string) => {
+			if (k.startsWith('miga.lock')) throw new DOMException('denied');
+			return 'ok';
+		},
+		setItem: () => {},
+		removeItem: () => {}
+	};
+	const store = storageStore(raw);
+	let threw = false;
+	try {
+		store.get(LOCK_KEY);
+	} catch {
+		threw = true;
+	}
+	assertEquals(threw, true);
+	assertEquals(store.get('miga.other'), 'ok');
+});
+
 Deno.test('a stale tab cannot shorten another tab wait', () => {
 	assertEquals(longerWait(0, 12_000), 12_000);
 	assertEquals(longerWait(5_000, 12_000), 12_000);
@@ -147,6 +188,17 @@ Deno.test('damaged lock keeps a wait that survives a restart', () => {
 	const store = mem();
 	store.set(LOCK_WAIT, JSON.stringify({ fails: 5, waitRemain: 9_000 }));
 	assertEquals(cleanDamagedWait(store.get(LOCK_WAIT)).fails, 5);
+});
+
+Deno.test('wait write failure is reported instead of ignored', () => {
+	const store: Store = {
+		get: () => null,
+		set: () => {
+			throw new DOMException('denied');
+		},
+		remove: () => {}
+	};
+	assertEquals(writeWaitChecked(store, { fails: 5, waitRemain: 12_000, round: 1 }), false);
 });
 
 Deno.test('writeLockChecked fails when the store refuses the write', async () => {
