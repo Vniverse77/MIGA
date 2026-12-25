@@ -26,7 +26,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import Voice from './Voice.svelte';
 	import VoiceBar from './VoiceBar.svelte';
 	import VoiceSending from './VoiceSending.svelte';
-	import { AttachError, deleteMedia, deleteRemote, fetchMedia, inflightMediaIds, keepShown, mediaEntries, prepare, saveMedia, upload, type Prepared } from '../media';
+	import { AttachError, deleteMedia, deleteRemote, fetchMedia, inflightMediaIds, keepShown, mediaKeys, mediaTimestamps, prepare, saveMedia, upload, type Prepared } from '../media';
 	import { collectGroupMedia, extractMessageMedia, runMediaGc } from '../media-gc';
 	import { isChatMuted } from '../chat-mute';
 	import { formatAttLabel } from '../att-label';
@@ -2743,7 +2743,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					clearTimeout(gcFollowupTimer);
 					gcFollowupTimer = setTimeout(() => scheduleMediaGc(), delayMs);
 				},
-				readMedia: () => mediaEntries(),
+				readMediaKeys: () => mediaKeys(),
+				readMediaTimestamps: (ids) => mediaTimestamps(ids),
 				readGroupMedia: () =>
 					groups
 						? collectGroupMedia(groups.store, groups.records.length, Object.values(groups.last).some(Boolean))

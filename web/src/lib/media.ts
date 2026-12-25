@@ -255,23 +255,44 @@ export async function mediaIds(): Promise<string[]> {
 	}
 }
 
-/** Returns `{ id, ts }` for every stored media blob, or `null` if IndexedDB read failed (fail-safe for GC). */
-export async function mediaEntries(): Promise<Array<{ id: string; ts: number }> | null> {
+/** Returns every stored media blob id using `getAllKeys()` (no blobs read), or `null` if IndexedDB read failed. */
+export async function mediaKeys(): Promise<string[] | null> {
 	const db = await getDb();
-	if (!db) return [...memory.values()].map(({ id, ts }) => ({ id, ts }));
+	if (!db) return [...memory.keys()];
 	try {
-		const rows = (await tx(db, ['media'], 'readonly', (t) => req(t.objectStore('media').getAll()))) as MediaRecord[];
-		const map = new Map<string, number>();
-		for (const rec of rows) {
-			if (rec && typeof rec.id === 'string') {
-				map.set(rec.id, typeof rec.ts === 'number' && Number.isFinite(rec.ts) ? rec.ts : 0);
-			}
+		const keys = (await tx(db, ['media'], 'readonly', (t) => req(t.objectStore('media').getAllKeys()))) as unknown[];
+		const out = new Set<string>();
+		for (const k of keys) if (typeof k === 'string' && k) out.add(k);
+		for (const k of memory.keys()) if (k) out.add(k);
+		return [...out];
+	} catch {
+		return null;
+	}
+}
+
+/** Reads only `ts` for the given candidate ids (checking memory first), or `null` if IndexedDB read failed. */
+export async function mediaTimestamps(ids: string[]): Promise<Map<string, number> | null> {
+	const out = new Map<string, number>();
+	if (!ids.length) return out;
+	const missing: string[] = [];
+	for (const id of ids) {
+		const hit = memory.get(id);
+		if (hit) out.set(id, typeof hit.ts === 'number' && Number.isFinite(hit.ts) ? hit.ts : 0);
+		else missing.push(id);
+	}
+	if (!missing.length) return out;
+	const db = await getDb();
+	if (!db) return out;
+	try {
+		const rows = await tx(db, ['media'], 'readonly', (t) => {
+			const store = t.objectStore('media');
+			return Promise.all(missing.map((id) => req(store.get(id)) as Promise<MediaRecord | undefined>));
+		});
+		for (let i = 0; i < missing.length; i++) {
+			const rec = rows[i];
+			if (rec) out.set(missing[i], typeof rec.ts === 'number' && Number.isFinite(rec.ts) ? rec.ts : 0);
 		}
-		for (const [id, rec] of memory) {
-			const prev = map.get(id) ?? 0;
-			if (rec.ts > prev) map.set(id, rec.ts);
-		}
-		return [...map.entries()].map(([id, ts]) => ({ id, ts }));
+		return out;
 	} catch {
 		return null;
 	}

@@ -313,3 +313,47 @@ Deno.test('regression (a): Messenger.svelte passes deleted media blobs for immed
 	assertEquals(src.includes('gcFollowupTimer'), true, 'Messenger.svelte must schedule a follow-up timer for skipped young files');
 	assertEquals(src.includes('immediateIds'), true, 'Messenger.svelte must pass immediateIds into runMediaGc');
 });
+
+Deno.test('media-gc (b): reads keys first and fetches timestamps only for unused non-immediate candidates', async () => {
+	const { collectGroupMedia, MIN_MEDIA_AGE_MS, runMediaGc } = await import('./media-gc.ts');
+	const now = 5_000_000;
+	const store = new MemoryGroupStore();
+	await store.putGroup(makeGroupRecord('g1'));
+	await store.putMessage(makeGroupMsg('g1', 'gm1', { att: { blob: 'grp-used', key: 'k', size: 1, mime: 'image/jpeg', w: 1, h: 1, hash: 'h', thumb: '' } as GroupMessage['att'] }));
+
+	const tsQueried: string[][] = [];
+	const deleted: string[] = [];
+	const followups: number[] = [];
+	const removed = await runMediaGc({
+		now: () => now,
+		canCleanMedia: () => true,
+		groupsLoaded: () => true,
+		getChats: () => ({ alice: [{ id: 'm1', mine: true, text: '', ts: 1000, state: 'sent', att: { blob: 'dm-used', key: 'k', size: 1, mime: 'image/jpeg', w: 1, h: 1, hash: 'h', thumb: '' } as Message['att'] }] }),
+		getPendingBlobs: () => ['pending-used'],
+		immediateIds: ['imm-orphan'],
+		onNextCheck: (ms: number) => followups.push(ms),
+		readMediaKeys: async () => ['dm-used', 'pending-used', 'grp-used', 'imm-orphan', 'old-orphan', 'young-orphan'],
+		readMediaTimestamps: async (ids: string[]) => {
+			tsQueried.push([...ids]);
+			return new Map([
+				['old-orphan', now - MIN_MEDIA_AGE_MS - 1000],
+				['young-orphan', now - 60_000]
+			]);
+		},
+		readGroupMedia: () => collectGroupMedia(store, 1, true),
+		deleteMedia: async (ids: string[]) => void deleted.push(...ids)
+	} as Parameters<typeof runMediaGc>[0]);
+
+	// Only truly unused non-immediate candidates should have their timestamps read!
+	assertEquals(tsQueried, [['old-orphan', 'young-orphan']]);
+	assertEquals(removed, ['imm-orphan', 'old-orphan']);
+	assertEquals(deleted, ['imm-orphan', 'old-orphan']);
+	assertEquals(followups, [MIN_MEDIA_AGE_MS - 60_000]);
+});
+
+Deno.test('regression (b): media.ts does not call getAll() on the media store for GC', async () => {
+	const src = await Deno.readTextFile(new URL('./media.ts', import.meta.url));
+	assertEquals(src.includes("objectStore('media').getAll()"), false, 'media.ts must not read all media blobs via getAll()');
+	assertEquals(src.includes('export async function mediaKeys('), true, 'media.ts must expose mediaKeys() using getAllKeys()');
+	assertEquals(src.includes('export async function mediaTimestamps('), true, 'media.ts must expose mediaTimestamps(ids) for candidates only');
+});
