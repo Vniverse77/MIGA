@@ -70,6 +70,7 @@ type Native = {
 	lockBioMark?(): string;
 	askLockBio?(): void;
 	lockElapsed?(): number;
+	lockNativeOn?(): boolean;
 	clearLockNative?(): void;
 	setLockLang?(lang: string): void;
 };
@@ -428,6 +429,7 @@ export const platform: Platform = {
 		const n = native()?.lockElapsed?.();
 		return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
 	},
+	lockNativeOn: () => !!native()?.lockNativeOn?.(),
 	clearLockNative: () => native()?.clearLockNative?.(),
 	setLockLang: () => {
 		const lang = document.documentElement.lang || 'en';

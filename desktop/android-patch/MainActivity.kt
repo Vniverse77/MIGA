@@ -481,6 +481,9 @@ class MainActivity : TauriActivity() {
     fun lockElapsed(): Long = android.os.SystemClock.elapsedRealtime()
 
     @JavascriptInterface
+    fun lockNativeOn(): Boolean = prefs().getBoolean("lock_on", false)
+
+    @JavascriptInterface
     fun setLockLang(lang: String) {
       prefs().edit().putString("lock_lang", lang.take(8)).apply()
     }

@@ -353,6 +353,19 @@ export type Store = {
 	remove(key: string): void;
 };
 
+/** Browser storage that lets getItem errors surface so the lock can fail closed. */
+export function storageStore(storage: {
+	getItem(key: string): string | null;
+	setItem(key: string, value: string): void;
+	removeItem(key: string): void;
+}): Store {
+	return {
+		get: (k) => storage.getItem(k),
+		set: (k, v) => storage.setItem(k, v),
+		remove: (k) => storage.removeItem(k)
+	};
+}
+
 export function readLock(store: Store): LockRecord | 'damaged' | null {
 	try {
 		return cleanLock(store.get(LOCK_KEY));
@@ -362,13 +375,29 @@ export function readLock(store: Store): LockRecord | 'damaged' | null {
 }
 
 /** Marker on and record missing is damaged: a removed setting must not open the app. */
-export function readLockState(store: Store): LockRecord | 'damaged' | null {
-	const rec = readLock(store);
+export function readLockState(store: Store, independentMark?: string | null): LockRecord | 'damaged' | null {
+	let rec: LockRecord | 'damaged' | null;
+	try {
+		rec = cleanLock(store.get(LOCK_KEY));
+	} catch {
+		return 'damaged';
+	}
 	if (rec !== null) return rec;
+	if (independentMark === '1') return 'damaged';
 	try {
 		return store.get(LOCK_MARK) === '1' ? 'damaged' : null;
 	} catch {
 		return 'damaged';
+	}
+}
+
+export function writeWaitChecked(store: Store, snap: DamagedWait): boolean {
+	try {
+		const next = JSON.stringify({ fails: snap.fails, waitRemain: snap.waitRemain, round: snap.round });
+		store.set(LOCK_WAIT, next);
+		return store.get(LOCK_WAIT) === next;
+	} catch {
+		return false;
 	}
 }
 

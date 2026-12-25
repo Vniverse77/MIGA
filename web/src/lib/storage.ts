@@ -591,6 +591,16 @@ export async function eraseAll(): Promise<void> {
 		// nothing stored
 	}
 	try {
+		document.cookie = 'miga_lock_on=; path=/; Max-Age=0; SameSite=Lax';
+	} catch {
+		// nothing stored
+	}
+	try {
+		indexedDB.deleteDatabase('miga-lock');
+	} catch {
+		// nothing stored
+	}
+	try {
 		(window as unknown as { MigaNative?: { clearLockNative?: () => void } }).MigaNative?.clearLockNative?.();
 	} catch {
 		// web

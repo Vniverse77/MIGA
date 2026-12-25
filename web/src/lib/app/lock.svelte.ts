@@ -14,10 +14,12 @@ import {
 	persistWait,
 	readLockState,
 	shouldLockAfterHide,
+	storageStore,
 	tryCode,
 	viewOf,
 	waitAfter,
 	writeLockChecked,
+	writeWaitChecked,
 	type HideStamp,
 	type LockDelay,
 	type LockRecord,
@@ -32,21 +34,80 @@ import { platform } from '../platform';
 const mono = monoClock();
 
 function browserStore(): Store {
-	return {
-		get: (k) => {
-			try {
-				return localStorage.getItem(k);
-			} catch {
-				return null;
+	try {
+		return storageStore(localStorage);
+	} catch {
+		return {
+			get: () => {
+				throw new DOMException('denied');
+			},
+			set: () => {
+				throw new DOMException('denied');
+			},
+			remove: () => {
+				throw new DOMException('denied');
 			}
-		},
-		set: (k, v) => {
-			localStorage.setItem(k, v);
-		},
-		remove: (k) => {
-			localStorage.removeItem(k);
-		}
-	};
+		};
+	}
+}
+
+const MARK_COOKIE = 'miga_lock_on';
+const MARK_DB = 'miga-lock';
+
+function cookieMark(): string | null {
+	try {
+		const hit = document.cookie.split(';').map((p) => p.trim()).find((p) => p.startsWith(MARK_COOKIE + '='));
+		return hit ? hit.slice(MARK_COOKIE.length + 1) : null;
+	} catch {
+		return null;
+	}
+}
+
+function writeCookieMark(on: boolean): void {
+	try {
+		document.cookie = on
+			? MARK_COOKIE + '=1; path=/; SameSite=Lax'
+			: MARK_COOKIE + '=; path=/; Max-Age=0; SameSite=Lax';
+	} catch {
+		// Cookie blocked: IndexedDB and the native copy still hold the marker.
+	}
+}
+
+function idbMark(mode: IDBTransactionMode, value?: string | null): Promise<string | null> {
+	return new Promise((resolve, reject) => {
+		const open = indexedDB.open(MARK_DB, 1);
+		open.onupgradeneeded = () => open.result.createObjectStore('m');
+		open.onerror = () => reject(open.error);
+		open.onsuccess = () => {
+			const db = open.result;
+			const store = db.transaction('m', mode).objectStore('m');
+			const req = value === undefined ? store.get('on') : value === null ? store.delete('on') : store.put(value, 'on');
+			req.onsuccess = () => {
+				db.close();
+				resolve(value === undefined ? ((req.result as string | undefined) ?? null) : value);
+			};
+			req.onerror = () => {
+				db.close();
+				reject(req.error);
+			};
+		};
+	});
+}
+
+let idbCached: string | null | undefined;
+
+function independentMark(): string | null {
+	if (platform.lockNativeOn?.()) return '1';
+	const cookie = cookieMark();
+	if (cookie === '1') return '1';
+	if (idbCached === '1') return '1';
+	return cookie;
+}
+
+function writeIndependentMark(on: boolean): void {
+	writeCookieMark(on);
+	idbCached = on ? '1' : null;
+	void idbMark('readwrite', on ? '1' : null).catch(() => {});
 }
 
 function delayStamp(): HideStamp {
@@ -75,9 +136,10 @@ export function createLockRuntime() {
 	let channel: BroadcastChannel | null = null;
 	const pending: (() => void)[] = [];
 	let lastWritten = '';
+	let storeFailed = $state(false);
 
 	function reread(): void {
-		record = readLockState(store);
+		record = readLockState(store, independentMark());
 	}
 
 	function load(): void {
@@ -120,15 +182,26 @@ export function createLockRuntime() {
 	}
 
 	function save(next: LockRecord | null): boolean {
-		const json = next ? JSON.stringify(next) : '';
-		if (json === lastWritten && ((next && store.get(LOCK_MARK) === '1') || (!next && !store.get(LOCK_KEY)))) {
+		try {
+			const json = next ? JSON.stringify(next) : '';
+			if (json === lastWritten && ((next && store.get(LOCK_MARK) === '1') || (!next && !store.get(LOCK_KEY)))) {
+				record = next;
+				writeIndependentMark(!!next);
+				return true;
+			}
+			if (!writeLockChecked(store, next)) {
+				storeFailed = true;
+				return false;
+			}
+			writeIndependentMark(!!next);
+			lastWritten = json;
 			record = next;
+			storeFailed = false;
 			return true;
+		} catch {
+			storeFailed = true;
+			return false;
 		}
-		if (!writeLockChecked(store, next)) return false;
-		lastWritten = json;
-		record = next;
-		return true;
 	}
 
 	function persistRemain(): void {
@@ -138,11 +211,7 @@ export function createLockRuntime() {
 		const left = wait.dueWrite(stored);
 		if (left === null) return;
 		if (record === 'damaged' || record === null) {
-			try {
-				store.set(LOCK_WAIT, JSON.stringify({ fails: wait.fails, waitRemain: left, round: wait.round }));
-			} catch {
-				// ignored
-			}
+			if (!writeWaitChecked(store, { fails: wait.fails, waitRemain: left, round: wait.round })) storeFailed = true;
 			return;
 		}
 		if (!record) return;
@@ -254,8 +323,9 @@ export function createLockRuntime() {
 			try {
 				store.remove(LOCK_WAIT);
 			} catch {
-				// ignored
+				storeFailed = true;
 			}
+			writeIndependentMark(false);
 			unlocked = true;
 			wait.reset();
 			platform.clearLockNative?.();
@@ -282,17 +352,13 @@ export function createLockRuntime() {
 			const d = cleanDamagedWait(store.get(LOCK_WAIT));
 			const fails = d.fails + 1;
 			const waitRemain = waitAfter(fails);
-			try {
-				store.set(LOCK_WAIT, JSON.stringify({ fails, waitRemain, round: d.round }));
-			} catch {
-				// ignored
-			}
+			if (!writeWaitChecked(store, { fails, waitRemain, round: d.round })) storeFailed = true;
 			if (waitRemain > 0) wait.begin(fails, waitRemain);
 			return;
 		}
 		const fails = record.fails + 1;
 		const waitRemain = waitAfter(fails);
-		save({ ...record, fails, waitRemain });
+		if (!save({ ...record, fails, waitRemain })) storeFailed = true;
 		if (waitRemain > 0) wait.begin(fails, waitRemain);
 	}
 
@@ -392,6 +458,18 @@ export function createLockRuntime() {
 
 	function start(): () => void {
 		load();
+		void idbMark('readonly')
+			.then((v) => {
+				idbCached = v;
+				if (v === '1') {
+					reread();
+					if (lockOn() && unlocked && view().state !== 'off') {
+						unlocked = false;
+						platform.setLockScreen?.(true, true);
+					}
+				}
+			})
+			.catch(() => {});
 		try {
 			channel = new BroadcastChannel('miga-lock');
 			channel.onmessage = (e) => {
@@ -481,6 +559,9 @@ export function createLockRuntime() {
 		renew,
 		get mustRenew() {
 			return mustRenew;
+		},
+		get storeFailed() {
+			return storeFailed;
 		}
 	};
 }
