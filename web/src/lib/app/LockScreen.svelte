@@ -24,8 +24,18 @@
 	const backup = loadBackupInfo();
 
 	$effect(() => {
-		if (lock.mustRenew) mode = 'renew';
-		else if (lock.view.state === 'damaged') mode = 'forgot';
+		if (lock.mustRenew) {
+			mode = 'renew';
+			return;
+		}
+		if (mode === 'renew') {
+			mode = lock.view.state === 'damaged' ? 'forgot' : 'unlock';
+			code = '';
+			again = '';
+			notice = '';
+			return;
+		}
+		if (lock.view.state === 'damaged') mode = 'forgot';
 	});
 
 	$effect(() => {
@@ -54,6 +64,7 @@
 		try {
 			if (mode === 'renew') {
 				const r = await lock.renew(code, again);
+				if (r === 'denied') return;
 				if (r === 'short') notice = t('lock_short');
 				else if (r === 'mismatch') notice = t('lock_mismatch');
 				else if (r === 'store') notice = t('lock_store');

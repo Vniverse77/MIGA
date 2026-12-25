@@ -558,7 +558,8 @@ export function createLockRuntime() {
 		});
 	}
 
-	async function renew(code: string, again: string): Promise<'ok' | 'short' | 'mismatch' | 'store'> {
+	async function renew(code: string, again: string): Promise<'ok' | 'short' | 'mismatch' | 'store' | 'denied'> {
+		if (!mustRenew) return 'denied';
 		if (codeProblem(code)) return 'short';
 		if (!codesMatch(code, again)) return 'mismatch';
 		reread();
@@ -588,19 +589,21 @@ export function createLockRuntime() {
 	function onHide(): void {
 		persistRemain();
 		reread();
-		if (!lockOn() || !unlocked) return;
+		if (!lockOn() || (!unlocked && !mustRenew)) return;
 		if (hiddenAt) return;
 		hiddenAt = keepHideStamp(hiddenAt, delayStamp());
 		const delay = record && record !== 'damaged' ? record.delay : 0;
 		if (delay === 0) {
 			unlocked = false;
+			mustRenew = false;
 			platform.setLockScreen?.(true, true);
 			return;
 		}
 		clearTimeout(hideTimer);
 		hideTimer = setTimeout(() => {
-			if (unlocked && hiddenAt && shouldLockAfterHide(delay, hiddenAt, delayStamp())) {
+			if ((unlocked || mustRenew) && hiddenAt && shouldLockAfterHide(delay, hiddenAt, delayStamp())) {
 				unlocked = false;
+				mustRenew = false;
 				platform.setLockScreen?.(true, true);
 			}
 		}, delay);
@@ -613,8 +616,9 @@ export function createLockRuntime() {
 			return;
 		}
 		const delay = record && record !== 'damaged' ? record.delay : 0;
-		if (unlocked && shouldLockAfterHide(delay, hiddenAt, delayStamp())) {
+		if ((unlocked || mustRenew) && shouldLockAfterHide(delay, hiddenAt, delayStamp())) {
 			unlocked = false;
+			mustRenew = false;
 			platform.setLockScreen?.(true, true);
 		}
 		hiddenAt = null;
