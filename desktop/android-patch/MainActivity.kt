@@ -351,10 +351,7 @@ class MainActivity : TauriActivity() {
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
     if (!hasFocus) protectOnLeave()
-    else {
-      hidePrivacyCover()
-      applyLockSecure()
-    }
+    else applyLockSecure()
   }
 
   override fun onUserLeaveHint() {
@@ -365,9 +362,9 @@ class MainActivity : TauriActivity() {
   override fun onResume() {
     super.onResume()
     front = true
-    hidePrivacyCover()
     if (prefs().getBoolean("lock_on", false)) {
       window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+      showPrivacyCover()
     } else {
       applyLockSecure()
     }
@@ -519,7 +516,10 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun setLockScreen(on: Boolean, locked: Boolean) {
       prefs().edit().putBoolean("lock_on", on).putBoolean("lock_held", locked).apply()
-      runOnUiThread { applyLockSecure() }
+      runOnUiThread {
+        applyLockSecure()
+        hidePrivacyCover()
+      }
     }
 
     @JavascriptInterface
