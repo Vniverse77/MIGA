@@ -157,6 +157,32 @@ file with a backup it made, or open the save dialog again.
 - Changes that were not written yet when the app closed are remembered (a flag in the configuration) and written at the
   next start; the page also tries to write on hide or close, best effort.
 
+### When chats are missing
+
+The account key and the backup configuration are in localStorage, contacts, chats and groups in IndexedDB. If only the
+database is lost, the app still starts as the same account, without chats. The automatic backup must not write that state
+over the only good file. Two checks (`storage.ts`, `autobackup.ts`):
+
+1. **Store id.** One random id is kept in localStorage (`miga.store`) and in the database (`meta`). In localStorage but
+   missing or different in the database means *lost*. A database that cannot be opened or read (three tries at start) is
+   *not loaded*, never *empty*; the app looks again every 30 s and reloads once it works. What arrived in the meantime is
+   added to the database and replaces nothing. An older install gets its id at the first start, unless check 2 objects. The
+   id says nothing about the person, never leaves the device and is removed by "Erase this device".
+2. **Numbers.** The configuration keeps how many contacts, groups and messages the last verified file holds. Deletes made on
+   this account (also those synced from another device) lower the numbers. If a contact or group, or more than 20 messages,
+   are missing beyond that, the state counts as lost. A configuration from before 0.10.17 takes its numbers once from the
+   file; if the file cannot be read, nothing is blocked.
+
+While chats are missing nothing writes to the file: not the timer, the daily rule, hiding the app, the retry, the repair at
+start, "Back up now", nor a new passphrase or location. Local photos are not cleaned up either. This is remembered over
+restarts. The chat list and Settings > Key backup say "Chats are missing on this device. Your backup was not changed." with
+two ways out:
+
+- **Restore** opens the normal restore dialog. After a restore of the same account, backups go on; if the restored file held
+  less than the last automatic one, that one stays protected and the message stays.
+- **Go on without them** leaves the old file as it is, under its name, and starts a new one with the same passphrase: in the
+  MIGA folder where there is one, otherwise where the person chooses. A file that already has content is refused.
+
 ### Settings > Key backup
 
 Last successful backup time, location, size, "Include chat history" (with its size), "Back up now", "Change location",

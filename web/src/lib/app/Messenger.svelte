@@ -194,7 +194,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		type Message,
 		type NotifyMode,
 		type Profile,
-		type Unread
+		type Unread,
+		storeReadable,
+		storeState,
 	} from '../storage';
 	import { powDay, solvePow, type Pow } from '../pow';
 	import { classify, needsPow, powKey } from '../requests';
@@ -846,7 +848,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let backupOpen = $state(false);
 	let restoreOpen = $state(false);
 	/** Automatic backup (autobackup.ts): the engine, its status, and the "Protect your account" step. */
-	const auto = createAutoBackup(() => identity, backupSnapshot);
+	const auto = createAutoBackup(() => identity, backupSnapshot, () => tombs);
 	let protectSkipped = $state(loadAutoBackupSkip() > 0);
 	/** The full-screen "Protect your account" step: after an address was created, restored or linked, and once for existing users. */
 	let protectHold = $state(false);
@@ -1080,6 +1082,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			bannerDismissed = loadNotifyBannerDismissed();
 			void refreshPermission();
 			begin();
+			if (storeState() === 'failed') reopenTimer = setInterval(reopen, REOPEN_MS);
 		});
 		baseTitle = document.title || 'MIGA';
 		const onVisible = () => {
@@ -1102,11 +1105,19 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			deviceRelay?.close();
 			clearInterval(outboxTimer);
 			clearInterval(retryTimer);
+			clearInterval(reopenTimer);
 			clearTimeout(linkTimer);
 			clearInterval(hxTimer);
 			clearTimeout(hxFlashTimer);
 		};
 	});
+
+	/** The database could not be opened at start: once it can, the page loads again with everything (not over a half-written text). */
+	const REOPEN_MS = 30_000;
+	let reopenTimer: ReturnType<typeof setInterval> | undefined;
+	async function reopen(): Promise<void> {
+		if (!draft && !uploadData.size && (await storeReadable())) location.reload();
+	}
 
 	function begin(): void {
 		profile = loadProfile();
@@ -2439,6 +2450,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let gcTimer: ReturnType<typeof setTimeout> | undefined;
 	function scheduleMediaGc(): void {
 		clearTimeout(gcTimer);
+		// Messages that are missing by accident still need their photos.
+		if (auto.status.missing || storeState() === 'failed') return;
 		gcTimer = setTimeout(async () => {
 			const used = new Set<string>();
 			for (const list of Object.values(chats)) for (const m of list) {
@@ -3515,6 +3528,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			await auto.engine.disable().catch(() => {});
 			saveAutoBackupSkip(0);
 		}
+		const mark = writeMark();
 		saveIdentity(identityFromSecret(secret));
 		// A different account replaces the old one: its replay windows and negotiation flags go too (keys are per account anyway).
 		if (identity && identity.address !== identityFromSecret(secret).address) eraseWireState();
@@ -3560,7 +3574,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			}
 		}
 		saveBackupInfo({ ts: Date.now(), kind: 'restored' });
-		await flushWrites();
+		const stored = await flushWritesOk(mark);
+		if (content && stored) await auto.engine.restored();
 		location.reload();
 	}
 
@@ -4922,7 +4937,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 {/snippet}
 
 {#snippet backupBanner()}
-	<BackupReminder {auto} missing={needsBackup} onprotect={() => (protectSkipped = false)} />
+	<BackupReminder {auto} missing={needsBackup} onprotect={() => (protectSkipped = false)} onrestore={() => (restoreOpen = true)} />
 {/snippet}
 
 {#snippet notifyBanner()}
@@ -5271,7 +5286,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 							<span>{backupInfo ? t(backupInfo.kind === 'restored' ? 'set_backup_restored' : 'set_backup_last', { when: dateOf(backupInfo.ts) }) : t('set_backup_never')}</span>
 						</div>
 						{/if}
-						<BackupStatus {auto} onsetup={() => (protectSkipped = false)} />
+						<BackupStatus {auto} onsetup={() => (protectSkipped = false)} onrestore={() => (restoreOpen = true)} />
 						<p class="hint">{t('set_backup_help')}</p>
 						<div class="row stack">
 							<button type="button" class="primary with-icon" onclick={() => (backupOpen = true)}><Icon name="download" size={16} />{t('set_backup_make')}</button>

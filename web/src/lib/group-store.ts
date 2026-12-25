@@ -2,6 +2,7 @@
 // The engine only sees `GroupStore`, so tests run on `MemoryGroupStore` and the app on `IdbGroupStore`.
 import { openDb, req, tx } from './db';
 import type { GroupMessage, GroupRecord } from './groups';
+import { inBackup } from './storage';
 
 /** One encrypted copy for one member that the relay has not confirmed yet. Control and content both use it. */
 export type OutItem = {
@@ -80,7 +81,11 @@ export class MemoryGroupStore implements GroupStore {
 export class IdbGroupStore implements GroupStore {
 	private dbp: Promise<IDBDatabase> | null = null;
 	/** `saved` runs after a write that a backup would hold, so the automatic backup knows to run. */
-	constructor(private saved: (what: 'data' | 'chats') => void = () => {}) {}
+	constructor(
+		private saved: (what: 'data' | 'chats') => void = () => {},
+		/** What a backup held and is gone now, because it was deleted here or the group was left. */
+		private removed: (n: { groups?: number; messages?: number }) => void = () => {}
+	) {}
 	private db = () => (this.dbp ??= openDb());
 
 	async loadGroups() {
@@ -88,13 +93,22 @@ export class IdbGroupStore implements GroupStore {
 		const rows = (await tx(db, ['groups'], 'readonly', (t) => req(t.objectStore('groups').getAll()))) as (GroupRecord & { gid: string })[];
 		return rows.map(({ gid: _gid, ...rec }) => rec as GroupRecord);
 	}
+	/** The group is about to leave the backup (a group that was left is not in it any more). */
+	private async leaving(db: IDBDatabase, gid: string): Promise<void> {
+		const [rec, rows] = await tx(db, ['groups', 'gmessages'], 'readonly', (t) =>
+			Promise.all([req(t.objectStore('groups').get(gid)), req(t.objectStore('gmessages').getAll(IDBKeyRange.bound([gid, ''], [gid, '\uffff'])))])
+		);
+		if (rec && rec.status !== 'left') this.removed({ groups: 1, messages: (rows as GroupMessage[]).filter(inBackup).length });
+	}
 	async putGroup(rec: GroupRecord) {
 		const db = await this.db();
+		if (rec.status === 'left') await this.leaving(db, rec.state.id);
 		await tx(db, ['groups'], 'readwrite', (t) => void t.objectStore('groups').put({ ...rec, gid: rec.state.id }));
 		this.saved('data');
 	}
 	async deleteGroup(gid: string) {
 		const db = await this.db();
+		await this.leaving(db, gid);
 		await tx(db, ['groups', 'gmessages', 'gout'], 'readwrite', async (t) => {
 			t.objectStore('groups').delete(gid);
 			t.objectStore('gmessages').delete(IDBKeyRange.bound([gid, ''], [gid, '￿']));
@@ -129,6 +143,8 @@ export class IdbGroupStore implements GroupStore {
 	}
 	async deleteMessage(gid: string, id: string) {
 		const db = await this.db();
+		const old = await this.getMessage(gid, id);
+		if (old && inBackup(old)) this.removed({ messages: 1 });
 		await tx(db, ['gmessages'], 'readwrite', (t) => void t.objectStore('gmessages').delete([gid, id]));
 		this.saved('chats');
 	}

@@ -8,7 +8,7 @@
 	import PassphraseField from './PassphraseField.svelte';
 	import Sheet from './Sheet.svelte';
 
-	let { auto, onsetup }: { auto: AutoBackupController; onsetup: () => void } = $props();
+	let { auto, onsetup, onrestore }: { auto: AutoBackupController; onsetup: () => void; onrestore: () => void } = $props();
 
 	const s = $derived(auto.status);
 	let busy = $state(false);
@@ -18,6 +18,7 @@
 	let pass2 = $state('');
 	let pwError = $state('');
 	let offAsk = $state(false);
+	let goError = $state(false);
 
 	const long = $derived([...pass.normalize('NFKC')].length >= MIN_PASSPHRASE);
 	const mismatch = $derived(pass2.length > 0 && pass !== pass2);
@@ -30,6 +31,17 @@
 		busy = true;
 		try {
 			await auto.engine.run(true);
+		} finally {
+			busy = false;
+		}
+	}
+	async function goOn(): Promise<void> {
+		busy = true;
+		goError = false;
+		try {
+			await auto.engine.startOver();
+		} catch {
+			goError = true;
 		} finally {
 			busy = false;
 		}
@@ -66,10 +78,13 @@
 	<p class="hint">{t('ab_setup_sub')}</p>
 	<button type="button" class="primary with-icon" onclick={onsetup}><Icon name="shield" size={16} />{t('ab_setup')}</button>
 {:else}
-	<div class="state" class:bad={!!s.error} role={s.error ? 'alert' : undefined}>
-		<Icon name={s.error ? 'alert' : 'shield'} size={18} />
+	<div class="state" class:bad={s.missing || !!s.error} role={s.missing || s.error ? 'alert' : undefined}>
+		<Icon name={s.missing || s.error ? 'alert' : 'shield'} size={18} />
 		<span>
-			{#if s.error}
+			{#if s.missing}
+				<strong>{t('ab_missing')}</strong>
+				{t('ab_missing_safe')}
+			{:else if s.error}
 				<strong>{t('ab_failed')}</strong>
 				{t(s.error === 'lost' ? 'rem_err_lost' : s.error === 'permission' ? 'rem_err_permission' : 'rem_err_io')}
 			{:else if s.phase === 'writing'}
@@ -80,6 +95,13 @@
 			{/if}
 		</span>
 	</div>
+	{#if s.missing}
+		<div class="row stack">
+			<button type="button" class="primary with-icon" disabled={busy} onclick={onrestore}><Icon name="upload" size={16} />{t('ab_missing_restore')}</button>
+			<button type="button" class="with-icon" disabled={busy} onclick={goOn}>{t('ab_missing_go')}</button>
+			{#if goError}<p class="hint error" role="alert">{t('prot_err_io')}</p>{/if}
+		</div>
+	{/if}
 	<dl class="rows">
 		<div><dt>{t('ab_last')}</dt><dd>{s.lastOk ? dateTimeOf(s.lastOk) : t('ab_never')}</dd></div>
 		{#if s.place}<div><dt>{t('ab_place')}</dt><dd class="break">{s.place}</dd></div>{/if}
@@ -93,13 +115,13 @@
 		</span>
 	</label>
 	<div class="row stack">
-		<button type="button" class="primary with-icon" disabled={busy || s.phase === 'writing'} onclick={now}>
+		<button type="button" class="primary with-icon" disabled={busy || s.missing || s.phase === 'writing'} onclick={now}>
 			<Icon name={s.mode === 'download' ? 'download' : 'refresh'} size={16} />{t(s.mode === 'download' ? 'ab_dl' : 'ab_now')}
 		</button>
 		{#if s.mode === 'silent'}
-			<button type="button" class="with-icon" disabled={busy} onclick={place}><Icon name="file" size={16} />{t('ab_place_btn')}</button>
+			<button type="button" class="with-icon" disabled={busy || s.missing} onclick={place}><Icon name="file" size={16} />{t('ab_place_btn')}</button>
 		{/if}
-		<button type="button" class="with-icon" disabled={busy} onclick={() => (pwOpen = true)}><Icon name="key" size={16} />{t('ab_pw_btn')}</button>
+		<button type="button" class="with-icon" disabled={busy || s.missing} onclick={() => (pwOpen = true)}><Icon name="key" size={16} />{t('ab_pw_btn')}</button>
 		{#if offAsk}
 			<p class="hint">{t('ab_off_note')}</p>
 			<button type="button" class="with-icon danger" onclick={() => ((offAsk = false), void auto.engine.disable())}>{t('ab_off_confirm')}</button>

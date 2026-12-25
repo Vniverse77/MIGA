@@ -1,15 +1,16 @@
 <script lang="ts">
-	// The banner of the chat list: no backup yet (prominent), automatic backup failing (red), or a daily download is due
+	// The banner of the chat list: chats are missing (the backup is left alone), no backup yet (prominent), automatic backup failing (red), or a daily download is due
 	// (browsers that cannot write by themselves). Nothing is shown while automatic backup works.
 	import type { AutoBackupController } from '../autobackup.svelte';
 	import { t } from '../i18n.svelte';
 	import Icon from './Icon.svelte';
 
-	let { auto, missing, onprotect }: { auto: AutoBackupController; missing: boolean; onprotect: () => void } = $props();
+	let { auto, missing, onprotect, onrestore }: { auto: AutoBackupController; missing: boolean; onprotect: () => void; onrestore: () => void } = $props();
 
 	const s = $derived(auto.status);
-	const kind = $derived(s.on ? (s.error ? 'error' : s.due ? 'due' : null) : missing ? 'missing' : null);
+	const kind = $derived(s.missing ? 'chats' : s.on ? (s.error ? 'error' : s.due ? 'due' : null) : missing ? 'missing' : null);
 	let busy = $state(false);
+	let failed = $state(false);
 
 	async function fix(): Promise<void> {
 		busy = true;
@@ -20,9 +21,33 @@
 			busy = false;
 		}
 	}
+	async function goOn(): Promise<void> {
+		busy = true;
+		failed = false;
+		try {
+			await auto.engine.startOver();
+		} catch {
+			failed = true;
+		} finally {
+			busy = false;
+		}
+	}
 </script>
 
-{#if kind === 'missing'}
+{#if kind === 'chats'}
+	<div class="rem chats" role="alert">
+		<Icon name="alert" size={20} />
+		<div class="txt">
+			<strong>{t('ab_missing')}</strong>
+			<p>{t('ab_missing_safe')}</p>
+			{#if failed}<p>{t('prot_err_io')}</p>{/if}
+		</div>
+		<div class="two">
+			<button type="button" disabled={busy} onclick={goOn}>{t('ab_missing_go')}</button>
+			<button type="button" class="primary" disabled={busy} onclick={onrestore}>{t('ab_missing_restore')}</button>
+		</div>
+	</div>
+{:else if kind === 'missing'}
 	<div class="rem missing" role="region" aria-label={t('rem_missing_title')}>
 		<Icon name="alert" size={22} />
 		<div class="txt">
@@ -98,6 +123,16 @@
 		font-size: 0.8rem;
 		font-weight: 500;
 		cursor: pointer;
+	}
+	.two {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: 0.5rem;
+		margin-left: auto;
+	}
+	.two button {
+		margin-left: 0;
 	}
 	button.primary {
 		border-color: var(--accent);
