@@ -6,6 +6,54 @@ export type Target = 'web' | 'desktop' | 'mobile';
 
 export type NotifyPermission = 'granted' | 'denied' | 'default' | 'unsupported';
 
+export type NotifyChannelState = 'ok' | 'off' | 'silent' | 'unsupported';
+export type NotifyBatteryState = 'unrestricted' | 'restricted' | 'unknown';
+export type NotifyDataState = 'ok' | 'restricted' | 'unknown';
+export type NotifySettingTarget =
+	| 'permission'
+	| 'channel'
+	| 'battery'
+	| 'background_data'
+	| 'samsung_sleeping'
+	| 'xiaomi_autostart'
+	| 'xiaomi_battery'
+	| 'app_settings';
+
+export type NotifyCheckSnapshot = {
+	permission: NotifyPermission;
+	/** True when calling `notifier.request()` can still show a system prompt. False after permanent denial or when unsupported. */
+	canAsk: boolean;
+	/** Android message notification channel (`miga_messages`); `'unsupported'` on web, desktop, and Android < 8. */
+	channel: NotifyChannelState;
+	/** Existing MIGA background connection toggle on Android; `'unsupported'` on web and desktop. */
+	background: 'on' | 'off' | 'unsupported';
+	/** Android battery restriction state (`isIgnoringBatteryOptimizations` / `isBackgroundRestricted`); `'unknown'` elsewhere. */
+	battery: NotifyBatteryState;
+	/** Android Data Saver background data restriction; `'unknown'` outside Android. */
+	backgroundData: NotifyDataState;
+	/** Epoch ms when the Android background part last ran, or null if not yet / unsupported. */
+	lastBackgroundRun: number | null;
+	/** Raw `Build.MANUFACTURER` on Android, empty string elsewhere. */
+	manufacturer: string;
+	/** True on Android where phone-only checks and brand steps apply. */
+	phone: boolean;
+};
+
+/** Real notification and background diagnostics plus safe system settings openers (Android). */
+export interface NotifyDiagnostics {
+	/** Reads current system states without showing a prompt. */
+	read(): Promise<NotifyCheckSnapshot>;
+	/** Opens the closest matching system settings page, falling back to app details. Returns false if no page could open. */
+	openSetting(target: NotifySettingTarget): Promise<boolean>;
+	/**
+	 * Schedules a delayed test notification natively (Android `:watch` service) so it still fires if the screen is locked
+	 * or the app is closed during the wait. Returns true when scheduled natively.
+	 */
+	scheduleTest?(title: string, body: string, delayMs: number): Promise<boolean>;
+	/** Cancels any pending native delayed test notification. */
+	cancelTest?(): void;
+}
+
 export type Note = {
 	tag: string;
 	title: string;
@@ -156,6 +204,8 @@ export interface Platform {
 	readonly shortcuts?: ShortcutProfile;
 	/** Native notifications on desktop, the Notification API elsewhere. */
 	readonly notifier: Notifier;
+	/** Real notification and background diagnostics on Android; absent on web and desktop. */
+	readonly notifyDiagnostics?: NotifyDiagnostics;
 	readonly target: Target;
 	/** Shown next to the version, empty on the web. */
 	readonly label: string;

@@ -9,7 +9,13 @@ import {
 	type LinkPreviewFetcher,
 	type Note,
 	type Notifier,
+	type NotifyBatteryState,
+	type NotifyChannelState,
+	type NotifyCheckSnapshot,
+	type NotifyDataState,
+	type NotifyDiagnostics,
 	type NotifyPermission,
+	type NotifySettingTarget,
 	type BackupTarget,
 	type AppLinks,
 	type Platform,
@@ -35,6 +41,10 @@ type Native = {
 	getBackground?(): boolean;
 	setBackground?(on: boolean): void;
 	batteryExemption?(): void;
+	notifyDiagnostics?(): string;
+	openNotifySetting?(target: string): boolean;
+	scheduleTestNotify?(title: string, body: string, delayMs: number): boolean;
+	cancelTestNotify?(): void;
 	convertImage?(base64: string, maxEdge: number): string;
 	openExternal?(url: string): boolean;
 	shareText?(text: string): string;
@@ -281,6 +291,83 @@ const appLinks: AppLinks = {
 	}
 };
 
+function parsePerm(v: unknown): NotifyPermission {
+	return v === 'granted' || v === 'denied' || v === 'default' || v === 'unsupported' ? v : 'denied';
+}
+function parseChannel(v: unknown): NotifyChannelState {
+	return v === 'ok' || v === 'off' || v === 'silent' || v === 'unsupported' ? v : 'unsupported';
+}
+function parseBattery(v: unknown): NotifyBatteryState {
+	return v === 'unrestricted' || v === 'restricted' || v === 'unknown' ? v : 'unknown';
+}
+function parseData(v: unknown): NotifyDataState {
+	return v === 'ok' || v === 'restricted' || v === 'unknown' ? v : 'unknown';
+}
+
+const notifyDiagnostics: NotifyDiagnostics = {
+	async read(): Promise<NotifyCheckSnapshot> {
+		const n = native();
+		if (!n?.notifyDiagnostics) {
+			const permission = await nativeNotifier.permission();
+			return {
+				permission,
+				canAsk: permission === 'default',
+				channel: 'unsupported',
+				background: 'unsupported',
+				battery: 'unknown',
+				backgroundData: 'unknown',
+				lastBackgroundRun: null,
+				manufacturer: '',
+				phone: false
+			};
+		}
+		try {
+			const raw = JSON.parse(n.notifyDiagnostics()) as Record<string, unknown>;
+			const last = typeof raw.lastBackgroundRun === 'number' && Number.isFinite(raw.lastBackgroundRun) && raw.lastBackgroundRun > 0 ? raw.lastBackgroundRun : null;
+			return {
+				permission: parsePerm(raw.permission),
+				canAsk: raw.canAsk === true,
+				channel: parseChannel(raw.channel),
+				background: raw.background === 'on' || raw.background === 'off' ? raw.background : 'unsupported',
+				battery: parseBattery(raw.battery),
+				backgroundData: parseData(raw.backgroundData),
+				lastBackgroundRun: last,
+				manufacturer: typeof raw.manufacturer === 'string' ? raw.manufacturer : '',
+				phone: raw.phone === true
+			};
+		} catch {
+			const permission = await nativeNotifier.permission();
+			return {
+				permission,
+				canAsk: permission === 'default',
+				channel: 'unsupported',
+				background: 'unsupported',
+				battery: 'unknown',
+				backgroundData: 'unknown',
+				lastBackgroundRun: null,
+				manufacturer: '',
+				phone: true
+			};
+		}
+	},
+	async openSetting(target: NotifySettingTarget): Promise<boolean> {
+		const n = native();
+		if (n?.openNotifySetting) return !!n.openNotifySetting(target);
+		if (n?.appSettings) {
+			n.appSettings();
+			return true;
+		}
+		return false;
+	},
+	async scheduleTest(title: string, body: string, delayMs: number): Promise<boolean> {
+		const n = native();
+		return !!n?.scheduleTestNotify?.(title, body, delayMs);
+	},
+	cancelTest() {
+		native()?.cancelTestNotify?.();
+	}
+};
+
 export const platform: Platform = {
 	appLinks,
 	background,
@@ -289,6 +376,7 @@ export const platform: Platform = {
 	target: 'mobile',
 	label: 'beta',
 	notifier: nativeNotifier,
+	notifyDiagnostics,
 	packaged: true,
 	relayUrl: () => PUBLIC_RELAY,
 	publicOrigin: () => PUBLIC_ORIGIN,

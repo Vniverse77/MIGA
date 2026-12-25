@@ -45,11 +45,14 @@ class MigaWatchService : Service() {
   private var destroyed = false
   private var backoffMs = MIN_BACKOFF_MS
   private var netCallback: ConnectivityManager.NetworkCallback? = null
+  private var testRunnable: Runnable? = null
+  private var testOnly = false
 
   private val pingRunnable = object : Runnable {
     override fun run() {
       val sock = ws ?: return
       sock.send("""{"t":"ping"}""")
+      MigaService.markBackgroundRun(this@MigaWatchService)
       handler.postDelayed(this, JSON_PING_MS)
     }
   }
@@ -73,14 +76,34 @@ class MigaWatchService : Service() {
       ACTION_UI_DESTROYED -> uiState = UiState.DESTROYED
       ACTION_HANDLED -> markHandled(intent.getStringExtra(EXTRA_ID) ?: "")
       ACTION_CONFIGURE -> configure(intent)
+      ACTION_TEST_NOTIFY -> return scheduleTest(intent)
+      ACTION_CANCEL_TEST -> {
+        testRunnable?.let { handler.removeCallbacks(it) }
+        testRunnable = null
+        if (testOnly) {
+          stopSelf()
+          return START_NOT_STICKY
+        }
+      }
       ACTION_CLEAR -> {
+        testRunnable?.let { handler.removeCallbacks(it) }
+        testRunnable = null
         closeSocket()
         watchPrefs().edit().clear().commit()
+        MigaService.clearBackgroundRun(this)
         stopSelf()
         return START_NOT_STICKY
       }
     }
 
+    testOnly = false
+    if (!enterForeground()) return START_NOT_STICKY
+    MigaService.markBackgroundRun(this)
+    ensureSocket()
+    return START_STICKY
+  }
+
+  private fun enterForeground(): Boolean {
     MigaService.ensureChannels(this)
     val note = MigaService.statusNote(this)
     try {
@@ -92,14 +115,35 @@ class MigaWatchService : Service() {
     } catch (_: IllegalStateException) {
       // Android 12+ may refuse a start from the background; the next opening of the app starts it again.
       stopSelf()
-      return START_NOT_STICKY
+      return false
     }
     if (lock == null) {
       lock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "miga:watch").apply { setReferenceCounted(false); acquire() }
     }
-    ensureSocket()
-    return START_STICKY
+    return true
+  }
+
+  // Fires the delayed test notification on the same message channel, even if the screen is locked or the app was closed.
+  private fun scheduleTest(intent: Intent): Int {
+    val bgEnabled = intent.getBooleanExtra(EXTRA_BG, true)
+    val title = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "MIGA"
+    val body = intent.getStringExtra(EXTRA_BODY)?.takeIf { it.isNotBlank() } ?: getString(R.string.miga_new_message)
+    val delayMs = intent.getLongExtra(EXTRA_DELAY_MS, 15_000L).coerceIn(1_000L, 60_000L)
+    if (!enterForeground()) return START_NOT_STICKY
+    testOnly = !bgEnabled
+    testRunnable?.let { handler.removeCallbacks(it) }
+    val run = Runnable {
+      testRunnable = null
+      if (!destroyed) {
+        MigaService.postMessageNote(this, TEST_TAG, TEST_NOTE_ID, title, body, false, TEST_TAG)
+      }
+      if (testOnly) stopSelf()
+    }
+    testRunnable = run
+    handler.postDelayed(run, delayMs)
+    if (bgEnabled) ensureSocket()
+    return if (testOnly) START_NOT_STICKY else START_STICKY
   }
 
   private fun configure(intent: Intent) {
@@ -118,7 +162,7 @@ class MigaWatchService : Service() {
   // Keeping the service running after task removal is the point of MIGA closed-app wakeups.
   override fun onTaskRemoved(rootIntent: Intent?) {
     uiState = UiState.DESTROYED
-    ensureSocket()
+    if (!testOnly) ensureSocket()
     super.onTaskRemoved(rootIntent)
   }
 
@@ -229,6 +273,7 @@ class MigaWatchService : Service() {
             handler.post {
               if (!destroyed && gen == generation && ws === webSocket) {
                 backoffMs = MIN_BACKOFF_MS
+                MigaService.markBackgroundRun(this@MigaWatchService)
                 handler.removeCallbacks(pingRunnable)
                 handler.postDelayed(pingRunnable, JSON_PING_MS)
               }
@@ -240,7 +285,10 @@ class MigaWatchService : Service() {
             val ts = obj.optLong("ts", 0L)
             if (id.isEmpty()) return
             handler.post {
-              if (!destroyed && gen == generation) handleWake(id, from, ts)
+              if (!destroyed && gen == generation) {
+                MigaService.markBackgroundRun(this@MigaWatchService)
+                handleWake(id, from, ts)
+              }
             }
           }
         }
@@ -299,30 +347,8 @@ class MigaWatchService : Service() {
     addCapped(notifiedIds, id)
     val last = watchPrefs().getLong("lastTs", 0L)
     if (ts > last) watchPrefs().edit().putLong("lastTs", ts).apply()
-    if (!MigaService.canNotify(this)) return
     val tag = if (from.isNotEmpty()) "chat-$from" else "wake"
-    val openIntent = Intent(this, MainActivity::class.java)
-      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-      .putExtra("miga_tag", tag)
-    val open = PendingIntent.getActivity(
-      this, WAKE_NOTE_ID, openIntent,
-      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-    )
-    val note = NotificationCompat.Builder(this, MigaService.CHANNEL_MESSAGES)
-      .setSmallIcon(R.drawable.ic_stat_miga)
-      .setContentTitle("MIGA")
-      .setContentText(getString(R.string.miga_new_message))
-      .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-      .setPriority(NotificationCompat.PRIORITY_HIGH)
-      .setAutoCancel(true)
-      .setOnlyAlertOnce(false)
-      .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-      .setContentIntent(open)
-      .build()
-    try {
-      NotificationManagerCompat.from(this).notify(WAKE_TAG, WAKE_NOTE_ID, note)
-    } catch (_: SecurityException) {
-    }
+    MigaService.postMessageNote(this, WAKE_TAG, WAKE_NOTE_ID, "MIGA", getString(R.string.miga_new_message), false, tag)
   }
 
   private data class WatchConfig(val url: String, val address: String, val token: String) {
@@ -369,14 +395,22 @@ class MigaWatchService : Service() {
     const val ACTION_UI_FOREGROUND = "com.vniverse77.miga.UI_FOREGROUND"
     const val ACTION_UI_BACKGROUND = "com.vniverse77.miga.UI_BACKGROUND"
     const val ACTION_UI_DESTROYED = "com.vniverse77.miga.UI_DESTROYED"
+    const val ACTION_TEST_NOTIFY = "com.vniverse77.miga.TEST_NOTIFY"
+    const val ACTION_CANCEL_TEST = "com.vniverse77.miga.CANCEL_TEST"
     const val EXTRA_URL = "url"
     const val EXTRA_ADDRESS = "address"
     const val EXTRA_TOKEN = "token"
     const val EXTRA_QUIET = "quiet"
     const val EXTRA_ID = "id"
+    const val EXTRA_TITLE = "title"
+    const val EXTRA_BODY = "body"
+    const val EXTRA_DELAY_MS = "delay_ms"
+    const val EXTRA_BG = "bg"
 
     private const val WAKE_NOTE_ID = 3
     private const val WAKE_TAG = "miga_wake"
+    private const val TEST_NOTE_ID = 2
+    private const val TEST_TAG = "miga_test"
     private const val MIN_BACKOFF_MS = 2_000L
     private const val MAX_BACKOFF_MS = 60_000L
     private const val JSON_PING_MS = 30_000L

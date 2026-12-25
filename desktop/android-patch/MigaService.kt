@@ -37,6 +37,7 @@ class MigaService : Service() {
       lock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "miga:connection").apply { setReferenceCounted(false); acquire() }
     }
+    markBackgroundRun(this)
     // Without its page this process has nothing to do; MigaWatchService covers the closed app.
     return START_NOT_STICKY
   }
@@ -95,5 +96,75 @@ class MigaService : Service() {
     }
 
     fun canNotify(context: Context): Boolean = NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+    // Shared message notification builder used by MainActivity, MigaWatchService wakeups and the notification check test.
+    fun postMessageNote(
+      context: Context,
+      tag: String,
+      noteId: Int,
+      title: String,
+      body: String,
+      quiet: Boolean = false,
+      openTag: String = tag
+    ): Boolean {
+      if (!canNotify(context)) return false
+      ensureChannels(context)
+      val openIntent = Intent(context, MainActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        .putExtra("miga_tag", openTag)
+      val open = PendingIntent.getActivity(
+        context, openTag.hashCode(), openIntent,
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+      )
+      val note = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+        .setSmallIcon(R.drawable.ic_stat_miga)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        .setSilent(quiet)
+        .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setAutoCancel(true)
+        .setOnlyAlertOnce(false)
+        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        .setContentIntent(open)
+        .build()
+      return try {
+        NotificationManagerCompat.from(context).notify(tag, noteId, note)
+        true
+      } catch (_: SecurityException) {
+        false
+      }
+    }
+
+    // Stored in a tiny file (not SharedPreferences) so MainActivity and :watch always read the latest value across processes.
+    private const val WATCH_SEEN_FILE = "miga_watch_seen.txt"
+
+    fun markBackgroundRun(context: Context, nowMs: Long = System.currentTimeMillis()) {
+      try {
+        val tmp = java.io.File(context.filesDir, "$WATCH_SEEN_FILE.tmp")
+        val dst = java.io.File(context.filesDir, WATCH_SEEN_FILE)
+        tmp.writeText(nowMs.toString())
+        if (!tmp.renameTo(dst)) dst.writeText(nowMs.toString())
+      } catch (_: Exception) {
+      }
+    }
+
+    fun clearBackgroundRun(context: Context) {
+      try {
+        java.io.File(context.filesDir, WATCH_SEEN_FILE).delete()
+        java.io.File(context.filesDir, "$WATCH_SEEN_FILE.tmp").delete()
+      } catch (_: Exception) {
+      }
+    }
+
+    fun lastBackgroundRun(context: Context): Long {
+      return try {
+        val f = java.io.File(context.filesDir, WATCH_SEEN_FILE)
+        if (!f.exists()) 0L else f.readText().trim().toLongOrNull() ?: 0L
+      } catch (_: Exception) {
+        0L
+      }
+    }
   }
 }

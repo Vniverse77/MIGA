@@ -84,6 +84,7 @@ const KEY_UNREAD = 'miga.unread';
 const KEY_MUTED = 'miga.muted';
 const KEY_NOTIFY = 'miga.notify';
 const KEY_NOTIFY_BANNER = 'miga.notify-banner';
+const KEY_NOTIFY_TEST = 'miga.notify-test';
 const KEY_TOMBS = 'miga.tombs';
 const KEY_HX = 'miga.hx';
 const KEY_BACKUP = 'miga.backup';
@@ -565,6 +566,7 @@ export async function eraseAll(): Promise<void> {
 		KEY_PINS,
 		KEY_NOTIFY,
 		KEY_NOTIFY_BANNER,
+		KEY_NOTIFY_TEST,
 		KEY_TOMBS,
 		KEY_HX,
 		KEY_BACKUP,

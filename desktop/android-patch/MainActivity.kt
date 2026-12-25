@@ -7,15 +7,19 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import android.Manifest
+import android.app.ActivityManager
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -408,29 +412,176 @@ class MainActivity : TauriActivity() {
     fun notifyQuiet(tag: String, title: String, body: String) = post(tag, title, body, true)
 
     private fun post(tag: String, title: String, body: String, quiet: Boolean) {
-      if (!MigaService.canNotify(this@MainActivity)) return
-      val open = PendingIntent.getActivity(
-        this@MainActivity, tag.hashCode(),
-        Intent(this@MainActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("miga_tag", tag),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-      )
-      val note = NotificationCompat.Builder(this@MainActivity, MigaService.CHANNEL_MESSAGES)
-        .setSmallIcon(R.drawable.ic_stat_miga)
-        .setContentTitle(title)
-        .setContentText(body)
-        .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-        .setSilent(quiet)
-        .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-        .setPriority(NotificationCompat.PRIORITY_HIGH)
-        .setAutoCancel(true)
-        .setOnlyAlertOnce(false)
-        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-        .setContentIntent(open)
-        .build()
+      MigaService.postMessageNote(this@MainActivity, tag, 2, title, body, quiet, tag)
+    }
+
+    // Real system notification and background diagnostics for Settings > Notifications > Check notifications.
+    @JavascriptInterface
+    fun notifyDiagnostics(): String {
+      MigaService.ensureChannels(this@MainActivity)
+      val canNotify = MigaService.canNotify(this@MainActivity)
+      val asked = prefs().getBoolean("asked_notify", false)
+      val permGranted = Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+      val rationale = Build.VERSION.SDK_INT >= 33 &&
+        ActivityCompat.shouldShowRequestPermissionRationale(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS)
+      val permission = when {
+        canNotify -> "granted"
+        Build.VERSION.SDK_INT >= 33 && !asked && !permGranted -> "default"
+        else -> "denied"
+      }
+      val canAsk = !canNotify && Build.VERSION.SDK_INT >= 33 && !permGranted && (!asked || rationale)
+
+      val channel = if (Build.VERSION.SDK_INT < 26) {
+        "unsupported"
+      } else {
+        val nm = getSystemService(NotificationManager::class.java)
+        val ch = nm?.getNotificationChannel(MigaService.CHANNEL_MESSAGES)
+        when {
+          ch == null || ch.importance == NotificationManager.IMPORTANCE_NONE -> "off"
+          ch.importance <= NotificationManager.IMPORTANCE_LOW -> "silent"
+          ch.sound == null && !ch.shouldVibrate() -> "silent"
+          else -> "ok"
+        }
+      }
+
+      val bg = if (prefs().getBoolean("bg", true)) "on" else "off"
+
+      val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+      val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+      val ignoring = pm?.isIgnoringBatteryOptimizations(packageName) == true
+      val bgRestricted = Build.VERSION.SDK_INT >= 28 && am?.isBackgroundRestricted == true
+      val battery = if (ignoring && !bgRestricted) "unrestricted" else "restricted"
+
+      val backgroundData = if (Build.VERSION.SDK_INT < 24) {
+        "unknown"
+      } else {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        when (cm?.restrictBackgroundStatus) {
+          ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED -> "restricted"
+          ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED,
+          ConnectivityManager.RESTRICT_BACKGROUND_STATUS_WHITELISTED -> "ok"
+          else -> "unknown"
+        }
+      }
+
+      val lastRun = MigaService.lastBackgroundRun(this@MainActivity)
+      return org.json.JSONObject()
+        .put("permission", permission)
+        .put("canAsk", canAsk)
+        .put("channel", channel)
+        .put("background", bg)
+        .put("battery", battery)
+        .put("backgroundData", backgroundData)
+        .put("lastBackgroundRun", if (lastRun > 0L) lastRun else org.json.JSONObject.NULL)
+        .put("manufacturer", Build.MANUFACTURER ?: "")
+        .put("phone", true)
+        .toString()
+    }
+
+    private fun appDetailsIntent(): Intent =
+      Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+
+    private fun appNotifyIntent(): Intent =
+      if (Build.VERSION.SDK_INT >= 26) {
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+      } else {
+        appDetailsIntent()
+      }
+
+    // Tries exact system or vendor pages in order, always falling back to app details and never throwing on a missing page.
+    private fun tryStart(vararg intents: Intent): Boolean {
+      for (i in intents) {
+        try {
+          startActivity(i)
+          return true
+        } catch (_: Throwable) {
+        }
+      }
+      return false
+    }
+
+    // Opens the right settings page for each diagnostic or brand step. Uses no restricted permissions.
+    @JavascriptInterface
+    fun openNotifySetting(target: String): Boolean {
+      val opened = java.util.concurrent.atomic.AtomicBoolean(false)
+      val done = java.util.concurrent.CountDownLatch(1)
+      runOnUiThread {
+        try {
+          val ok = when (target) {
+            "permission" -> tryStart(appNotifyIntent(), appDetailsIntent())
+            "channel" -> {
+              if (Build.VERSION.SDK_INT >= 26) {
+                val ch = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                  .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                  .putExtra(Settings.EXTRA_CHANNEL_ID, MigaService.CHANNEL_MESSAGES)
+                tryStart(ch, appNotifyIntent(), appDetailsIntent())
+              } else {
+                tryStart(appNotifyIntent(), appDetailsIntent())
+              }
+            }
+            "battery" -> tryStart(appDetailsIntent(), Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            "background_data" -> {
+              if (Build.VERSION.SDK_INT >= 24) {
+                tryStart(
+                  Intent(Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS, Uri.parse("package:$packageName")),
+                  appDetailsIntent()
+                )
+              } else {
+                tryStart(appDetailsIntent())
+              }
+            }
+            "samsung_sleeping" -> tryStart(
+              Intent().setComponent(ComponentName("com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity")),
+              Intent().setComponent(ComponentName("com.samsung.android.sm_cn", "com.samsung.android.sm.battery.ui.BatteryActivity")),
+              appDetailsIntent()
+            )
+            "xiaomi_autostart" -> tryStart(
+              Intent().setComponent(ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")),
+              appDetailsIntent()
+            )
+            "xiaomi_battery" -> tryStart(
+              Intent().setComponent(ComponentName("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity"))
+                .putExtra("package_name", packageName)
+                .putExtra("package_label", getString(R.string.app_name)),
+              appDetailsIntent()
+            )
+            else -> tryStart(appDetailsIntent())
+          }
+          opened.set(ok)
+        } finally {
+          done.countDown()
+        }
+      }
       try {
-        NotificationManagerCompat.from(this@MainActivity).notify(tag, 2, note)
-      } catch (e: SecurityException) {
-        // permission revoked in the meantime
+        done.await(2, java.util.concurrent.TimeUnit.SECONDS)
+      } catch (_: InterruptedException) {
+      }
+      return opened.get()
+    }
+
+    // Schedules the 15-second delayed test notification in :watch so it still fires if the screen is locked or MIGA is closed.
+    @JavascriptInterface
+    fun scheduleTestNotify(title: String, body: String, delayMs: Int): Boolean {
+      val intent = Intent(this@MainActivity, MigaWatchService::class.java)
+        .setAction(MigaWatchService.ACTION_TEST_NOTIFY)
+        .putExtra(MigaWatchService.EXTRA_TITLE, title.take(120))
+        .putExtra(MigaWatchService.EXTRA_BODY, body.take(240))
+        .putExtra(MigaWatchService.EXTRA_DELAY_MS, delayMs.toLong().coerceIn(1_000L, 60_000L))
+        .putExtra(MigaWatchService.EXTRA_BG, prefs().getBoolean("bg", true))
+      return try {
+        ContextCompat.startForegroundService(this@MainActivity, intent)
+        true
+      } catch (_: Exception) {
+        false
+      }
+    }
+
+    @JavascriptInterface
+    fun cancelTestNotify() {
+      try {
+        startService(Intent(this@MainActivity, MigaWatchService::class.java).setAction(MigaWatchService.ACTION_CANCEL_TEST))
+      } catch (_: Exception) {
       }
     }
 
