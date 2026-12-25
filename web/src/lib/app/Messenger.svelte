@@ -4,6 +4,7 @@
 	import { loadEnterSends, saveEnterSends, sendsOnEnter } from '../enter-key';
 	import { platform } from '../platform';
 	import { inFront, pageShown } from '../platform/front';
+	import { createAway } from '../away';
 	import { clipboardAvailable, copyText, imagesFrom, nativeImage } from '../clipboard';
 	import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './ConfirmDialog.svelte';
 	import LockScreen from './LockScreen.svelte';
@@ -284,7 +285,7 @@
 	function stickToBottom(): void {
 		void tick().then(() => {
 			const el = scroller;
-			if (pageLive && el && !farFromBottom && !suppressAutoScroll) el.scrollTop = el.scrollHeight;
+			if (pageLive && el && !farFromBottom && !suppressAutoScroll && away.follow()) el.scrollTop = el.scrollHeight;
 		});
 	}
 	const ephTs = new Map<string, number>();
@@ -1709,12 +1710,13 @@
 		const stopLock = appLock.start();
 		const onVisible = () => {
 			visible = pageShown();
+			lookAgain();
 			if (visible) void refreshPermission();
 			if (document.visibilityState === 'hidden') flushDraftsNow();
 		};
 		const onPause = () => flushDraftsNow();
 		const onWindowFocus = () => {
-			if (pageShown()) { void refreshPermission(); checkSeen(); }
+			if (pageShown()) { void refreshPermission(); lookAgain(); checkSeen(); }
 		};
 		onVisible();
 		pageLock = createPageLock({
@@ -2785,6 +2787,18 @@
 	let lineIds = $state.raw<string[]>([]);
 	let positioned = false;
 	let previousTail = '';
+	const away = createAway(() => pageShown() && inFront());
+	let returns = $state(0);
+	/** Back after messages arrived unseen: the same path as opening the chat. */
+	function lookAgain(): void {
+		const step = away.back(belowCount, !farFromBottom);
+		if (step === 'end') jumpToLatest();
+		if (step !== 'line') return;
+		// Drawn here, outside an effect, so the line is in the page before it is scrolled to.
+		drawFromLine();
+		pinnedChatKey = '';
+		returns++;
+	}
 	const openKey = $derived(pageLive && view === 'chat' && active && (!activeGroup || gc?.loadedGid === active) ? active : '');
 	const belowCount = $derived(active ? (activeGroup ? gc?.unread[active]?.n : unread[active]) ?? 0 : 0);
 
@@ -2793,7 +2807,9 @@
 		const key = openKey;
 		const tail = fullList.at(-1);
 		const id = tail ? itemKey(tail) : '';
+		void returns;
 		if (!key || !el) {
+			away.reset();
 			pinnedChatKey = '';
 			cancelOpenPin();
 			return;
@@ -2806,11 +2822,13 @@
 			if (suppressAutoScroll) return;
 			const valid = () => scroller === el && openKey === key && !suppressAutoScroll;
 			if (first) {
+				away.reset();
 				positioned = true;
 				stopOpenPin = holdOpening(el, valid, updateReading);
-			} else if (changed && !farFromBottom) {
-				cancelOpenPin();
-				el.scrollTop = el.scrollHeight;
+			} else if (changed) {
+				const follow = away.follow();
+				if (!follow || !farFromBottom) cancelOpenPin();
+				if (follow && !farFromBottom) el.scrollTop = el.scrollHeight;
 			}
 			void tick().then(() => { if (valid()) updateReading(); });
 		});
@@ -2874,17 +2892,21 @@
 	let shownFor = '';
 	let shownLen = 0;
 	const fullList = $derived<(Message | GroupMessage)[]>(activeGroup ? gTimeline : activeMessages);
+	function drawFromLine(): void {
+		positioned = false;
+		cancelOpenPin();
+		const start = opening(fullList, openKey ? belowCount : 0);
+		shownCount = start.count;
+		lineIds = start.ids;
+		shownLen = fullList.length;
+	}
 	$effect.pre(() => {
 		const key = openKey;
 		const len = fullList.length;
 		untrack(() => {
 			if (key !== shownFor) {
 				shownFor = key;
-				positioned = false;
-				cancelOpenPin();
-				const start = opening(fullList, key ? belowCount : 0);
-				shownCount = start.count;
-				lineIds = start.ids;
+				drawFromLine();
 			} else if ((farFromBottom || lineIds.length) && len > shownLen) {
 				shownCount += len - shownLen;
 			}
