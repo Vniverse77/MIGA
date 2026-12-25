@@ -127,6 +127,20 @@ export class BackupWriteError extends Error {
 /** Where the backup file lives: `place` is what the person sees, `ref` what the platform needs to find it again. */
 export type BackupPlace = { place: string; ref: string; created?: boolean };
 
+/** A `.miga` file listed from the Android MIGA folder (Step 3). `head` holds the first 67 bytes (header + tag). */
+export type FoundBackup = {
+	name: string;
+	ref: string;
+	place: string;
+	size: number;
+	mtime: number;
+	writable: boolean;
+	head: Uint8Array;
+};
+
+export type BackupFindStatus = 'ok' | 'none' | 'no_grant' | 'wrong_folder' | 'cancelled';
+export type BackupFindResult = { status: BackupFindStatus; files: FoundBackup[] };
+
 /**
  * The file that automatic backup rewrites. The person picks it once (`pick`, from a tap); after that `write` replaces its
  * content without asking. Nothing is uploaded: the place is on this device or on storage the person chose.
@@ -145,6 +159,11 @@ export interface BackupTarget {
 	readonly folder?: string;
 	/** A new file in `folder`, without asking; it is created by the first `write`. Null where that is not possible (`pick` is used instead). */
 	auto?(name: string): Promise<BackupPlace | null>;
+	/**
+	 * Android 10+: lists `.miga` files in the MIGA folder. `ask` false uses an existing folder grant; `ask` true opens the
+	 * system folder screen from a tap. Absent on platforms without folder search.
+	 */
+	find?(ask: boolean): Promise<BackupFindResult>;
 	/**
 	 * Replaces the file. Throws BackupWriteError. Answers with the real place when this write created the file (a place
 	 * from `auto` exists only once it has content), otherwise with nothing.

@@ -670,3 +670,27 @@ Deno.test('app lock forgotten-code path accepts the passphrase after a take-over
 	assert.equal(await backupKeyMatches(PASS, cfg), true);
 	assert.equal(await backupKeyMatches('wrong passphrase!!', cfg), false);
 });
+
+Deno.test('found file that is not writable or lost its grant takes the copy route and leaves the original untouched', async () => {
+	ls.clear();
+	const d = device();
+	d.folder = true;
+	const { bytes, content } = await madeFile(d);
+	d.files.set('tree:readonly.miga', bytes.slice());
+	// Non-writable found file -> RestoreDialog omits place -> copy route.
+	assert.equal(await d.auto.takeOver(bytes, PASS, content, id, undefined), true);
+	const copyRef1 = loadAutoBackup()!.ref;
+	assert.notEqual(copyRef1, 'tree:readonly.miga');
+	assert.equal(same(d.file('tree:readonly.miga'), bytes), true);
+	assert.equal(same(d.file(copyRef1), bytes), true);
+
+	// Writable place whose grant vanished (e.g. old account replaced in the same tree) -> check fails -> falls back to copy route.
+	ls.clear();
+	const e = device();
+	e.folder = true;
+	const made2 = await madeFile(e);
+	assert.equal(await e.auto.takeOver(made2.bytes, PASS, made2.content, id, { place: 'Documents/MIGA/gone.miga', ref: 'tree:gone.miga' }), true);
+	const copyRef2 = loadAutoBackup()!.ref;
+	assert.notEqual(copyRef2, 'tree:gone.miga');
+	assert.equal(same(e.file(copyRef2), made2.bytes), true);
+});

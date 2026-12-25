@@ -1,9 +1,13 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { BackupError, hexToBytesSafe, openRecoveryCode, parseRecoveryCode } from '../backup';
 	import { decodeBackup, type BackupContent } from '../backup-data';
-	import { sizeOf } from '../format';
+	import { dateTimeOf, sizeOf } from '../format';
 	import { t, type MessageKey } from '../i18n.svelte';
+	import { platform } from '../platform';
+	import type { FoundBackup } from '../platform/types';
 	import type { Scanned } from '../qr';
+	import { validFoundBackups } from '../restore-after';
 	import { MAX_FILE, checkBackupFile, restoreProblem } from '../restore-file';
 	import Icon from './Icon.svelte';
 	import PassphraseField from './PassphraseField.svelte';
@@ -24,11 +28,17 @@
 	} = $props();
 
 	type Source =
+		| { kind: 'found'; file: FoundBackup }
 		| { kind: 'file'; name: string; size: number; bytes: Uint8Array }
 		| { kind: 'code'; text: string }
 		| { kind: 'raw'; secret: Uint8Array };
 
+	const canFindFolder = !!platform.backupTarget.find && !!platform.backupTarget.folder;
 	let source = $state<Source | null>(null);
+	let foundList = $state<FoundBackup[]>([]);
+	let showOthers = $state(false);
+	let finding = $state(false);
+	let codeMode = $state(false);
 	let pass = $state('');
 	let pasted = $state('');
 	let busy = $state(false);
@@ -37,9 +47,62 @@
 	let dragging = $state(false);
 	let scanning = $state(false);
 	let input = $state<HTMLInputElement | null>(null);
+	let alive = true;
+
+	onMount(() => {
+		if (canFindFolder) void scanFolder(false);
+		return () => {
+			alive = false;
+		};
+	});
 
 	function setError(key: MessageKey): void {
 		error = t(key);
+	}
+
+	async function scanFolder(ask: boolean): Promise<void> {
+		if (!platform.backupTarget.find || finding) return;
+		finding = true;
+		if (ask) error = '';
+		try {
+			const res = await platform.backupTarget.find(ask);
+			if (!alive) return;
+			if (res.status === 'wrong_folder') {
+				setError('rs_folder_wrong');
+				return;
+			}
+			if (res.status === 'cancelled') {
+				if (ask) setError('rs_folder_cancel');
+				return;
+			}
+			if (res.status === 'ok') {
+				const valid = validFoundBackups(res.files);
+				if (valid.length) {
+					foundList = valid;
+					source = { kind: 'found', file: valid[0] };
+					error = '';
+					wrong = false;
+					showOthers = false;
+					codeMode = false;
+					return;
+				}
+				foundList = [];
+				if (ask || res.files.length) setError('rs_folder_none');
+				return;
+			}
+			if (res.status === 'none') {
+				foundList = [];
+				if (ask) setError('rs_folder_none');
+			}
+		} finally {
+			if (alive) finding = false;
+		}
+	}
+
+	function pickFound(file: FoundBackup): void {
+		source = { kind: 'found', file };
+		error = '';
+		wrong = false;
 	}
 
 	async function takeFile(file: File | undefined): Promise<void> {
@@ -88,6 +151,8 @@
 		pass = '';
 		error = '';
 		wrong = false;
+		showOthers = false;
+		codeMode = false;
 	}
 
 	async function restore(): Promise<void> {
@@ -98,7 +163,29 @@
 		wrong = false;
 		let stage: 'opening' | 'applying' = 'opening';
 		try {
-			if (source.kind === 'file') {
+			if (source.kind === 'found') {
+				const chosen = source.file;
+				const bytes = await platform.backupTarget.read(chosen.ref).catch(() => null);
+				if (!bytes) {
+					setError('rs_read');
+					return;
+				}
+				const problem = checkBackupFile(bytes);
+				if (problem) {
+					setError(problem);
+					return;
+				}
+				const content = await decodeBackup(bytes, pass);
+				const secret = hexToBytesSafe(content.secret);
+				if (!secret) throw new BackupError('format');
+				stage = 'applying';
+				await onrestore({
+					secret,
+					content,
+					file: { bytes, passphrase: pass, place: chosen.writable ? { place: chosen.place, ref: chosen.ref } : undefined }
+				});
+				source = null;
+			} else if (source.kind === 'file') {
 				const content = await decodeBackup(source.bytes, pass);
 				const secret = hexToBytesSafe(content.secret);
 				if (!secret) throw new BackupError('format');
@@ -118,6 +205,7 @@
 			if (stage === 'applying') console.error('restore: storing the opened backup failed', e);
 			const problem = restoreProblem(e, stage);
 			wrong = problem === 'rs_wrong';
+			if (wrong && source?.kind === 'found' && foundList.length > 1) showOthers = true;
 			setError(problem);
 		} finally {
 			busy = false;
@@ -141,34 +229,72 @@
 		{ondrop}
 	>
 		{#if !source}
-			<p class="lead">{t('rs_intro')}</p>
 			<input bind:this={input} type="file" hidden onchange={(e) => (void takeFile(e.currentTarget.files?.[0]), (e.currentTarget.value = ''))} />
-			<button type="button" class="drop" onclick={() => input?.click()}>
-				<Icon name="upload" size={22} />
-				<strong>{t('rs_file')}</strong>
-				<small>{t('rs_drop')}</small>
-			</button>
-			<div class="or"><span>{t('rs_or')}</span></div>
-			<label class="field">
-				<span class="label">{t('rs_code')}</span>
-				<textarea
-					rows="3"
-					bind:value={pasted}
-					oninput={onPaste}
-					placeholder="XXXXX-XXXXX-XXXXX-…"
-					autocomplete="off"
-					autocapitalize="characters"
-					spellcheck="false"
-				></textarea>
-			</label>
-			<button type="button" class="btn" onclick={() => (scanning = true)}><Icon name="scan" size={16} />{t('scan_button')}</button>
-			{#if error}<p class="error" role="alert">{error}</p>{/if}
+			{#if canFindFolder && !codeMode}
+				<p class="lead">{t('rs_folder_intro')}</p>
+				<button type="button" class="btn primary" disabled={finding} onclick={() => void scanFolder(true)}>
+					{t('rs_folder_open')}
+				</button>
+				{#if error}<p class="error" role="alert">{error}</p>{/if}
+				<div class="quiet-links">
+					<button type="button" class="quiet" disabled={finding} onclick={() => input?.click()}>{t('rs_folder_link_file')}</button>
+					<button type="button" class="quiet" disabled={finding} onclick={() => ((codeMode = true), (error = ''))}>{t('rs_code')}</button>
+				</div>
+			{:else if canFindFolder && codeMode}
+				<label class="field">
+					<span class="label">{t('rs_code')}</span>
+					<textarea
+						rows="3"
+						bind:value={pasted}
+						oninput={onPaste}
+						placeholder="XXXXX-XXXXX-XXXXX-…"
+						autocomplete="off"
+						autocapitalize="characters"
+						spellcheck="false"
+					></textarea>
+				</label>
+				<button type="button" class="btn" onclick={() => (scanning = true)}><Icon name="scan" size={16} />{t('scan_button')}</button>
+				{#if error}<p class="error" role="alert">{error}</p>{/if}
+				<button type="button" class="quiet" onclick={() => ((codeMode = false), (error = ''))}>{t('rs_back')}</button>
+			{:else}
+				<p class="lead">{t('rs_intro')}</p>
+				<button type="button" class="drop" onclick={() => input?.click()}>
+					<Icon name="upload" size={22} />
+					<strong>{t('rs_file')}</strong>
+					<small>{t('rs_drop')}</small>
+				</button>
+				<div class="or"><span>{t('rs_or')}</span></div>
+				<label class="field">
+					<span class="label">{t('rs_code')}</span>
+					<textarea
+						rows="3"
+						bind:value={pasted}
+						oninput={onPaste}
+						placeholder="XXXXX-XXXXX-XXXXX-…"
+						autocomplete="off"
+						autocapitalize="characters"
+						spellcheck="false"
+					></textarea>
+				</label>
+				<button type="button" class="btn" onclick={() => (scanning = true)}><Icon name="scan" size={16} />{t('scan_button')}</button>
+				{#if error}<p class="error" role="alert">{error}</p>{/if}
+			{/if}
 		{:else}
 			<div class="picked">
-				<span class="glyph"><Icon name={source.kind === 'file' ? 'file' : source.kind === 'code' ? 'qr' : 'key'} size={20} /></span>
+				<span class="glyph"><Icon name={source.kind === 'file' || source.kind === 'found' ? 'file' : source.kind === 'code' ? 'qr' : 'key'} size={20} /></span>
 				<span class="what">
-					<strong>{source.kind === 'file' ? source.name : source.kind === 'code' ? t('rs_found_code') : t('rs_found_raw')}</strong>
-					<small>{source.kind === 'file' ? sizeOf(source.size) : source.kind === 'code' ? t('rs_found_code_sub') : t('rs_found_raw_sub')}</small>
+					<strong>{source.kind === 'found' ? source.file.name : source.kind === 'file' ? source.name : source.kind === 'code' ? t('rs_found_code') : t('rs_found_raw')}</strong>
+					<small>
+						{#if source.kind === 'found'}
+							{source.file.mtime ? dateTimeOf(source.file.mtime) : sizeOf(source.file.size)}
+						{:else if source.kind === 'file'}
+							{sizeOf(source.size)}
+						{:else if source.kind === 'code'}
+							{t('rs_found_code_sub')}
+						{:else}
+							{t('rs_found_raw_sub')}
+						{/if}
+					</small>
 				</span>
 				<button type="button" class="btn change" disabled={busy} onclick={reset}>{t('rs_change')}</button>
 			</div>
@@ -176,6 +302,25 @@
 				<PassphraseField bind:value={pass} label={t('rs_pass')} autofocus invalid={wrong} onenter={restore} />
 			{/if}
 			{#if error}<p class="error" role="alert">{error}</p>{/if}
+			{#if source.kind === 'found' && foundList.length > 1}
+				<div class="others">
+					<button type="button" class="quiet" disabled={busy} onclick={() => (showOthers = !showOthers)}>
+						{t('rs_other')} ({foundList.length - 1})
+					</button>
+					{#if showOthers || wrong}
+						<ul class="other-list">
+							{#each foundList.filter((f) => f.ref !== (source?.kind === 'found' ? source.file.ref : '')) as item (item.ref)}
+								<li>
+									<button type="button" class="other-item" disabled={busy} onclick={() => pickFound(item)}>
+										<strong>{item.name}</strong>
+										<small>{item.mtime ? dateTimeOf(item.mtime) : sizeOf(item.size)}</small>
+									</button>
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				</div>
+			{/if}
 			{#if replacing}
 				<div class="warn">
 					<Icon name="alert" size={18} />
@@ -310,6 +455,69 @@
 	.change {
 		min-height: 2rem;
 		padding: 0 0.7rem;
+	}
+	.quiet-links {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 0.5rem 1.25rem;
+		padding-top: 0.25rem;
+	}
+	.quiet {
+		padding: 0.35rem 0.5rem;
+		border: 0;
+		background: transparent;
+		color: var(--muted);
+		font: inherit;
+		font-size: 0.85rem;
+		cursor: pointer;
+	}
+	.quiet:hover:not(:disabled) {
+		color: var(--text);
+	}
+	.quiet:disabled {
+		opacity: 0.45;
+		cursor: default;
+	}
+	.others {
+		display: grid;
+		gap: 0.35rem;
+		justify-items: start;
+	}
+	.other-list {
+		display: grid;
+		gap: 0.35rem;
+		width: 100%;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.other-item {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		width: 100%;
+		padding: 0.5rem 0.7rem;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		background: var(--bg);
+		color: var(--text);
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.other-item strong {
+		overflow: hidden;
+		font-size: 0.82rem;
+		font-weight: 500;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.other-item small {
+		flex: none;
+		color: var(--muted);
+		font-size: var(--fs-cap);
 	}
 	@media (max-width: 760px), (pointer: coarse) {
 		textarea {

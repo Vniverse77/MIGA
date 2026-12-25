@@ -9,9 +9,9 @@ Object.defineProperty(globalThis, 'localStorage', {
 		removeItem: (k: string) => void ls.delete(k)
 	}
 });
-const { afterRestore, expectedCounts, validFrom, ourCutWrite } = await import('./restore-after.ts');
+const { afterRestore, expectedCounts, validFrom, ourCutWrite, validFoundBackups, isTreeChildBackupId } = await import('./restore-after.ts');
 const { loadAutoBackup, saveAutoBackup } = await import('./storage.ts');
-const { HEADER, MIN_PASSPHRASE } = await import('./backup.ts');
+const { HEADER, MIN_PASSPHRASE, TAG } = await import('./backup.ts');
 const { hexToBytes } = await import('./crypto.ts');
 
 const nativeFolder = { kind: 'native', silent: true, folder: 'Documents/MIGA' };
@@ -113,4 +113,46 @@ Deno.test('ourCutWrite rejects invalid headers and a 27..50-byte salt mismatch',
 	assert.equal(ourCutWrite(prefix(HEADER + 16, (b) => (b[5] = 9)), saltHex), false);
 	assert.equal(ourCutWrite(prefix(HEADER + 16, (b) => (b[7] = 2)), saltHex), false);
 	assert.equal(ourCutWrite(prefix(HEADER + 16, (b) => (b[8] = 1)), saltHex), false);
+});
+
+Deno.test('validFoundBackups picks the newest valid .miga file and skips empty, cut, oversized and foreign files', () => {
+	const goodHead = new Uint8Array(HEADER + TAG);
+	goodHead.set([0x4d, 0x49, 0x47, 0x41]);
+	goodHead[4] = 1;
+	goodHead[5] = 1;
+	goodHead[7] = 1;
+	goodHead[8] = 16;
+	goodHead[9] = 8;
+	goodHead[10] = 2;
+	const newerVersion = goodHead.slice();
+	newerVersion[4] = 2;
+	const cutHead = goodHead.slice(0, 40);
+	const foreign = new Uint8Array(HEADER + TAG).fill(0x55);
+
+	const res = validFoundBackups([
+		{ name: 'miga-backup-2026-12-20.miga', size: 1024, mtime: 1000, head: goodHead },
+		{ name: 'miga-backup-2026-12-25.miga', size: 0, mtime: 9000, head: new Uint8Array() },
+		{ name: 'miga-backup-2026-12-26.miga', size: 40, mtime: 9500, head: cutHead },
+		{ name: 'notes.miga', size: 500, mtime: 9600, head: foreign },
+		{ name: 'future.miga', size: 500, mtime: 9700, head: newerVersion },
+		{ name: 'huge.miga', size: 200 * 1024 * 1024, mtime: 9800, head: goodHead },
+		{ name: 'not-miga.txt', size: 500, mtime: 9900, head: goodHead },
+		{ name: 'miga-backup-2026-12-24.miga', size: 2048, mtime: 5000, head: goodHead },
+		{ name: 'miga-backup-2026-12-23.miga', size: 2048, mtime: 5000, head: goodHead }
+	]);
+	assert.deepEqual(
+		res.map((f) => f.name),
+		['miga-backup-2026-12-24.miga', 'miga-backup-2026-12-23.miga', 'miga-backup-2026-12-20.miga']
+	);
+});
+
+Deno.test('isTreeChildBackupId accepts only direct .miga children of the granted tree', () => {
+	assert.equal(isTreeChildBackupId('primary:Documents/MIGA', 'primary:Documents/MIGA/a.miga'), true);
+	assert.equal(isTreeChildBackupId('primary:', 'primary:a.miga'), true);
+	assert.equal(isTreeChildBackupId('primary:Documents/MIGA', 'primary:Documents/MIGA/sub/a.miga'), false);
+	assert.equal(isTreeChildBackupId('primary:Documents/MIGA', 'primary:Documents/MIGA/notes.txt'), false);
+	assert.equal(isTreeChildBackupId('primary:Documents/MIGA', 'primary:Documents/Other/a.miga'), false);
+	assert.equal(isTreeChildBackupId('primary:Documents/MIGA', 'primary:Documents/MIGA/..'), false);
+	assert.equal(isTreeChildBackupId('primary:Documents/MIGA', 'primary:Documents/MIGA/a\\b.miga'), false);
+	assert.equal(isTreeChildBackupId('primary:', 'primary:Documents/a.miga'), false);
 });

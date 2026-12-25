@@ -2,6 +2,8 @@
 import { HEADER, MIN_PASSPHRASE, parseHeader } from './backup';
 import type { Counts } from './autobackup';
 import type { BackupContent, Snapshot } from './backup-data';
+import type { FoundBackup } from './platform/types';
+import { MAX_FILE, checkBackupFile } from './restore-file';
 import { applyTombs, type Tomb } from './sync';
 import type { AutoBackupConfig } from './storage';
 
@@ -107,4 +109,26 @@ export async function replaceAccountBackup(steps: ReplaceSteps): Promise<void> {
 		}
 		throw e;
 	}
+}
+
+/**
+ * Valid `.miga` backup files found in a folder, newest first.
+ * Empty, cut, oversized, and foreign files are dropped using the 67-byte prefix (header + tag).
+ */
+export function validFoundBackups<T extends Pick<FoundBackup, 'name' | 'size' | 'mtime' | 'head'>>(files: readonly T[]): T[] {
+	return files
+		.filter((f) => f.name.endsWith('.miga') && f.size > 0 && f.size <= MAX_FILE && checkBackupFile(f.head) === null)
+		.sort((a, b) => (b.mtime !== a.mtime ? b.mtime - a.mtime : b.name.localeCompare(a.name)));
+}
+
+/**
+ * Direct `.miga` child check for an Android external-storage tree document id (mirrors MainActivity.isValidTreeBackupDoc).
+ * Rejects subfolders, traversal, and non-`.miga` files.
+ */
+export function isTreeChildBackupId(treeId: string, docId: string): boolean {
+	if (!treeId || !docId) return false;
+	const prefix = treeId.endsWith(':') ? treeId : `${treeId}/`;
+	if (!docId.startsWith(prefix)) return false;
+	const name = docId.slice(prefix.length);
+	return name.length > 0 && !name.includes('/') && !name.includes('\\') && name !== '..' && name.endsWith('.miga');
 }

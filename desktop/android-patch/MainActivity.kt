@@ -197,6 +197,164 @@ class MainActivity : TauriActivity() {
   }
 
   private val maxBackupBytes = 64 * 1024 * 1024
+  private val externalStorageAuthority = "com.android.externalstorage.documents"
+  private val maxFoundBackups = 50
+  private val backupHeadBytes = 67
+  @Volatile private var pendingFindReqId: String? = null
+
+  private fun answerBackupFind(reqId: String?, json: String) {
+    if (reqId == null) return
+    val qId = org.json.JSONObject.quote(reqId)
+    val qJson = org.json.JSONObject.quote(json)
+    runOnUiThread {
+      web?.evaluateJavascript("window.__migaBackupFound && window.__migaBackupFound($qId, $qJson)", null)
+    }
+  }
+
+  private fun releaseTreeGrant(treeUri: Uri) {
+    try {
+      contentResolver.releasePersistableUriPermission(
+        treeUri,
+        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+      )
+    } catch (_: Exception) {
+      // already gone
+    }
+    if (prefs().getString("backup_tree_uri", null) == treeUri.toString()) {
+      prefs().edit().remove("backup_tree_uri").apply()
+    }
+  }
+
+  /**
+   * Lists direct `.miga` children of a persisted external-storage tree grant on a worker thread.
+   * Returns up to 50 files within `maxBackupBytes`, each with the first 67 bytes (header + tag) so the page can check it.
+   */
+  private fun listTreeBackups(treeUri: Uri, reqId: String?, releaseIfEmpty: Boolean, fromAsk: Boolean) {
+    try {
+      if (treeUri.authority != externalStorageAuthority || !DocumentsContract.isTreeUri(treeUri)) {
+        answerBackupFind(reqId, """{"status":"wrong_folder","files":[]}""")
+        return
+      }
+      val treeId = DocumentsContract.getTreeDocumentId(treeUri)
+      val prefix = if (treeId.endsWith(":")) treeId else "$treeId/"
+      val folderLabel = if (treeId.startsWith("primary:")) treeId.removePrefix("primary:").ifEmpty { migaFolder } else treeId
+      val hasWrite = contentResolver.persistedUriPermissions.any { it.uri == treeUri && it.isWritePermission }
+      val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeId)
+      val projection = arrayOf(
+        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        DocumentsContract.Document.COLUMN_MIME_TYPE,
+        DocumentsContract.Document.COLUMN_SIZE,
+        DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+        DocumentsContract.Document.COLUMN_FLAGS
+      )
+      val files = org.json.JSONArray()
+      contentResolver.query(childrenUri, projection, null, null, null)?.use { c ->
+        val iId = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+        val iName = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        val iMime = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+        val iSize = c.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+        val iMod = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+        val iFlags = c.getColumnIndex(DocumentsContract.Document.COLUMN_FLAGS)
+        while (c.moveToNext() && files.length() < maxFoundBackups) {
+          val docId = if (iId >= 0 && !c.isNull(iId)) c.getString(iId) else continue
+          val name = if (iName >= 0 && !c.isNull(iName)) c.getString(iName) else continue
+          val mime = if (iMime >= 0 && !c.isNull(iMime)) c.getString(iMime) else ""
+          if (mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
+          if (!docId.startsWith(prefix)) continue
+          val seg = docId.substring(prefix.length)
+          if (seg.isEmpty() || seg.contains('/') || seg.contains('\\') || seg == ".." || !seg.endsWith(".miga") || !name.endsWith(".miga")) continue
+          val rawSize = if (iSize >= 0 && !c.isNull(iSize)) c.getLong(iSize) else 0L
+          if (rawSize > maxBackupBytes) continue
+          val mtime = if (iMod >= 0 && !c.isNull(iMod)) c.getLong(iMod) else 0L
+          val flags = if (iFlags >= 0 && !c.isNull(iFlags)) c.getInt(iFlags) else 0
+          val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+          val headBuf = ByteArray(backupHeadBytes)
+          var got = 0
+          try {
+            contentResolver.openInputStream(docUri)?.use { input ->
+              while (got < headBuf.size) {
+                val n = input.read(headBuf, got, headBuf.size - got)
+                if (n <= 0) break
+                got += n
+              }
+            }
+          } catch (_: Exception) {
+            got = 0
+          }
+          val headB64 = if (got > 0) Base64.encodeToString(headBuf, 0, got, Base64.NO_WRAP) else ""
+          val writable = hasWrite && ((flags and DocumentsContract.Document.FLAG_SUPPORTS_WRITE) != 0)
+          val size = if (rawSize > 0L) rawSize else got.toLong()
+          files.put(
+            org.json.JSONObject()
+              .put("name", name)
+              .put("uri", docUri.toString())
+              .put("size", size)
+              .put("mtime", if (mtime >= 0) mtime else 0L)
+              .put("writable", writable)
+              .put("head", headB64)
+          )
+        }
+      }
+      if (files.length() == 0) {
+        if (releaseIfEmpty) releaseTreeGrant(treeUri)
+        answerBackupFind(reqId, """{"status":"none","files":[]}""")
+        return
+      }
+      val out = org.json.JSONObject()
+        .put("status", "ok")
+        .put("folder", folderLabel)
+        .put("files", files)
+        .toString()
+      answerBackupFind(reqId, out)
+    } catch (e: Exception) {
+      android.util.Log.w("MIGA", "backup folder list failed", e)
+      if (releaseIfEmpty) releaseTreeGrant(treeUri)
+      val status = if (fromAsk) "none" else "no_grant"
+      answerBackupFind(reqId, """{"status":"$status","files":[]}""")
+    }
+  }
+
+  private val openBackupTree = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    val reqId = pendingFindReqId
+    pendingFindReqId = null
+    val treeUri: Uri? = result.data?.data
+    if (result.resultCode != RESULT_OK || treeUri == null) {
+      answerBackupFind(reqId, """{"status":"cancelled","files":[]}""")
+      return@registerForActivityResult
+    }
+    if (treeUri.authority != externalStorageAuthority || !DocumentsContract.isTreeUri(treeUri)) {
+      answerBackupFind(reqId, """{"status":"wrong_folder","files":[]}""")
+      return@registerForActivityResult
+    }
+    val hadGrant = contentResolver.persistedUriPermissions.any { it.uri == treeUri }
+    val modeFlags = (result.data?.flags ?: 0) and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+    val wantFlags = if (modeFlags != 0) modeFlags else (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+    val persisted = try {
+      contentResolver.takePersistableUriPermission(treeUri, wantFlags)
+      true
+    } catch (_: SecurityException) {
+      if ((wantFlags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0) {
+        try {
+          contentResolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          true
+        } catch (_: Exception) {
+          false
+        }
+      } else {
+        false
+      }
+    } catch (_: Exception) {
+      false
+    }
+    if (!persisted) {
+      answerBackupFind(reqId, """{"status":"wrong_folder","files":[]}""")
+      return@registerForActivityResult
+    }
+    // Persist the grant BEFORE listing or answering the page so app lock or an activity rebuild carries on via find(false).
+    prefs().edit().putString("backup_tree_uri", treeUri.toString()).apply()
+    Thread { listTreeBackups(treeUri, reqId, releaseIfEmpty = !hadGrant, fromAsk = true) }.start()
+  }
 
   // The MIGA folder (Android 10+): Documents/MIGA in shared storage, written through MediaStore. No storage permission and
   // no all-files access is needed, the files stay when the app is removed, and any file manager shows them. The device root
@@ -225,11 +383,29 @@ class MainActivity : TauriActivity() {
     }
   }
 
-  /** Only `content:` documents, and only with a persisted grant for exactly this URI (write for writing, read for reading). */
+  /** True when `uri` is a direct `.miga` child document of a persisted external-storage tree grant. */
+  private fun isValidTreeBackupDoc(uri: Uri, write: Boolean): Boolean {
+    if (uri.scheme != "content" || uri.authority != externalStorageAuthority) return false
+    if (!DocumentsContract.isTreeUri(uri)) return false
+    val treeId = try { DocumentsContract.getTreeDocumentId(uri) } catch (_: Exception) { return false }
+    val docId = try { DocumentsContract.getDocumentId(uri) } catch (_: Exception) { return false }
+    if (treeId.isEmpty() || docId.isEmpty()) return false
+    val prefix = if (treeId.endsWith(":")) treeId else "$treeId/"
+    if (!docId.startsWith(prefix)) return false
+    val name = docId.substring(prefix.length)
+    if (name.isEmpty() || name.contains('/') || name.contains('\\') || name == ".." || !name.endsWith(".miga")) return false
+    val expectedTreeUri = DocumentsContract.buildTreeDocumentUri(externalStorageAuthority, treeId)
+    return contentResolver.persistedUriPermissions.any {
+      it.uri == expectedTreeUri && (if (write) it.isWritePermission else it.isReadPermission)
+    }
+  }
+
+  /** Only `content:` documents with an own backup entry, an exact persisted non-tree grant, or a direct `.miga` child of a persisted tree grant. */
   private fun backupGrant(uri: Uri, write: Boolean): Boolean {
     if (uri.scheme != "content") return false
     if (uri.toString() in ownBackups()) return true
-    return contentResolver.persistedUriPermissions.any { it.uri == uri && (if (write) it.isWritePermission else it.isReadPermission) }
+    if (!DocumentsContract.isTreeUri(uri) && contentResolver.persistedUriPermissions.any { it.uri == uri && (if (write) it.isWritePermission else it.isReadPermission) }) return true
+    return isValidTreeBackupDoc(uri, write)
   }
 
   /** True while the grant for this document is still held and the document exists. */
@@ -1206,15 +1382,72 @@ class MainActivity : TauriActivity() {
       }
     }
 
+    // Finds .miga backup files in a folder on Android 10+. ask=false uses a persisted tree grant; ask=true opens the folder picker.
+    @JavascriptInterface
+    fun findBackupFiles(ask: Boolean, reqId: String) {
+      if (Build.VERSION.SDK_INT < 29) {
+        answerBackupFind(reqId, """{"status":"no_grant","files":[]}""")
+        return
+      }
+      if (!ask) {
+        val persistedTrees = contentResolver.persistedUriPermissions.filter {
+          it.isReadPermission && it.uri.authority == externalStorageAuthority && DocumentsContract.isTreeUri(it.uri)
+        }
+        val saved = prefs().getString("backup_tree_uri", null)
+        val treeUri = persistedTrees.firstOrNull { it.uri.toString() == saved }?.uri ?: persistedTrees.firstOrNull()?.uri
+        if (treeUri == null) {
+          answerBackupFind(reqId, """{"status":"no_grant","files":[]}""")
+          return
+        }
+        Thread { listTreeBackups(treeUri, reqId, releaseIfEmpty = false, fromAsk = false) }.start()
+        return
+      }
+      runOnUiThread {
+        try {
+          val prev = pendingFindReqId
+          pendingFindReqId = reqId
+          if (prev != null && prev != reqId) answerBackupFind(prev, """{"status":"cancelled","files":[]}""")
+          val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+              Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            )
+            if (Build.VERSION.SDK_INT >= 26) {
+              putExtra(
+                DocumentsContract.EXTRA_INITIAL_URI,
+                DocumentsContract.buildDocumentUri(externalStorageAuthority, "primary:$migaFolder")
+              )
+            }
+          }
+          openBackupTree.launch(intent)
+        } catch (e: Exception) {
+          if (pendingFindReqId == reqId) pendingFindReqId = null
+          answerBackupFind(reqId, """{"status":"cancelled","files":[]}""")
+        }
+      }
+    }
+
     // Gives the grant back (another place was chosen, or the person turned automatic backup off).
     @JavascriptInterface
     fun forgetBackup(uri: String) {
       val u = Uri.parse(uri)
+      if (DocumentsContract.isTreeUri(u)) {
+        // Tree document found in a folder: release the tree grant and never delete a found file.
+        try {
+          val treeId = DocumentsContract.getTreeDocumentId(u)
+          val treeUri = DocumentsContract.buildTreeDocumentUri(u.authority, treeId)
+          releaseTreeGrant(treeUri)
+        } catch (_: Exception) {
+          // already gone
+        }
+        return
+      }
       // A place that never got a complete backup (setup failed or was cut short) is removed instead of left empty.
       dropIfEmpty(u)
       if (uri in ownBackups()) setOwn(u, false)
       try {
-        contentResolver.releasePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        contentResolver.releasePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
       } catch (e: Exception) {
         // already gone
       }

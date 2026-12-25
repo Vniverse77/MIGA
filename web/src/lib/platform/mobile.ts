@@ -16,7 +16,10 @@ import {
 	type NotifyDiagnostics,
 	type NotifyPermission,
 	type NotifySettingTarget,
+	type BackupFindResult,
+	type BackupFindStatus,
 	type BackupTarget,
+	type FoundBackup,
 	type AppLinks,
 	type Platform,
 	type WatchBridge,
@@ -63,6 +66,7 @@ type Native = {
 	// The MIGA folder (Android 10+): "Documents/MIGA" or "", and a new file there made with its content (JSON {uri,name} or "").
 	backupFolder?(): string;
 	writeNewInBackupFolder?(name: string, base64: string): string;
+	findBackupFiles?(ask: boolean, reqId: string): void;
 	// Closed-app read-only watch bridge (MainActivity.kt).
 	configureWatch?(url: string, address: string, token: string): void;
 	clearWatch?(): void;
@@ -233,6 +237,48 @@ const toBase64 = (data: Uint8Array): string => {
 	for (let i = 0; i < data.length; i += 0x8000) binary += String.fromCharCode(...data.subarray(i, i + 0x8000));
 	return btoa(binary);
 };
+const fromBase64 = (b64: string): Uint8Array => {
+	if (!b64) return new Uint8Array();
+	try {
+		return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+	} catch {
+		return new Uint8Array();
+	}
+};
+const findWaiters = new Map<string, (res: BackupFindResult) => void>();
+let findSeq = 0;
+function answerBackupFind(reqId: string, json: string): void {
+	const done = findWaiters.get(reqId);
+	if (!done) return;
+	findWaiters.delete(reqId);
+	try {
+		const raw = JSON.parse(json) as { status?: unknown; folder?: unknown; files?: unknown };
+		const status: BackupFindStatus =
+			raw.status === 'ok' || raw.status === 'none' || raw.status === 'no_grant' || raw.status === 'wrong_folder' || raw.status === 'cancelled'
+				? raw.status
+				: 'none';
+		const folder = typeof raw.folder === 'string' && raw.folder ? raw.folder : native()?.backupFolder?.() || 'Documents/MIGA';
+		const list = Array.isArray(raw.files) ? raw.files : [];
+		const files: FoundBackup[] = [];
+		for (const item of list) {
+			if (!item || typeof item !== 'object') continue;
+			const r = item as Record<string, unknown>;
+			if (typeof r.name !== 'string' || !r.name || typeof r.uri !== 'string' || !r.uri) continue;
+			files.push({
+				name: r.name,
+				ref: r.uri,
+				place: `${folder}/${r.name}`,
+				size: typeof r.size === 'number' && Number.isFinite(r.size) && r.size >= 0 ? r.size : 0,
+				mtime: typeof r.mtime === 'number' && Number.isFinite(r.mtime) && r.mtime >= 0 ? r.mtime : 0,
+				writable: r.writable === true,
+				head: typeof r.head === 'string' ? fromBase64(r.head) : new Uint8Array()
+			});
+		}
+		done({ status, files });
+	} catch {
+		done({ status: 'none', files: [] });
+	}
+}
 /** Ref of a MIGA-folder file that does not exist yet; the first write makes it and answers with its real place. */
 const NEW_IN_FOLDER = 'miga-folder-new:';
 const nativeBackupTarget: BackupTarget = {
@@ -245,6 +291,21 @@ const nativeBackupTarget: BackupTarget = {
 		// Nothing is created yet: the file is made by the first write, together with its content (see write below).
 		const folder = native()?.writeNewInBackupFolder && native()?.backupFolder?.();
 		return folder ? { place: `${folder}/${name}`, ref: NEW_IN_FOLDER + name, created: true } : null;
+	},
+	find(ask) {
+		const n = native();
+		if (!n?.findBackupFiles || !n.backupFolder?.()) return Promise.resolve({ status: 'no_grant', files: [] });
+		(window as unknown as { __migaBackupFound?: (reqId: string, json: string) => void }).__migaBackupFound = answerBackupFind;
+		const reqId = `f${++findSeq}`;
+		return new Promise((resolve) => {
+			findWaiters.set(reqId, resolve);
+			try {
+				n.findBackupFiles!(ask, reqId);
+			} catch {
+				findWaiters.delete(reqId);
+				resolve({ status: 'cancelled', files: [] });
+			}
+		});
 	},
 	pick(name) {
 		const n = native();
