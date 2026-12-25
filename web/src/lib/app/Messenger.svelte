@@ -2,7 +2,10 @@
 	import { platform } from '../platform';
 	import { inFront, pageShown } from '../platform/front';
 	import { clipboardAvailable, copyText, imagesFrom, nativeImage } from '../clipboard';
-import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './ConfirmDialog.svelte';
+	import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './ConfirmDialog.svelte';
+	import LockScreen from './LockScreen.svelte';
+	import LockSettings from './LockSettings.svelte';
+	import { createLockRuntime } from './lock.svelte';
 	import BackupDialog from './BackupDialog.svelte';
 	import BackupReminder from './BackupReminder.svelte';
 	import BackupStatus from './BackupStatus.svelte';
@@ -450,7 +453,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** Desktop right-click menu on a conversation row. */
 	let ctx = $state<{ x: number; y: number; address: string } | null>(null);
 	const isDesktop = platform.target === 'desktop';
-	type SettingsPage = 'profile' | 'address' | 'appearance' | 'language' | 'notifications' | 'data' | 'privacy' | 'devices' | 'key' | 'about' | 'advanced';
+	type SettingsPage = 'profile' | 'address' | 'appearance' | 'language' | 'notifications' | 'data' | 'privacy' | 'lock' | 'devices' | 'key' | 'about' | 'advanced';
+	const appLock = createLockRuntime();
 	/** Phone layout: the settings list is one screen and each row opens a sub screen. Wide layout: list and page side by side. */
 	let setPage = $state<SettingsPage | ''>('');
 	let narrow = $state(false);
@@ -475,7 +479,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		// Erasing the account lives under Account > Advanced: findable (Play requires deletion inside the app), not in the open.
 		{ id: 'account', title: 'set_g_account', pages: ['profile', 'address', 'advanced'] },
 		{ id: 'prefs', title: 'set_g_prefs', pages: ['appearance', 'language', 'notifications', 'data', 'privacy'] },
-		{ id: 'security', title: 'set_g_security', pages: ['devices', 'key'] },
+		{ id: 'security', title: 'set_g_security', pages: ['lock', 'devices', 'key'] },
 		{ id: 'about', pages: ['about'] }
 	];
 	const setTitle: Record<SettingsPage, MessageKey> = {
@@ -486,6 +490,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		notifications: 'notif_title',
 		data: 'low_title',
 		privacy: 'set_privacy',
+		lock: 'lock_title',
 		devices: 'set_devices',
 		key: 'set_key',
 		about: 'set_about',
@@ -499,6 +504,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		notifications: 'bell',
 		data: 'download',
 		privacy: 'eye',
+		lock: 'lock',
 		devices: 'laptop',
 		key: 'key',
 		about: 'info',
@@ -509,6 +515,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (p === 'language') return languages.find((l) => l.code === getLanguage())?.name ?? '';
 		if (p === 'notifications') return t(notifyPerm === 'granted' && notifySnap?.channel !== 'off' ? 'set_on' : 'set_off');
 		if (p === 'data') return t(lowData.on ? 'set_on' : 'set_off');
+		if (p === 'lock') return t(appLock.on ? 'set_on' : 'set_off');
 		if (p === 'devices') return String(devices.length + 1);
 		if (p === 'advanced') return t('set_erase');
 		if (p === 'key' && needsBackup) return t('set_backup_short');
@@ -650,7 +657,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 	$effect(() => {
 		if (!platform.appHistory) return;
-		(window as unknown as { __migaBack?: () => boolean }).__migaBack = stepBack;
+		(window as unknown as { __migaBack?: () => boolean }).__migaBack = () => (appLock.held ? true : stepBack());
 		return () => {
 			delete (window as unknown as { __migaBack?: () => boolean }).__migaBack;
 		};
@@ -667,6 +674,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		}
 	});
 	function restoreSession(): void {
+		if (appLock.held) {
+			appLock.gate(() => restoreSession());
+			return;
+		}
 		if (!platform.appHistory) return;
 		try {
 			const saved = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null') as { active?: string; draft?: string } | null;
@@ -1188,6 +1199,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** First-run screen: says that the contact from the link is kept. Also after a reload in between. */
 	let inviteHeld = $state(!!platform.appLinks && !!sessionStorage.getItem('miga.heldInvite'));
 	function takeAppLink(): void {
+		if (appLock.held) {
+			appLock.gate(() => takeAppLink());
+			return;
+		}
 		const link = parseAppLink(platform.appLinks?.take());
 		if (!link || link.kind === 'open') return;
 		if (link.kind === 'to') return openInvitation(link);
@@ -1276,6 +1291,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			if (storeState() === 'failed') reopenTimer = setInterval(reopen, REOPEN_MS);
 		});
 		baseTitle = document.title || 'MIGA';
+		const stopLock = appLock.start();
 		const onVisible = () => {
 			visible = pageShown();
 			if (visible) void refreshPermission();
@@ -1314,6 +1330,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			clearTimeout(linkTimer);
 			clearInterval(hxTimer);
 			clearTimeout(hxFlashTimer);
+			stopLock();
 		};
 	});
 
@@ -1365,6 +1382,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			onGroupPhoto: (gid, att) => void takeGroupPhoto(gid, att)
 		});
 		const handleWakeTag = (tag: string) => {
+			if (appLock.held) {
+				appLock.gate(() => handleWakeTag(tag));
+				return;
+			}
 			if (tag === TEST_NOTIFY_TAG) {
 				openNotificationSettings();
 				return;
@@ -2562,7 +2583,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	$effect(() => {
 		if (platform.target === 'web') setUnreadBadge(unreadTotal);
 		platform.setUnread?.(unreadTotal);
-		document.title = unreadTotal > 0 ? `(${unreadTotal > 99 ? '99+' : unreadTotal}) ${baseTitle}` : baseTitle;
+		document.title = appLock.held ? baseTitle : unreadTotal > 0 ? `(${unreadTotal > 99 ? '99+' : unreadTotal}) ${baseTitle}` : baseTitle;
 	});
 
 	/** The open chat is on screen: its incoming messages are read as they arrive. */
@@ -2604,10 +2625,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (!note) return;
 		const { text, ...how } = note;
 		const generic = t('notif_new_message');
+		const hide = appLock.on || notifyMode === 'generic';
 		platform.notifier.show({
 			tag: 'chat-' + peer,
-			title: notifyMode === 'generic' ? 'MIGA' : name,
-			body: notifyMode === 'full' ? text.slice(0, 140) : generic,
+			title: hide ? 'MIGA' : name,
+			body: !appLock.on && notifyMode === 'full' ? text.slice(0, 140) : generic,
 			...how,
 			onClick: () => {
 				window.focus();
@@ -4080,6 +4102,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 
 	function openChat(address: string): void {
+		if (appLock.held) {
+			appLock.gate(() => openChat(address));
+			return;
+		}
 		// A request has no chat: it is looked at (and accepted or removed) in Requests.
 		if (contacts.find((c) => c.address === address)?.request) {
 			menuOpen = false;
@@ -5327,6 +5353,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	</div>
 {/snippet}
 
+{#if appLock.held}
+	<LockScreen lock={appLock} onerase={() => eraseThisDevice()} />
+{:else}
 <div class="shell" use:swipeNav={{ rules: navRules, haptic: () => platform.haptic?.(), ondrag: () => (pressEnd(), rowPressEnd()) }} class:desktop={wide} class:sub={view !== 'chat' && !!identity} class:chat-open={active !== null || view !== 'chat'} class:nav-fwd={nav === 'fwd'} class:nav-back={nav === 'back'} class:nav-fade={nav === 'fade'} class:nav-panel={nav === 'panel'}>
 	{#if ready && !identity}
 		<div class="onboard">
@@ -5390,6 +5419,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				{#if phoneLayout && !gOpen}
 					<h1 class="list-title">{status === 'online' ? 'MIGA' : `${t(`status_${status}`)}…`}</h1>
 					<button type="button" class="ibtn" data-gsearch title={t('search_all')} aria-label={t('search_all')} onclick={toggleGlobal}><Icon name="search" /></button>
+					{#if appLock.on}
+						<button type="button" class="ibtn" data-lock-now title={t('lock_now')} aria-label={t('lock_now')} onclick={() => appLock.lockNow()}><Icon name="lock" /></button>
+					{/if}
 				{:else}
 					{@render listSearch()}
 				{/if}
@@ -5541,6 +5573,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 							<p class="hint">{t(lowData.on ? 'auto_off' : 'auto_note')}</p>
 						</div>
 					</section>
+
+							{:else if curPage === 'lock'}
+					<LockSettings lock={appLock} hasBackup={!!backupInfo || auto.status.on} onmakebackup={() => (backupOpen = true)} />
 
 							{:else if curPage === 'privacy'}
 					<section class="card">
@@ -6259,8 +6294,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		</main>
 	{/if}
 </div>
+{/if}
 
-{#if ctx}
+{#if !appLock.held && ctx}
 	<div class="menu ctx" role="menu" use:inView style:left="{ctx.x}px" style:top="{ctx.y}px">
 	{#if gc?.get(ctx.address)}
 		{@const gr = gc.get(ctx.address)}
@@ -6299,7 +6335,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	</div>
 {/if}
 
-{#if chatSheet}
+{#if chatSheet && !appLock.held}
 	{@const addr = chatSheet}
 	{@const who = contacts.find((c) => c.address === addr)}
 	<MessageSheet
@@ -6312,7 +6348,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/>
 {/if}
 
-{#if msgMenu?.kind === 'sheet'}
+{#if msgMenu?.kind === 'sheet' && !appLock.held}
 	{@const target = msgMenu.message}
 	<MessageSheet
 		preview={previewOf(target)}
@@ -6327,7 +6363,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			...(target.mine ? [{ icon: 'trash' as const, label: t('delete_msg_all'), danger: true, run: () => void deleteForEveryone(target) }] : [])
 		]}
 	/>
-{:else if msgMenu}
+{:else if msgMenu && !appLock.held}
 	{@const target = msgMenu.message}
 	<div
 		class="menu ctx msg-menu"
@@ -6370,7 +6406,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	</div>
 {/if}
 
-{#if gMenu?.kind === 'sheet'}
+{#if gMenu?.kind === 'sheet' && !appLock.held}
 	{@const target = gMenu.message}
 	<MessageSheet
 		preview={previewOf(target)}
@@ -6385,7 +6421,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			...(target.mine ? [{ icon: 'trash' as const, label: t('delete_msg_all'), danger: true, run: () => void groupDeleteAll(target) }] : [])
 		]}
 	/>
-{:else if gMenu}
+{:else if gMenu && !appLock.held}
 	{@const target = gMenu.message}
 	<div class="menu ctx msg-menu" role="menu" tabindex="-1" bind:this={gMenuEl} style:left="{gMenu.x}px" style:top="{gMenu.y}px" onkeydown={menuKey}>
 		<button type="button" role="menuitem" onclick={() => startGroupReply(target)}><Icon name="reply" size={16} />{t('reply')}</button>
@@ -6400,7 +6436,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	</div>
 {/if}
 
-{#if newMenu}
+{#if newMenu && !appLock.held}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="newmenu-backdrop" onclick={() => (newMenu = false)}></div>
 	<div class="menu newmenu" role="menu" data-new-menu>
@@ -6409,7 +6445,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	</div>
 {/if}
 
-{#if gCreateOpen}
+{#if gCreateOpen && !appLock.held}
 	<GroupCreate
 		contacts={pickableContacts(contacts, blocked).map((c) => ({ address: c.address, name: c.name }))}
 		{avSrc}
@@ -6424,7 +6460,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/>
 {/if}
 
-{#if gSettingsOpen && activeGroup && identity && gc}
+{#if gSettingsOpen && activeGroup && identity && gc && !appLock.held}
 	{@const gr = activeGroup}
 	{@const gid = gr.state.id}
 	<GroupSettings
@@ -6458,7 +6494,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/>
 {/if}
 
-{#if infoFor && identity}
+{#if infoFor && identity && !appLock.held}
 	{@const address = infoFor}
 	{@const target = profileTarget(address, identity.address, contacts)}
 	{@const who = contacts.find((c) => c.address === address)}
@@ -6494,7 +6530,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/>
 {/if}
 
-{#if reportCtx && identity}
+{#if reportCtx && identity && !appLock.held}
 	{@const r = reportCtx}
 	{@const who = contacts.find((c) => c.address === r.target)}
 	<ReportSheet
@@ -6517,20 +6553,20 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/>
 {/if}
 
-{#if cropBitmap}
+{#if cropBitmap && !appLock.held}
 	<PhotoCrop bitmap={cropBitmap} onsave={useCroppedPhoto} oncancel={() => { cropBitmap?.close(); cropBitmap = null; cropTarget = null; }} />
 {/if}
 
-{#if picked}
+{#if picked && !appLock.held}
 	<PhotoPreview files={picked.files} bind:caption={draft} max={MAX_TEXT} error={attError} onsend={(...args) => void attachFiles(...args)} oncancel={() => (picked = null)} />
 {/if}
 
-{#if viewer}
+{#if viewer && !appLock.held}
 	<Viewer {...viewer} onclose={() => (viewer = null)} />
 {/if}
 
 <ConfirmDialog />
-{#if protectOpen}
+{#if protectOpen && !appLock.held}
 	<ProtectAccount
 		{auto}
 		onbusy={(on) => (protectHold = on)}
@@ -6543,14 +6579,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		}}
 	/>
 {/if}
-{#if backupOpen && identity}
+{#if backupOpen && identity && !appLock.held}
 	<BackupDialog {identity} snapshot={backupSnapshot} last={backupInfo} onsaved={backedUp} onclose={() => (backupOpen = false)} />
 {/if}
-{#if restoreOpen}
+{#if restoreOpen && !appLock.held}
 	<RestoreDialog replacing={!!identity} onrestore={applyRestored} onclose={() => (restoreOpen = false)} />
 {/if}
-<Shortcuts contacts={chatContacts} {chats} onchat={openChat} onhit={(address, message) => void openHit(address, message)} />
-{#if scanning}
+{#if !appLock.held}<Shortcuts contacts={chatContacts} {chats} onchat={openChat} onhit={(address, message) => void openHit(address, message)} />{/if}
+{#if scanning && !appLock.held}
 	<Scanner accept={scanning} onresult={scanned} onclose={() => (scanning = null)} />
 {/if}
 

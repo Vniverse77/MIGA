@@ -237,6 +237,13 @@ export interface Platform {
 	saveFile(name: string, data: Uint8Array, mime: string): Promise<'saved' | 'cancelled'>;
 	/** Android only: in-app screens take part in the system history, so the Back gesture steps back inside the app. */
 	readonly appHistory?: boolean;
+	/** Android: hide recents content while the lock is on; `locked` is the current screen gate. */
+	setLockScreen?(on: boolean, locked: boolean): void;
+	/** Android BiometricPrompt. Absent where the platform does not offer it. */
+	lockBioAvailable?(): boolean;
+	askLockBio?(): Promise<boolean>;
+	/** Opaque marker of the enrolled biometric set; a change asks for the code once. */
+	lockBioMark?(): string;
 }
 
 /** The public relay, used by builds that are not served by a relay themselves. */
