@@ -27,6 +27,7 @@ export interface GroupStore {
 	/** Many at once (restoring a backup). */
 	putMessages(list: GroupMessage[]): Promise<void>;
 	listMessages(gid: string): Promise<GroupMessage[]>;
+	listAllMessages?(): Promise<GroupMessage[]>;
 	deleteMessage(gid: string, id: string): Promise<void>;
 	loadOut(): Promise<OutItem[]>;
 	putOut(item: OutItem): Promise<void>;
@@ -62,6 +63,9 @@ export class MemoryGroupStore implements GroupStore {
 	}
 	async listMessages(gid: string) {
 		return [...this.messages.values()].filter((m) => m.gid === gid).sort((a, b) => a.ts - b.ts).map((m) => structuredClone(m));
+	}
+	async listAllMessages() {
+		return [...this.messages.values()].map((m) => structuredClone(m));
 	}
 	async deleteMessage(gid: string, id: string) {
 		this.messages.delete(this.k(gid, id));
@@ -142,6 +146,10 @@ export class IdbGroupStore implements GroupStore {
 			req(t.objectStore('gmessages').getAll(IDBKeyRange.bound([gid, ''], [gid, '￿'])))
 		)) as GroupMessage[];
 		return rows.sort((a, b) => a.ts - b.ts);
+	}
+	async listAllMessages() {
+		const db = await this.db();
+		return (await tx(db, ['gmessages'], 'readonly', (t) => req(t.objectStore('gmessages').getAll()))) as GroupMessage[];
 	}
 	async deleteMessage(gid: string, id: string) {
 		const db = await this.db();

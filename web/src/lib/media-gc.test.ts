@@ -1,0 +1,277 @@
+import { assert, assertEquals } from 'jsr:@std/assert';
+import { MemoryGroupStore, type OutItem } from './group-store';
+import type { GroupMessage, GroupRecord } from './groups';
+import type { Message } from './storage';
+
+const OLD_MS = 20 * 60 * 1000;
+
+function makeGroupRecord(gid: string, status: GroupRecord['status'] = 'active'): GroupRecord {
+	return {
+		status,
+		state: {
+			id: gid,
+			name: 'G',
+			epoch: 1,
+			admin: 'a'.repeat(64),
+			members: ['a'.repeat(64), 'b'.repeat(64)],
+			banned: [],
+			createdAt: 1000
+		},
+		joinedAt: 1000,
+		muted: false
+	} as unknown as GroupRecord;
+}
+
+function makeGroupMsg(gid: string, id: string, extra: Partial<GroupMessage> = {}): GroupMessage {
+	return {
+		gid,
+		id,
+		from: 'b'.repeat(64),
+		mine: false,
+		text: '',
+		ts: 1000,
+		...extra
+	} as GroupMessage;
+}
+
+Deno.test('regression: Messenger.svelte scheduleMediaGc must not collect only 1:1 chats', async () => {
+	const src = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const fn = src.split('function scheduleMediaGc(): void {')[1].split('const attLabel')[0];
+	assert(fn.includes('runMediaGc'), 'scheduleMediaGc still runs the old 1:1-only loop and deletes group media');
+});
+
+Deno.test('media-gc: failing case - group photo, video, voice and preview pictures survive 1:1 GC', async () => {
+	const { runMediaGc, collectGroupMedia, MIN_MEDIA_AGE_MS } = await import('./media-gc');
+	const now = 1_700_000_000_000;
+	const store = new MemoryGroupStore();
+	const gid1 = '1'.repeat(32);
+	const gid2 = '2'.repeat(32);
+	await store.putGroup(makeGroupRecord(gid1));
+	await store.putGroup(makeGroupRecord(gid2));
+	await store.putMessage(makeGroupMsg(gid1, 'm1', { att: { blob: 'g-photo', key: 'k', mime: 'image/jpeg', size: 10 } }));
+	await store.putMessage(makeGroupMsg(gid1, 'm2', { att: { blob: 'g-video', key: 'k', mime: 'video/mp4', size: 20 } }));
+	await store.putMessage(makeGroupMsg(gid2, 'm3', { att: { blob: 'g-voice', key: 'k', mime: 'audio/ogg', size: 30, dur: 4, wave: [1] } }));
+	await store.putMessage(makeGroupMsg(gid2, 'm4', { preview: { url: 'https://example.com', title: 'Ex', img: { blob: 'g-prev', key: 'k', mime: 'image/jpeg', size: 5 } } } as Partial<GroupMessage>));
+	await store.putOut({
+		wid: 'w1',
+		to: 'b'.repeat(64),
+		gid: gid1,
+		payload: { g: { t: 'msg', id: 'm5', att: { blob: 'g-out-att', key: 'k', mime: 'image/jpeg', size: 10 } } },
+		ts: now - OLD_MS
+	} as OutItem);
+
+	const chats: Record<string, Message[]> = {
+		['c'.repeat(64)]: [
+			{ id: 'c1', mine: true, text: '', ts: now - OLD_MS, att: { blob: 'dm-photo', key: 'k', mime: 'image/jpeg', size: 10 } },
+			{ id: 'c2', mine: true, text: 'hi', ts: now - OLD_MS, preview: { url: 'https://a.test', title: 'A', img: { blob: 'dm-prev', key: 'k', mime: 'image/jpeg', size: 5 } } }
+		]
+	};
+
+	const media = [
+		{ id: 'dm-photo', ts: now - OLD_MS },
+		{ id: 'dm-prev', ts: now - OLD_MS },
+		{ id: 'pending-up', ts: now - OLD_MS },
+		{ id: 'g-photo', ts: now - OLD_MS },
+		{ id: 'g-video', ts: now - OLD_MS },
+		{ id: 'g-voice', ts: now - OLD_MS },
+		{ id: 'g-prev', ts: now - OLD_MS },
+		{ id: 'g-out-att', ts: now - OLD_MS },
+		{ id: 'young-orphan', ts: now - (MIN_MEDIA_AGE_MS - 1000) },
+		{ id: 'old-orphan', ts: now - OLD_MS }
+	];
+	const deleted: string[] = [];
+
+	const removed = await runMediaGc({
+		now: () => now,
+		canCleanMedia: () => true,
+		groupsLoaded: () => true,
+		getChats: () => chats,
+		getPendingBlobs: () => new Set(['pending-up']),
+		readMedia: async () => media,
+		readGroupMedia: () => collectGroupMedia(store, 2, true),
+		deleteMedia: async (ids) => void deleted.push(...ids)
+	});
+
+	assertEquals(removed, ['old-orphan']);
+	assertEquals(deleted, ['old-orphan']);
+});
+
+Deno.test('media-gc: skips reading group store when no candidates remain after 1:1 and pending', async () => {
+	const { runMediaGc } = await import('./media-gc');
+	const now = 1_700_000_000_000;
+	let groupReads = 0;
+	const removed = await runMediaGc({
+		now: () => now,
+		canCleanMedia: () => true,
+		groupsLoaded: () => true,
+		getChats: () => ({
+			['c'.repeat(64)]: [{ id: 'c1', mine: true, text: '', ts: now - OLD_MS, att: { blob: 'dm-1', key: 'k', mime: 'image/jpeg', size: 10 } }]
+		}),
+		getPendingBlobs: () => new Set(['pend-1']),
+		readMedia: async () => [
+			{ id: 'dm-1', ts: now - OLD_MS },
+			{ id: 'pend-1', ts: now - OLD_MS },
+			{ id: 'fresh-1', ts: now - 5000 }
+		],
+		readGroupMedia: async () => {
+			groupReads++;
+			return new Set<string>();
+		},
+		deleteMedia: async () => {
+			throw new Error('should not delete');
+		}
+	});
+	assertEquals(removed, []);
+	assertEquals(groupReads, 0);
+});
+
+Deno.test('media-gc: fail safe on store error, broken empty DB, startup before groups loaded, and canCleanMedia false', async () => {
+	const { runMediaGc, collectGroupMedia } = await import('./media-gc');
+	const now = 1_700_000_000_000;
+	const media = [{ id: 'orphan-1', ts: now - OLD_MS }];
+	let deleted = 0;
+	const base = {
+		now: () => now,
+		canCleanMedia: () => true,
+		groupsLoaded: () => true,
+		getChats: () => ({}),
+		getPendingBlobs: () => new Set<string>(),
+		readMedia: async () => media,
+		readGroupMedia: async () => new Set<string>(),
+		deleteMedia: async (ids: string[]) => {
+			deleted += ids.length;
+		}
+	};
+
+	// 1. Startup before groups are loaded
+	assertEquals(await runMediaGc({ ...base, groupsLoaded: () => false }), []);
+	// 2. canCleanMedia false
+	assertEquals(await runMediaGc({ ...base, canCleanMedia: () => false }), []);
+	// 3. media store read error (null)
+	assertEquals(await runMediaGc({ ...base, readMedia: async () => null }), []);
+	// 4. group store read throws
+	const brokenStore = new MemoryGroupStore();
+	brokenStore.loadGroups = async () => {
+		throw new Error('IDB failed');
+	};
+	assertEquals(await runMediaGc({ ...base, readGroupMedia: () => collectGroupMedia(brokenStore, 1, true) }), []);
+	// 5. broken DB returns empty groups when memory knows groups exist
+	const emptyStore = new MemoryGroupStore();
+	assertEquals(await runMediaGc({ ...base, readGroupMedia: () => collectGroupMedia(emptyStore, 1, false) }), []);
+	// 6. broken DB returns groups with 0 messages when memory knows a group had messages
+	const emptyMsgsStore = new MemoryGroupStore();
+	await emptyMsgsStore.putGroup(makeGroupRecord('1'.repeat(32)));
+	assertEquals(await runMediaGc({ ...base, readGroupMedia: () => collectGroupMedia(emptyMsgsStore, 1, true) }), []);
+
+	assertEquals(deleted, 0);
+});
+
+Deno.test('media-gc: photo arriving during async cleanup is re-checked and never deleted', async () => {
+	const { runMediaGc } = await import('./media-gc');
+	const now = 1_700_000_000_000;
+	const chats: Record<string, Message[]> = {};
+	const pending = new Set<string>();
+	const groupLive = new Set<string>();
+	const deleted: string[] = [];
+
+	const removed = await runMediaGc({
+		now: () => now,
+		canCleanMedia: () => true,
+		groupsLoaded: () => true,
+		getChats: () => chats,
+		getPendingBlobs: () => pending,
+		getLiveGroupBlobs: () => groupLive,
+		readMedia: async () => [
+			{ id: 'arriving-dm', ts: now - OLD_MS },
+			{ id: 'arriving-group', ts: now - OLD_MS },
+			{ id: 'really-stale', ts: now - OLD_MS }
+		],
+		readGroupMedia: async () => {
+			// Simulate two photos arriving while reading the group store:
+			chats['c'.repeat(64)] = [{ id: 'm1', mine: false, text: '', ts: now, att: { blob: 'arriving-dm', key: 'k', mime: 'image/jpeg', size: 10 } }];
+			groupLive.add('arriving-group');
+			return new Set<string>();
+		},
+		deleteMedia: async (ids) => void deleted.push(...ids)
+	});
+
+	assertEquals(removed, ['really-stale']);
+	assertEquals(deleted, ['really-stale']);
+});
+
+Deno.test('media-gc: deleting a group message or leaving/deleting a group removes its old media', async () => {
+	const { runMediaGc, collectGroupMedia } = await import('./media-gc');
+	const now = 1_700_000_000_000;
+	const store = new MemoryGroupStore();
+	const gid = '3'.repeat(32);
+	await store.putGroup(makeGroupRecord(gid));
+	await store.putMessage(makeGroupMsg(gid, 'm1', { att: { blob: 'keep-blob', key: 'k', mime: 'image/jpeg', size: 10 } }));
+	await store.putMessage(makeGroupMsg(gid, 'm2', { att: { blob: 'del-msg-blob', key: 'k', mime: 'image/jpeg', size: 10 } }));
+
+	// Delete one message
+	await store.deleteMessage(gid, 'm2');
+	let deleted: string[] = [];
+	await runMediaGc({
+		now: () => now,
+		canCleanMedia: () => true,
+		groupsLoaded: () => true,
+		getChats: () => ({}),
+		getPendingBlobs: () => new Set(),
+		readMedia: async () => [
+			{ id: 'keep-blob', ts: now - OLD_MS },
+			{ id: 'del-msg-blob', ts: now - OLD_MS }
+		],
+		readGroupMedia: () => collectGroupMedia(store, 1, true),
+		deleteMedia: async (ids) => void deleted.push(...ids)
+	});
+	assertEquals(deleted, ['del-msg-blob']);
+
+	// Delete/leave the group
+	await store.deleteGroup(gid);
+	deleted = [];
+	await runMediaGc({
+		now: () => now,
+		canCleanMedia: () => true,
+		groupsLoaded: () => true,
+		getChats: () => ({}),
+		getPendingBlobs: () => new Set(),
+		readMedia: async () => [{ id: 'keep-blob', ts: now - OLD_MS }],
+		readGroupMedia: () => collectGroupMedia(store, 0, false),
+		deleteMedia: async (ids) => void deleted.push(...ids)
+	});
+	assertEquals(deleted, ['keep-blob']);
+});
+
+Deno.test('media-gc: handles 5000 group messages quickly without deleting used blobs', async () => {
+	const { runMediaGc, collectGroupMedia } = await import('./media-gc');
+	const now = 1_700_000_000_000;
+	const store = new MemoryGroupStore();
+	const gid = '4'.repeat(32);
+	await store.putGroup(makeGroupRecord(gid));
+	const msgs: GroupMessage[] = [];
+	const media: Array<{ id: string; ts: number }> = [];
+	for (let i = 0; i < 5000; i++) {
+		const blob = `blob-${i}`;
+		msgs.push(makeGroupMsg(gid, `m-${i}`, { ts: i + 1, att: { blob, key: 'k', mime: 'image/jpeg', size: 10 } }));
+		media.push({ id: blob, ts: now - OLD_MS });
+	}
+	media.push({ id: 'orphan-5000', ts: now - OLD_MS });
+	await store.putMessages(msgs);
+
+	const t0 = performance.now();
+	const deleted: string[] = [];
+	const removed = await runMediaGc({
+		now: () => now,
+		canCleanMedia: () => true,
+		groupsLoaded: () => true,
+		getChats: () => ({}),
+		getPendingBlobs: () => new Set(),
+		readMedia: async () => media,
+		readGroupMedia: () => collectGroupMedia(store, 1, true),
+		deleteMedia: async (ids) => void deleted.push(...ids)
+	});
+	const ms = performance.now() - t0;
+	assertEquals(removed, ['orphan-5000']);
+	assertEquals(deleted, ['orphan-5000']);
+	assert(ms < 5000, `5000 group messages took too long: ${ms}ms`);
+});

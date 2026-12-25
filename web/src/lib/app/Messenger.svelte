@@ -26,7 +26,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import Voice from './Voice.svelte';
 	import VoiceBar from './VoiceBar.svelte';
 	import VoiceSending from './VoiceSending.svelte';
-	import { AttachError, deleteMedia, deleteRemote, fetchMedia, keepShown, mediaIds, prepare, saveMedia, upload, type Prepared } from '../media';
+	import { AttachError, deleteMedia, deleteRemote, fetchMedia, inflightMediaIds, keepShown, mediaEntries, prepare, saveMedia, upload, type Prepared } from '../media';
+	import { collectGroupMedia, runMediaGc } from '../media-gc';
 	import PhotoCrop from './PhotoCrop.svelte';
 	import { avatarUrl, groupAvatarUrl } from '../avatar';
 	import { GroupsController } from './groups.svelte';
@@ -1362,7 +1363,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			viewing: (gid) => view === 'chat' && active === gid && visible,
 			announce: (rec, m, notify) => announceGroup(rec, m, notify),
 			invited: () => noteRequest(),
-			onGroupPhoto: (gid, att) => void takeGroupPhoto(gid, att)
+			onGroupPhoto: (gid, att) => void takeGroupPhoto(gid, att),
+			onMediaGone: () => scheduleMediaGc()
 		});
 		const handleWakeTag = (tag: string) => {
 			if (tag === TEST_NOTIFY_TAG) {
@@ -2695,20 +2697,29 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		scheduleMediaGc();
 	}
 
-	/** Local media of messages that are gone (deleted, chat erased) is removed shortly after. */
+	/** Blobs saved locally while a preview upload or group delivery is still in flight (protected from GC). */
+	const pendingMediaBlobs = new Set<string>();
+	/** Local media of messages that are gone (deleted, chat or group erased) is removed shortly after. */
 	let gcTimer: ReturnType<typeof setTimeout> | undefined;
 	function scheduleMediaGc(): void {
 		clearTimeout(gcTimer);
 		// Messages that are missing by accident still need their photos.
 		if (!auto.engine.canCleanMedia) return;
-		gcTimer = setTimeout(async () => {
-			const used = new Set<string>();
-			for (const list of Object.values(chats)) for (const m of list) {
-				if (m.att) used.add(m.att.blob);
-				if (m.preview?.img) used.add(m.preview.img.blob);
-			}
-			const stale = (await mediaIds()).filter((id) => !used.has(id));
-			if (stale.length && auto.engine.canCleanMedia) await deleteMedia(stale);
+		gcTimer = setTimeout(() => {
+			const groups = gc;
+			void runMediaGc({
+				canCleanMedia: () => auto.engine.canCleanMedia,
+				groupsLoaded: () => !!groups?.loaded,
+				getChats: () => chats,
+				getPendingBlobs: () => [...pendingMediaBlobs, ...inflightMediaIds()],
+				getLiveGroupBlobs: () => groups?.liveBlobs() ?? [],
+				readMedia: () => mediaEntries(),
+				readGroupMedia: () =>
+					groups
+						? collectGroupMedia(groups.store, groups.records.length, Object.values(groups.last).some(Boolean))
+						: Promise.resolve(null),
+				deleteMedia
+			});
 		}, 800);
 	}
 
@@ -3379,7 +3390,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				const up = upload(d.prepared, () => {});
 				const late = setTimeout(up.cancel, PREVIEW_WAIT_MS);
 				const img = await up.promise.finally(() => clearTimeout(late));
+				pendingMediaBlobs.add(img.blob);
 				void saveMedia(img.blob, new Blob([d.prepared.bytes as BlobPart], { type: img.mime }), img.mime);
+				setTimeout(() => pendingMediaBlobs.delete(img.blob), 30_000);
 				preview.img = img;
 			} catch {
 				// The card goes out without its picture.
@@ -3548,18 +3561,26 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const peer = item.peer;
 		if (gc?.get(peer)) {
 			// A group: the file is uploaded once; every member gets the same metadata (the delete token stays with me).
-			void saveMedia(att.blob, new Blob([data.prepared.bytes as BlobPart], { type: att.mime }), att.mime);
-			uploads = uploads.filter((u) => u.key !== key);
-			uploadData.delete(key);
-			await groupDeliver(peer, { text: item.caption, att, reply: item.reply });
+			pendingMediaBlobs.add(att.blob);
+			try {
+				await saveMedia(att.blob, new Blob([data.prepared.bytes as BlobPart], { type: att.mime }), att.mime);
+				uploads = uploads.filter((u) => u.key !== key);
+				uploadData.delete(key);
+				await groupDeliver(peer, { text: item.caption, att, reply: item.reply });
+			} finally {
+				pendingMediaBlobs.delete(att.blob);
+			}
 			return;
 		}
 		const id = randomId();
 		if (!chats[peer]) chats[peer] = [];
+		pendingMediaBlobs.add(att.blob);
 		chats[peer].push({ id, mine: true, text: item.caption, ts: Date.now(), state: 'pending', att, ...(item.reply ? { reply: item.reply } : {}) });
 		persist();
 		// Our own copy of the file, so it shows at once and survives a reload.
-		void saveMedia(att.blob, new Blob([data.prepared.bytes as BlobPart], { type: att.mime }), att.mime);
+		void saveMedia(att.blob, new Blob([data.prepared.bytes as BlobPart], { type: att.mime }), att.mime).finally(() =>
+			pendingMediaBlobs.delete(att.blob)
+		);
 		uploads = uploads.filter((u) => u.key !== key);
 		uploadData.delete(key);
 		pumpMessages(peer);
@@ -4340,6 +4361,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		await gc.engine.deleteForMe(gid, list.map((m) => m.id));
 		dropPins(gid, list.map((m) => ({ id: m.id, mine: m.mine })));
 		await gc.reloadTimeline();
+		scheduleMediaGc();
 	}
 
 	async function groupDeleteAll(message: GroupMessage): Promise<void> {
@@ -4352,6 +4374,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		for (const m of gone) if (m.att) void deleteRemote($state.snapshot(m.att));
 		dropPins(gid, list.map((m) => ({ id: m.id, mine: true })));
 		await gc.reloadTimeline();
+		scheduleMediaGc();
 	}
 
 	function openGroupMenu(x: number, y: number, message: GroupMessage, kind: 'sheet' | 'menu' = 'menu'): void {
@@ -4505,6 +4528,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		await gc.engine.deleteLocal(gid);
 		gc.records = gc.engine.list();
 		gc.clearUnread(gid);
+		scheduleMediaGc();
 	}
 
 	// ── Message requests ────────────────────────────────────────────────────────────────

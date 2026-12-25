@@ -255,6 +255,33 @@ export async function mediaIds(): Promise<string[]> {
 	}
 }
 
+/** Returns `{ id, ts }` for every stored media blob, or `null` if IndexedDB read failed (fail-safe for GC). */
+export async function mediaEntries(): Promise<Array<{ id: string; ts: number }> | null> {
+	const db = await getDb();
+	if (!db) return [...memory.values()].map(({ id, ts }) => ({ id, ts }));
+	try {
+		const rows = (await tx(db, ['media'], 'readonly', (t) => req(t.objectStore('media').getAll()))) as MediaRecord[];
+		const map = new Map<string, number>();
+		for (const rec of rows) {
+			if (rec && typeof rec.id === 'string') {
+				map.set(rec.id, typeof rec.ts === 'number' && Number.isFinite(rec.ts) ? rec.ts : 0);
+			}
+		}
+		for (const [id, rec] of memory) {
+			const prev = map.get(id) ?? 0;
+			if (rec.ts > prev) map.set(id, rec.ts);
+		}
+		return [...map.entries()].map(([id, ts]) => ({ id, ts }));
+	} catch {
+		return null;
+	}
+}
+
+/** Blob ids currently being downloaded by `fetchMedia`. */
+export function inflightMediaIds(): string[] {
+	return [...inflight.keys()];
+}
+
 export async function deleteMedia(ids: string[]): Promise<void> {
 	for (const id of ids) memory.delete(id);
 	const db = await getDb();

@@ -33,6 +33,8 @@ export type GroupHost = {
 	invited(rec: GroupRecord): void;
 	/** Group photo added, changed or removed. */
 	onGroupPhoto?(gid: string, att: Att | null): void;
+	/** Group messages or a group were removed locally, so media cleanup can run. */
+	onMediaGone?(): void;
 };
 
 const readUnread = (): Record<string, GroupUnread> => {
@@ -45,7 +47,12 @@ const readUnread = (): Record<string, GroupUnread> => {
 };
 
 export class GroupsController {
+	readonly store: IdbGroupStore;
 	engine: GroupEngine;
+	/** True only after initial load from IndexedDB succeeded (media GC waits for this). */
+	loaded = $state(false);
+	/** Blobs seen in incoming/sent group messages recently (protects mid-GC arrivals, cleared on delete). */
+	private seenBlobs = new Map<string, number>();
 	/** Every record, newest first. */
 	records = $state.raw<GroupRecord[]>([]);
 	/** The open group's timeline: messages and system lines. */
@@ -66,9 +73,10 @@ export class GroupsController {
 	private timers = new Map<string, ReturnType<typeof setTimeout>>();
 
 	constructor(private h: GroupHost) {
+		this.store = new IdbGroupStore(notifyDataSaved, notifyDataRemoved);
 		this.engine = new GroupEngine({
 			me: h.me,
-			store: new IdbGroupStore(notifyDataSaved, notifyDataRemoved),
+			store: this.store,
 			transport: { send: h.send, sendLive: h.sendLive, ready: h.ready, room: h.room, syncAll: h.syncAll },
 			contactOf: (a) => h.contactOf(a),
 			isBlocked: (a) => h.isBlocked(a),
@@ -82,7 +90,24 @@ export class GroupsController {
 			for (const rec of this.records) if (rec.status === 'left') this.tidy(rec.state.id);
 			if (this.open) await this.reloadTimeline();
 			await this.reloadLast();
+			this.loaded = true;
 		});
+	}
+
+	/** Live group media blobs currently in memory (open timeline, newest per group, and newly arrived). */
+	liveBlobs(now = Date.now()): Set<string> {
+		const out = new Set<string>();
+		for (const [id, ts] of this.seenBlobs) {
+			if (now - ts < 10 * 60 * 1000) out.add(id);
+			else this.seenBlobs.delete(id);
+		}
+		for (const m of this.timeline) {
+			if (m.att?.blob) out.add(m.att.blob);
+		}
+		for (const m of Object.values(this.last)) {
+			if (m?.att?.blob) out.add(m.att.blob);
+		}
+		return out;
 	}
 
 	get(gid: string): GroupRecord | undefined {
@@ -164,6 +189,7 @@ export class GroupsController {
 		if (e.type === 'live') return this.setTyping(e.gid, e.from, e.text.length > 0);
 		if (e.type === 'photo') this.h.onGroupPhoto?.(e.gid, e.att);
 		if (e.type === 'message') {
+			if (e.message.att?.blob) this.seenBlobs.set(e.message.att.blob, Date.now());
 			if (e.message.name && !e.message.mine) this.sharedNames = { ...this.sharedNames, [e.message.from]: e.message.name };
 			if (!e.message.sys) {
 				this.last = { ...this.last, [e.gid]: e.message };
@@ -183,6 +209,10 @@ export class GroupsController {
 		}
 		if (this.open === e.gid) await this.reloadTimeline();
 		if (e.type === 'edited' || e.type === 'deleted') await this.reloadLast();
+		if (e.type === 'deleted') {
+			this.seenBlobs.clear();
+			this.h.onMediaGone?.();
+		}
 	}
 
 	private setTyping(gid: string, from: string, on: boolean): void {
@@ -203,6 +233,7 @@ export class GroupsController {
 			this.records = this.engine.list();
 			this.clearUnread(gid);
 			await this.reloadLast();
+			this.h.onMediaGone?.();
 		}, 500);
 	}
 
