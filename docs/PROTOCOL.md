@@ -816,9 +816,9 @@ Delivery goes through one destination interface with two modes controlled by the
 - **Configured support address:** sealed with standard `encrypt()` + first-contact proof of work
   (`pow`) and no profile name, sent over the normal relay with no relay changes, readable as an
   ordinary message in v0.10.10 as well. Delivery is confirmed only on the relay's `sent` frame;
-  offline reports keep only their encrypted body in `localStorage` (`miga.report-pending`) until
-  delivered or cancelled, and only rate-limit state (`miga.report-state`: at most 5 reports per
-  day per device, one open report per person and reason) stays afterwards.
+  offline reports keep the exact reviewed text sealed locally with the account sync key in `localStorage` (`miga.report-pending`) until
+  delivered or cancelled. After 24 hours or a permanent rejection, automatic attempts stop. The person can cancel or retry the same text with fresh proof of work. Only rate-limit state (`miga.report-state`: at most 5 reports per
+  day per device, one open report per person and reason for 30 days) stays afterwards.
 - **Empty support address (default):** the review screen opens `mailto:support@vniverse77.com`
   with the same prepared text and offers copy.
 

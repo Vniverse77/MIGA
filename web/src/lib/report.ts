@@ -30,6 +30,12 @@ export type ReportCandidate = {
 	media?: ReportMediaKind;
 };
 
+/** Consent covers the version that was checked, never a later edit under the same id. */
+export function selectedMessages(selected: ReportCandidate[], current: ReportCandidate[]): ReportCandidate[] {
+	return selected.filter(s => current.some(m => s.id === m.id && s.text === m.text && s.ts === m.ts &&
+		s.media === m.media && s.edited === m.edited));
+}
+
 export function mediaKindOf(att?: Att): ReportMediaKind | undefined {
 	if (!att) return undefined;
 	if (isVoice(att) || att.mime.startsWith('audio/')) return 'voice';
@@ -79,7 +85,7 @@ export type ReportPayloadInput = {
 const MAX_EXCERPT = 240;
 
 function cleanText(s: string, max: number): string {
-	const flat = s.replace(/\r\n?/g, '\n').trim();
+	const flat = s.replace(/[\uD800-\uDFFF]/gu, '\uFFFD').replace(/\r\n?/g, '\n').trim();
 	if (flat.length <= max) return flat;
 	let cut = flat.slice(0, max);
 	if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
@@ -91,7 +97,7 @@ function cleanSingleLine(s: string, max: number): string {
 }
 
 function isoMinute(ts: number): string {
-	const d = new Date(Number.isFinite(ts) && ts > 0 ? ts : 0);
+	const d = new Date(ts <= 8.64e15 && ts > 0 ? ts : 0);
 	return d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 }
 
@@ -117,6 +123,7 @@ export function formatReportPayload(input: ReportPayloadInput): string {
 	}
 
 	const picked = input.messages
+		.filter(m => m.media || m.text.trim())
 		.slice(0, MAX_REPORT_MESSAGES)
 		.sort((a, b) => a.ts - b.ts);
 
@@ -168,7 +175,7 @@ export type ReportLimitState = {
 	open: Array<{ target: string; reason: ReportReason; ts: number }>;
 };
 
-export type LimitResult = 'ok' | 'daily_limit' | 'duplicate';
+export type LimitResult = 'ok' | 'daily_limit' | 'duplicate' | 'storage';
 
 export type StorageLike = {
 	getItem(key: string): string | null;
@@ -213,7 +220,7 @@ export class ReportStore {
 							REPORT_REASONS.includes(x.reason) &&
 							typeof x.body === 'string' &&
 							x.body.length > 0 &&
-							typeof x.createdAt === 'number'
+							Number.isFinite(x.createdAt)
 						) {
 							this.pending.push({
 								id: x.id,
@@ -255,15 +262,46 @@ export class ReportStore {
 		const t = this.now();
 		this.state.sent = this.state.sent.filter((ts) => t - ts < DAY_MS);
 		this.state.open = this.state.open.filter((o) => t - o.ts < OPEN_REPORT_TTL_MS);
-		// Drop stale pending items older than 24 h (PoW day expired).
-		this.pending = this.pending.filter((p) => t - p.createdAt < DAY_MS);
 	}
 
-	private savePending(): void {
+	expired(id: string): boolean {
+		const item = this.pending.find(p => p.id === id);
+		return !!item && (item.createdAt <= 0 || this.now() - item.createdAt >= DAY_MS);
+	}
+
+	/** Keep a failed item until explicit retry or cancellation. A late acknowledgement still wins. */
+	fail(id: string): void {
+		this.load();
+		const item = this.pending.find(p => p.id === id);
+		if (item) {
+			item.createdAt = 0;
+			this.savePending();
+		}
+	}
+
+	retry(id: string): boolean {
+		this.load();
+		const item = this.pending.find(p => p.id === id);
+		if (!item || !this.expired(id)) return false;
+		item.createdAt = this.now();
+		if (this.savePending()) return true;
+		this.load();
+		return false;
+	}
+
+	clearPending(): void {
+		this.pending = [];
+		this.savePending();
+	}
+
+	private savePending(): boolean {
+		if (!this.storage) return false;
 		try {
 			if (this.pending.length === 0) this.storage?.removeItem(KEY_REPORT_PENDING);
 			else this.storage?.setItem(KEY_REPORT_PENDING, JSON.stringify(this.pending));
+			return true;
 		} catch {
+			return false;
 		}
 	}
 
@@ -276,7 +314,7 @@ export class ReportStore {
 	}
 
 	checkLimit(target: string, reason: ReportReason): LimitResult {
-		this.prune();
+		this.load();
 		const addr = target.trim().toLowerCase();
 		if (
 			this.pending.some((p) => p.target === addr && p.reason === reason) ||
@@ -298,12 +336,16 @@ export class ReportStore {
 		const check = this.checkLimit(item.target, item.reason);
 		if (check !== 'ok') return check;
 		this.pending.push({ ...item, target: item.target.trim().toLowerCase() });
-		this.savePending();
+		if (!this.savePending()) {
+			this.pending.pop();
+			return 'storage';
+		}
 		return 'ok';
 	}
 
 	/** Called ONLY when the relay confirms delivery (`sent` ack). Removes ciphertext and keeps only minimal limit state. */
 	markSent(id: string): PendingReport | null {
+		this.load();
 		const idx = this.pending.findIndex((p) => p.id === id);
 		if (idx < 0) return null;
 		const [done] = this.pending.splice(idx, 1);
@@ -318,6 +360,7 @@ export class ReportStore {
 
 	/** Cancels a waiting report, wiping its ciphertext and freeing its limit slot. */
 	cancel(id: string): PendingReport | null {
+		this.load();
 		const idx = this.pending.findIndex((p) => p.id === id);
 		if (idx < 0) return null;
 		const [removed] = this.pending.splice(idx, 1);

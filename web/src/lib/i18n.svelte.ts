@@ -202,11 +202,11 @@ const en = {
 	block: "Block",
 	unblock: "Unblock",
 	report: "Report",
-	report_title: "Report this address",
-	report_body: "MIGA cannot read messages and does not send anything by itself. This opens your e-mail app with a prepared message to the operator ({mail}) naming the address of {name}. Add what happened. No message text is attached unless you paste it yourself. If a child or anyone is in danger now, call your local emergency number first.",
-	report_mail: "Write e-mail",
-	report_block_mail: "Block, then write e-mail",
-	report_copy: "Copy e-mail address",
+
+
+
+
+
 	q_block: "Block {name}? Their messages are discarded unread and never shown. They are not told. Blocking applies to your linked devices too.",
 	set_blocked: "Blocked",
 	blocked_none: "No blocked addresses.",
@@ -527,7 +527,9 @@ const en = {
 	rep_copied: 'Copied.',
 	rep_waiting: 'Waiting to send report. It will retry automatically when you are online.',
 	rep_sent: 'Report sent.',
-	rep_mail_opened: 'Your e-mail app was opened with the prepared report text.',
+	rep_failed: 'Report not sent.',
+	rep_retry: 'Try again',
+	rep_mail_opened: 'If your e-mail app did not open, copy the report text.',
 	rep_cancel_btn: 'Cancel report',
 	rep_cancelled: 'Report cancelled.',
 	rep_block_too: 'Block this person too',
@@ -995,11 +997,11 @@ const tr: Dictionary = {
 	block: "Engelle",
 	unblock: "Engeli kaldır",
 	report: "Bildir",
-	report_title: "Bu adresi bildir",
-	report_body: "MIGA mesajları okuyamaz ve kendiliğinden hiçbir şey göndermez. Bu, e-posta uygulamanı {name} adresini içeren hazır bir iletiyle işletmeciye ({mail}) açar. Ne olduğunu sen ekle. Kendin yapıştırmadıkça mesaj metni eklenmez. Bir çocuk veya biri şu anda tehlikedeyse önce yerel acil numarayı ara.",
-	report_mail: "E-posta yaz",
-	report_block_mail: "Engelle, sonra e-posta yaz",
-	report_copy: "E-posta adresini kopyala",
+
+
+
+
+
 	q_block: "{name} engellensin mi? Mesajları okunmadan atılır ve hiç gösterilmez. Kendisine haber verilmez. Engel, bağlı cihazlarına da uygulanır.",
 	set_blocked: "Engellenenler",
 	blocked_none: "Engellenen adres yok.",
@@ -1320,7 +1322,9 @@ const tr: Dictionary = {
 	rep_copied: 'Kopyalandı.',
 	rep_waiting: 'Bildirim gönderilmeyi bekliyor. Çevrimiçi olduğunuzda yeniden denenecek.',
 	rep_sent: 'Bildirim gönderildi.',
-	rep_mail_opened: 'Hazırlanan bildirim metniyle e-posta uygulamanız açıldı.',
+	rep_failed: 'Bildirim gönderilmedi.',
+	rep_retry: 'Yeniden deneyin',
+	rep_mail_opened: 'E-posta uygulamanız açılmadıysa bildirim metnini kopyalayın.',
 	rep_cancel_btn: 'Bildirimi iptal et',
 	rep_cancelled: 'Bildirim iptal edildi.',
 	rep_block_too: 'Bu kişiyi de engelle',
@@ -1787,11 +1791,11 @@ const tk: Dictionary = {
 	block: "Petikle",
 	unblock: "Petigi aýyr",
 	report: "Habar ber",
-	report_title: "Bu salgy barada habar ber",
-	report_body: "MIGA hatlary okap bilmeýär we özbaşyna hiç zat ibermeýär. Bu, e-poçta programmaňy {name} salgysy bar taýýar hat bilen operatora ({mail}) açýar. Näme bolandygyny özüň ýaz. Özüň goşmasaň hat teksti goşulmaýar. Çaga ýa-da kimdir biri häzir howpda bolsa, ilki ýerli gyssagly kömek belgisine jaň ediň.",
-	report_mail: "E-poçta ýaz",
-	report_block_mail: "Petikle, soň e-poçta ýaz",
-	report_copy: "E-poçta salgysyny göçür",
+
+
+
+
+
 	q_block: "{name} petiklensinmi? Onuň hatlary okalman taşlanýar we hiç haçan görkezilmeýär. Oňa habar berilmeýär. Petik baglanyşykly enjamlaryňa-da ýaýraýar.",
 	set_blocked: "Petiklenenler",
 	blocked_none: "Petiklenen salgy ýok.",
@@ -2112,7 +2116,9 @@ const tk: Dictionary = {
 	rep_copied: 'Göçürildi.',
 	rep_waiting: 'Habar iberilmäge garaşýar. Tor açylanda gaýtadan synanyşylar.',
 	rep_sent: 'Habar iberildi.',
-	rep_mail_opened: 'Taýýarlanan habar teksti bilen e-poçta programmaňyz açyldy.',
+	rep_failed: 'Habar iberilmedi.',
+	rep_retry: 'Gaýtadan synanyşyň',
+	rep_mail_opened: 'E-poçta programmaňyz açylmadyk bolsa, habaryň tekstini göçüriň.',
 	rep_cancel_btn: 'Habary ýatyr',
 	rep_cancelled: 'Habar ýatyryldy.',
 	rep_block_too: 'Bu adamy hem petikle',

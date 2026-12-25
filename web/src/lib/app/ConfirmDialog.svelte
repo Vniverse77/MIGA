@@ -8,20 +8,16 @@
 		placeholder?: string;
 		/** A third button between cancel and confirm; only `askChoice` shows it. */
 		alt?: string;
-		/** Shows `text` as selectable text with a button that copies it (a fallback when an action may not open another app). */
-		copy?: { label: string; text: string; done: string };
 	};
 
 	let pending = $state<{ options: AskOptions; resolve: (ok: boolean, value: string) => void } | null>(null);
 	let value = $state('');
-	let copied = $state(false);
 
 	/** Shows the in-app confirmation dialog. Resolves true on confirm, false on cancel or Esc. */
 	export function ask(options: AskOptions): Promise<boolean> {
 		pending?.resolve(false, '');
 		return new Promise((resolve) => {
 			value = '';
-			copied = false;
 			pending = { options, resolve: (ok) => resolve(ok) };
 		});
 	}
@@ -39,7 +35,6 @@
 		pending?.resolve(false, '');
 		return new Promise((resolve) => {
 			value = '';
-			copied = false;
 			pending = { options, resolve: (ok, text) => resolve(ok ? (text === ALT ? 'alt' : 'confirm') : 'cancel') };
 		});
 	}
@@ -58,19 +53,12 @@
 <script lang="ts">
 	import { t } from '../i18n.svelte';
 	import { platform } from '../platform';
-	import { copyText } from '../clipboard';
+
 
 	let field = $state<HTMLInputElement | null>(null);
 	let cancelButton = $state<HTMLButtonElement | null>(null);
 	let altButton = $state<HTMLButtonElement | null>(null);
 	let confirmButton = $state<HTMLButtonElement | null>(null);
-
-	let copyButton = $state<HTMLButtonElement | null>(null);
-	async function copyShown(): Promise<void> {
-		const c = pending?.options.copy;
-		if (!c) return;
-		copied = await copyText(c.text);
-	}
 
 	let opener: HTMLElement | null = null;
 
@@ -108,7 +96,7 @@
 		} else if (event.key === 'Tab') {
 			// Keep focus inside the dialog.
 			event.preventDefault();
-			const order = [field, copyButton, cancelButton, altButton, confirmButton].filter((x) => x !== null);
+			const order = [field, cancelButton, altButton, confirmButton].filter((x) => x !== null);
 			const at = order.findIndex((x) => x === document.activeElement);
 			const step = event.shiftKey ? -1 : 1;
 			order[(at + step + order.length) % order.length]?.focus();
@@ -135,12 +123,6 @@
 					spellcheck="false"
 					onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), close(true))}
 				/>
-			{/if}
-			{#if pending.options.copy}
-				<div class="copyrow">
-					<code class="selectable">{pending.options.copy.text}</code>
-					<button type="button" class="copy" class:done={copied} bind:this={copyButton} onclick={copyShown}>{copied ? pending.options.copy.done : pending.options.copy.label}</button>
-				</div>
 			{/if}
 			<div class="actions">
 				<button type="button" bind:this={cancelButton} onclick={() => close(false)}>{t('cancel')}</button>
@@ -191,23 +173,6 @@
 		font-size: 0.9rem;
 		overflow-wrap: anywhere;
 		white-space: pre-line;
-	}
-	.copyrow {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.6rem;
-		flex-wrap: wrap;
-	}
-	button.copy.done {
-		border-color: var(--line-strong);
-		background: transparent;
-		color: var(--dim);
-	}
-	.copyrow code {
-		overflow-wrap: anywhere;
-		user-select: text;
-		font-size: 0.9rem;
 	}
 	.actions {
 		display: flex;

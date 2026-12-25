@@ -198,3 +198,56 @@ Deno.test('flood limits: 1 open per reason+person, 5 per day, cancel frees slot,
 	assertEquals(reloaded.checkLimit(p2, 'spam'), 'ok');
 	assertEquals(reloaded.checkLimit(p1, 'spam'), 'duplicate');
 });
+
+Deno.test('expired reports survive restart but never auto-send, retry keeps the exact selection', () => {
+	let now = Date.now();
+	const storage = memStorage();
+	const deps = { storage, now: () => now };
+	const item = { id: 'r', to: newIdentity().address, target: newIdentity().address, reason: 'spam' as const, body: 'sealed', createdAt: now };
+	const first = new ReportStore(deps);
+	assertEquals(first.enqueue(item), 'ok');
+	now += DAY_MS;
+	const next = new ReportStore(deps);
+	assertEquals(next.pending.length, 1);
+	assertEquals(next.expired('r'), true);
+	assertEquals(next.checkLimit(item.target, 'spam'), 'duplicate');
+	assertEquals(next.retry('r'), true);
+	const reopened = new ReportStore(deps);
+	assertEquals(reopened.expired('r'), false);
+	assertEquals(reopened.pending[0].body, 'sealed');
+	assertEquals(reopened.markSent('other'), null);
+	assert(reopened.markSent('r'));
+	assertEquals(storage.getItem(KEY_REPORT_PENDING), null);
+	assertEquals(first.retry('r'), false);
+});
+
+Deno.test('failed storage never claims a report is queued', () => {
+	const storage = { ...memStorage(), setItem() { throw new Error('quota'); } };
+	const store = new ReportStore({ storage });
+	assertEquals(store.enqueue({ id: 'r', to: newIdentity().address, target: newIdentity().address,
+		reason: 'other', body: 'sealed', createdAt: Date.now() }), 'storage');
+	assertEquals(store.pending.length, 0);
+});
+
+Deno.test('only acknowledged reports say sent and obsolete mail prompts are gone', async () => {
+	const sheet = await Deno.readTextFile(new URL('./app/ReportSheet.svelte', import.meta.url));
+	assertEquals(sheet.match(/data-report-status="sent"/g)?.length, 1);
+	const strings = await Deno.readTextFile(new URL('./i18n.svelte.ts', import.meta.url));
+	assert(!/\breport_(title|body|mail|block_mail|copy):/.test(strings));
+});
+
+Deno.test('untrusted text and dates cannot crash mail preparation or add chat text', () => {
+	const body = formatReportPayload({ labels: LABELS, target: newIdentity().address, reasonLabel: 'Spam',
+		contextLabel: 'Group', note: 'user note\ud800', messages: [{ id: 'one', ts: 1e20, text: 'chosen' }] });
+	const mail = new URL(buildMailtoUrl(ABUSE_MAIL, 'report', body));
+	assertEquals(mail.searchParams.get('body'), body);
+	assert(!body.includes('one'));
+});
+
+Deno.test('an edit or deletion cannot silently replace the chosen text', async () => {
+	const { selectedMessages } = await import('./report');
+	const picked = { id: 'one', ts: 12, text: 'picked' };
+	assertEquals(selectedMessages([picked], [{ ...picked }]), [picked]);
+	assertEquals(selectedMessages([picked], [{ ...picked, text: 'unseen edit' }]), []);
+	assertEquals(selectedMessages([picked], []), []);
+});

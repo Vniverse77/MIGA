@@ -236,6 +236,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		configuredSupportAddress,
 		mediaKindOf,
 		sealReportMessage,
+		type PendingReport,
 		type ReportCandidate,
 		type ReportDestination,
 		type ReportEntryKind
@@ -313,17 +314,62 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let sentReportIds = $state<string[]>([]);
 	const supportAddress = configuredSupportAddress();
 
+	let failedReports = $state<string[]>([]);
+	const reportBodies = new Map<string, string>();
+	const preparing = new Set<string>();
+	const reportBinding = (r: Pick<PendingReport, 'id' | 'to' | 'target' | 'reason'>) =>
+		['report', r.id, r.to, r.target, r.reason].join(':');
+
 	function syncPendingReports(): void {
-		pendingReports = reportStore.pending.map((p) => p.id);
+		pendingReports = reportStore.pending.map(p => p.id);
+		failedReports = pendingReports.filter(id => reportStore.expired(id));
+		for (const id of reportBodies.keys()) if (!pendingReports.includes(id)) reportBodies.delete(id);
+	}
+
+	function retryReport(id: string): void {
+		if (!reportStore.retry(id)) return;
+		reportBodies.delete(id);
+		reportRetryAt.delete(id);
+		syncPendingReports();
+		pumpReports();
+	}
+
+	// Only an encrypted local draft survives restart. Rebuild a normal message with fresh proof after expiry.
+	async function prepareReport(item: PendingReport): Promise<void> {
+		const me = identity;
+		if (!me || !sync || preparing.has(item.id)) return;
+		preparing.add(item.id);
+		try {
+			const text = open<string>(sync, item.body, reportBinding(item));
+			if (!supportAddress || item.to !== supportAddress || typeof text !== 'string') {
+				reportStore.fail(item.id);
+				return;
+			}
+			const pow = await solvePow(me.address, supportAddress, powDay());
+			reportStore.load();
+			if (identity !== me || !reportStore.pending.some(p => p.id === item.id && p.createdAt === item.createdAt)) return;
+			reportBodies.set(item.id, sealReportMessage(me, supportAddress, item.id, text, pow));
+		} catch {
+			reportStore.fail(item.id);
+		} finally {
+			preparing.delete(item.id);
+			syncPendingReports();
+		}
+		pumpReports();
 	}
 
 	function pumpReports(force = false): void {
-		if (!relay?.isReady || reportStore.pending.length === 0) return;
 		const now = Date.now();
 		for (const item of reportStore.pending) {
-			if (!force && (reportRetryAt.get(item.id) ?? 0) > now) continue;
+			if (reportStore.expired(item.id)) {
+				if (!failedReports.includes(item.id)) syncPendingReports();
+				continue;
+			}
+			if (!relay?.isReady || (!force && (reportRetryAt.get(item.id) ?? 0) > now)) continue;
 			if (relay.pacer.free(now) < 1) break;
-			if (relay.send(item.to, item.id, item.body)) {
+			const body = reportBodies.get(item.id);
+			if (!body) void prepareReport(item);
+			else if (item.to === supportAddress && relay.send(supportAddress, item.id, body)) {
 				reportRetryAt.set(item.id, now + 5000);
 			}
 		}
@@ -333,7 +379,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		reportRetryAt.delete(id);
 		const removed = reportStore.cancel(id);
 		syncPendingReports();
-		if (removed && relay?.isReady) relay.unsend(removed.to, removed.id);
+		if (removed && removed.to === supportAddress && relay?.isReady) relay.unsend(removed.to, removed.id);
 	}
 
 	const reportDestination: ReportDestination = supportAddress
@@ -341,12 +387,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				kind: 'miga',
 				address: supportAddress,
 				async submit({ target, reason, payload }) {
-					if (!identity) return { ok: false, error: 'offline_key' };
+					if (!identity || !sync) return { ok: false, error: 'offline_key' };
 					const check = reportStore.checkLimit(target, reason);
 					if (check !== 'ok') return { ok: false, error: check };
-					const id = 'rep-' + randomId();
-					const pow = await solvePow(identity.address, supportAddress, powDay());
-					const body = sealReportMessage(identity, supportAddress, id, payload, pow);
+					const id = randomId();
+					const body = seal(sync, payload, reportBinding({ id, to: supportAddress, target, reason }));
 					const queued = reportStore.enqueue({
 						id,
 						to: supportAddress,
@@ -379,7 +424,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				.filter((m) => !m.sys && !m.mine && m.from === r.target)
 				.map((m) => ({ id: m.id, ts: m.ts, text: m.text, edited: m.edited, media: mediaKindOf(m.att) }));
 		}
-		const peer = r.chatId ?? r.target;
+		if (!r.chatId) return [];
+		const peer = r.chatId;
 		return (chats[peer] ?? [])
 			.filter((m) => !m.mine)
 			.map((m) => ({ id: m.id, ts: m.ts, text: m.text, edited: m.edited, media: mediaKindOf(m.att) }));
@@ -1240,6 +1286,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		onVisible();
 		document.addEventListener('visibilitychange', onVisible);
 		window.addEventListener('focus', onWindowFocus);
+		const onReports = (event: StorageEvent) => {
+			if (!event.key || event.key === 'miga.report-pending') {
+				reportStore.load();
+				syncPendingReports();
+			}
+		};
+		window.addEventListener('storage', onReports);
 		// Do not lose batched acks when the tab goes away.
 		const onHide = () => flushAcks();
 		window.addEventListener('pagehide', onHide);
@@ -1248,6 +1301,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			platform.appLinks?.onArrive(null);
 			document.removeEventListener('visibilitychange', onVisible);
 			window.removeEventListener('focus', onWindowFocus);
+			window.removeEventListener('storage', onReports);
 			window.removeEventListener('pagehide', onHide);
 			clearTimeout(ackTimer);
 			closed = true;
@@ -1291,6 +1345,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		device = loadDevice();
 		devices = loadDevices();
 		sync = syncKey(me);
+		syncPendingReports();
 		void initPhotos();
 
 		gc = new GroupsController({
@@ -1570,6 +1625,15 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				syncAll({ k: 'msg', peer: found.peer, message: $state.snapshot(found.message) });
 			},
 			onError: (code, id) => {
+				if (id && reportStore.owns(id)) {
+					if (code === 'rate_limited' || code === 'queue_full') {
+						reportRetryAt.set(id, Date.now() + HOLD_MS);
+					} else {
+						reportStore.fail(id);
+						syncPendingReports();
+					}
+					return;
+				}
 				// An older relay does not know the `unsend` frame and answers bad_frame without an id.
 				if (code === 'bad_frame' && !id) return;
 				if (code === 'rate_limited' || code === 'queue_full') {
@@ -2053,6 +2117,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				deviceRelay?.send(other.address, randomId(), body);
 			}
 		}
+		reportStore.clearPending();
+		syncPendingReports();
 		await auto.engine.disable().catch(() => {}); // lets go of the remembered file location
 		relay?.setWatchToken(null);
 		platform.watch?.clear();
@@ -3085,11 +3151,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	/** Once a second and after every (re)connect: receipts that waited, then groups and 1:1 chats, which share the pace. */
 	function pumpRetries(): void {
+		if (reportStore.pending.length) pumpReports();
 		if (relay?.isReady) {
 			controls.flush();
 			if (ackQueue.size) flushAcks();
 			if (seenWaiting) checkSeen();
-			if (reportStore.pending.length) pumpReports();
 			const half = relay.pacer.free(Date.now()) / 2;
 			groupsRoundUp = !groupsRoundUp;
 			keepForChats = groupsRoundUp ? Math.floor(half) : Math.ceil(half);
@@ -3781,6 +3847,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		// A different account must not inherit the automatic backup of the old one (it would overwrite that file): turn it off
 		// and let the protect step ask again for the restored account after the reload.
 		if (identity && bytesToHex(identity.secret) !== bytesToHex(secret)) {
+			reportStore.clearPending();
+			syncPendingReports();
 			await auto.engine.disable().catch(() => {});
 			saveAutoBackupSkip(0);
 		}
@@ -5185,12 +5253,17 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 {/snippet}
 
 {#snippet reportPendingBanner()}
-	{#if pendingReports.length > 0 && identity}
+	{#each identity ? pendingReports : [] as id (id)}
 		<div class="notify-banner" role="status" data-report-pending-bar>
-			<p>{t('rep_pending_bar')}</p>
-			<button type="button" class="quiet" data-report-pending-cancel onclick={() => cancelPendingReport(pendingReports[0])}>{t('rep_cancel_btn')}</button>
+			{#if failedReports.includes(id)}
+				<p>{t('rep_failed')}</p>
+				<button type="button" class="quiet" data-report-retry onclick={() => retryReport(id)}>{t('rep_retry')}</button>
+			{:else}
+				<p>{t('rep_pending_bar')}</p>
+			{/if}
+			<button type="button" class="quiet" data-report-pending-cancel onclick={() => cancelPendingReport(id)}>{t('rep_cancel_btn')}</button>
 		</div>
-	{/if}
+	{/each}
 {/snippet}
 
 {#snippet notifyBanner()}
@@ -6414,9 +6487,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		onreport={() =>
 			openReport({
 				target: address,
-				kind: target === 'request' ? 'request' : activeGroup && activeGroup.state.members.includes(address) ? 'group_member' : 'contact',
-				chatId: activeGroup && activeGroup.state.members.includes(address) ? undefined : address,
-				groupId: activeGroup && activeGroup.state.members.includes(address) ? activeGroup.state.id : undefined
+				kind: target === 'request' ? 'request' : activeGroup ? 'group_member' : 'contact',
+				chatId: target !== 'request' && activeGroup ? undefined : address,
+				groupId: target !== 'request' && activeGroup ? activeGroup.state.id : undefined
 			})}
 		ondeletechat={() => fromProfile(address, deleteConversation, false)}
 		ondelete={() => fromProfile(address, deleteContact, false)}
@@ -6437,6 +6510,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		destination={reportDestination}
 		checkLimit={(addr, reason) => reportStore.checkLimit(addr, reason)}
 		pendingIds={pendingReports}
+		failedIds={failedReports}
+		onretry={retryReport}
 		sentIds={sentReportIds}
 		onblock={() => blockReportedAddress(r.target)}
 		oncopy={copyText}

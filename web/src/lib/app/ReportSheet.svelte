@@ -12,6 +12,7 @@
 		REPORT_REASONS,
 		emergencyReason,
 		formatReportPayload,
+		selectedMessages,
 		type LimitResult,
 		type ReportCandidate,
 		type ReportDestination,
@@ -32,6 +33,8 @@
 		destination,
 		checkLimit,
 		pendingIds,
+		failedIds,
+		onretry,
 		sentIds,
 		onblock,
 		oncopy,
@@ -47,6 +50,8 @@
 		destination: ReportDestination;
 		checkLimit: (target: string, reason: ReportReason) => LimitResult;
 		pendingIds: string[];
+		failedIds: string[];
+		onretry: (id: string) => void;
 		sentIds: string[];
 		onblock: () => Promise<void> | void;
 		oncopy: (text: string) => Promise<boolean>;
@@ -56,7 +61,8 @@
 	let step = $state<'compose' | 'review' | 'done'>('compose');
 	let reason = $state<ReportReason | ''>('');
 	let note = $state('');
-	let selected = $state<string[]>([]);
+	let selected = $state<ReportCandidate[]>([]);
+	let payload = $state('');
 	let error = $state('');
 	let submitting = $state(false);
 	let submittedId = $state('');
@@ -75,14 +81,14 @@
 		return [hit, ...list];
 	});
 
-	const liveSelected = $derived(selected.filter((id) => ordered.some((m) => m.id === id)));
-	const pickedMessages = $derived(ordered.filter((m) => liveSelected.includes(m.id)));
+	const pickedMessages = $derived(selectedMessages(selected, ordered));
+	const liveSelected = $derived(pickedMessages.map(m => m.id));
 	const isBlocked = $derived(blocked || blockedNow);
 
 	const isWaiting = $derived(!!submittedId && pendingIds.includes(submittedId));
 	const isSent = $derived(!!submittedId && sentIds.includes(submittedId));
 
-	const payload = $derived.by(() => {
+	const draft = $derived.by(() => {
 		if (!reason) return '';
 		return formatReportPayload({
 			target,
@@ -109,11 +115,12 @@
 		});
 	});
 
-	function toggleMessage(id: string): void {
+	function toggleMessage(message: ReportCandidate): void {
+		const id = message.id;
 		if (liveSelected.includes(id)) {
-			selected = liveSelected.filter((x) => x !== id);
+			selected = pickedMessages.filter((m) => m.id !== id);
 		} else if (liveSelected.length < MAX_REPORT_MESSAGES) {
-			selected = [...liveSelected, id];
+			selected = [...pickedMessages, { ...message }];
 		}
 	}
 
@@ -136,6 +143,8 @@
 				return;
 			}
 		}
+		payload = draft;
+		copied = false;
 		step = 'review';
 	}
 
@@ -146,12 +155,14 @@
 		try {
 			const res = await destination.submit({ target, reason, payload });
 			if (!res.ok) {
-				error = t(res.error === 'duplicate' ? 'rep_err_duplicate' : 'rep_err_daily');
+				error = t(res.error === 'duplicate' ? 'rep_err_duplicate' : res.error === 'daily_limit' ? 'rep_err_daily' : 'rep_failed');
 				return;
 			}
 			submittedId = res.id;
 			cancelled = false;
 			step = 'done';
+		} catch {
+			error = t('rep_failed');
 		} finally {
 			submitting = false;
 		}
@@ -159,13 +170,18 @@
 
 	function openMail(): void {
 		if (destination.kind !== 'mail') return;
-		destination.open(t('rep_payload_header'), payload);
+		try {
+			destination.open(t('rep_payload_header'), payload);
+		} catch {
+			error = t('rep_failed');
+			return;
+		}
 		mailOpened = true;
 		step = 'done';
 	}
 
 	async function copyPayload(): Promise<void> {
-		copied = await oncopy(payload);
+		copied = await oncopy(payload).catch(() => false);
 	}
 
 	function cancelPending(): void {
@@ -218,7 +234,7 @@
 					</div>
 					<p class="rep-hint">{t('rep_msgs_hint')}</p>
 					<ul class="rep-msg-list">
-						{#each ordered.slice(0, 30) as m (m.id)}
+						{#each ordered.filter((m, i) => i < 30 || liveSelected.includes(m.id)) as m (m.id)}
 							{@const checked = liveSelected.includes(m.id)}
 							<li class:focus={m.id === focusMessageId}>
 								<label class="rep-msg-item" data-report-msg={m.id}>
@@ -226,7 +242,7 @@
 										type="checkbox"
 										{checked}
 										disabled={!checked && liveSelected.length >= MAX_REPORT_MESSAGES}
-										onchange={() => toggleMessage(m.id)}
+										onchange={() => toggleMessage(m)}
 									/>
 									<span class="rep-msg-txt">{previewOf(m)}</span>
 								</label>
@@ -293,6 +309,10 @@
 					<p class="rep-hint" role="status" data-report-status="cancelled">{t('rep_cancelled')}</p>
 				{:else if isSent}
 					<p class="rep-ok" role="status" data-report-status="sent">{t('rep_sent')}</p>
+				{:else if failedIds.includes(submittedId)}
+					<p class="rep-err" role="alert" data-report-status="failed">{t('rep_failed')}</p>
+					<button type="button" data-report-retry onclick={() => onretry(submittedId)}>{t('rep_retry')}</button>
+					<button type="button" data-report-cancel onclick={cancelPending}>{t('rep_cancel_btn')}</button>
 				{:else if isWaiting}
 					<p class="rep-hint" role="status" data-report-status="waiting">{t('rep_waiting')}</p>
 					<div class="rep-actions">
@@ -301,7 +321,7 @@
 						</button>
 					</div>
 				{:else}
-					<p class="rep-ok" role="status" data-report-status="sent">{t('rep_sent')}</p>
+					<p class="rep-err" role="alert" data-report-status="failed">{t('rep_failed')}</p>
 				{/if}
 			{:else if mailOpened}
 				<p class="rep-hint" role="status" data-report-status="mail">{t('rep_mail_opened')}</p>
