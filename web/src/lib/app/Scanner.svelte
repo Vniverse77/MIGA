@@ -20,6 +20,8 @@
 	let stream: MediaStream | null = null;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let stopped = false;
+	let starting = false;
+	let openGen = 0;
 
 	const FRAME_MS = 200;
 	const MAX_SIDE = 1600;
@@ -47,6 +49,8 @@
 
 	function stop(): void {
 		stopped = true;
+		starting = false;
+		openGen += 1;
 		clearTimeout(timer);
 		stream?.getTracks().forEach((track) => track.stop());
 		stream = null;
@@ -78,32 +82,41 @@
 	}
 
 	async function startCamera(): Promise<void> {
+		if (held || starting || stream) return;
 		if (!navigator.mediaDevices?.getUserMedia) {
 			notice = window.isSecureContext ? t('scan_no_camera') : t('scan_insecure');
 			return;
 		}
+		starting = true;
+		const gen = ++openGen;
 		try {
 			const opened = await navigator.mediaDevices.getUserMedia({
 				video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
 				audio: false
 			});
-			if (stopped) {
+			if (stopped || gen !== openGen || held) {
 				opened.getTracks().forEach((track) => track.stop());
 				return;
 			}
 			stream = opened;
 			camera = true;
 			await tick();
-			if (!video) throw new Error('no video element');
+			if (!video || gen !== openGen) {
+				opened.getTracks().forEach((track) => track.stop());
+				if (stream === opened) stream = null;
+				camera = false;
+				return;
+			}
 			video.srcObject = opened;
 			video.muted = true;
 			await video.play();
 			frame();
 		} catch (error) {
-			stop();
-			stopped = false;
+			if (gen !== openGen) return;
 			const denied = error instanceof DOMException && error.name === 'NotAllowedError';
 			notice = t(denied ? 'scan_denied' : 'scan_no_camera');
+		} finally {
+			if (gen === openGen) starting = false;
 		}
 	}
 
@@ -137,7 +150,6 @@
 
 	onMount(() => {
 		closeButton?.focus();
-		void startCamera();
 		return stop;
 	});
 
@@ -146,14 +158,14 @@
 			stop();
 			return;
 		}
-		stopped = false;
 		if (parked) {
 			const next = parked;
 			parked = null;
 			onresult(next);
 			return;
 		}
-		if (!camera) void startCamera();
+		stopped = false;
+		void startCamera();
 	});
 </script>
 
