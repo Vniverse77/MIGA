@@ -121,7 +121,14 @@ Deno.test('Android watcher and Messenger prevent background write-back or reuse 
 	);
 
 	const setQuietBlock = mainSrc.split('fun setWatchQuiet(addresses: String) {')[1]?.split('}')[0] ?? '';
-	assertEquals(setQuietBlock.includes('watchToken.isEmpty()'), true, 'MainActivity.setWatchQuiet must not configure watcher when token is empty');
+	const storeIdx = setQuietBlock.indexOf('watchQuiet = addresses');
+	const guardIdx = setQuietBlock.indexOf('watchToken.isEmpty()');
+	const tellIdx = setQuietBlock.indexOf('tellWatcher(');
+	assertEquals(storeIdx >= 0, true, 'MainActivity.setWatchQuiet must store watchQuiet');
+	assertEquals(guardIdx >= 0, true, 'MainActivity.setWatchQuiet must not configure watcher when token is empty');
+	assertEquals(tellIdx >= 0, true, 'MainActivity.setWatchQuiet must notify watcher when token is present');
+	assertEquals(storeIdx < guardIdx, true, 'MainActivity.setWatchQuiet must store watchQuiet even before watchToken arrives');
+	assertEquals(guardIdx < tellIdx, true, 'MainActivity.setWatchQuiet must skip tellWatcher when watchToken is empty');
 
 	const onWatchOkLine = msgSrc.split('\n').find((l) => l.includes('onWatchOk:')) ?? '';
 	const onWatchOkCtx = msgSrc.slice(msgSrc.indexOf(onWatchOkLine), msgSrc.indexOf(onWatchOkLine) + 220);

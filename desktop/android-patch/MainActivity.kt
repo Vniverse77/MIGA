@@ -1307,8 +1307,8 @@ class MainActivity : TauriActivity() {
 
     @JavascriptInterface
     fun setWatchQuiet(addresses: String) {
-      if (watchToken.isEmpty()) return
       watchQuiet = addresses
+      if (watchToken.isEmpty()) return
       tellWatcher(MigaWatchService.ACTION_CONFIGURE)
     }
 
