@@ -1,3 +1,4 @@
+import { createSeenQueue } from './seen-queue.ts';
 import { assertEquals } from 'jsr:@std/assert';
 import { stripTypeScriptTypes } from 'node:module';
 import { bytesToHex, MAX_TEXT, newIdentity } from './crypto.ts';
@@ -323,6 +324,8 @@ Deno.test('Messenger draft guards: restore different account and cross-tab erase
 			const canDeliverTo = () => true;
 			let editing = null, editText = '', emojiOpen = false, gifOpen = false, previewTried = '', blocked = [], uploads = [], uploadData = new Map(), uploadLine = Promise.resolve();
 			const VOICE_MIME = 'audio/ogg', randomId = () => 'id1', sendUpload = async () => {};
+			const seenQueue = deps.createSeenQueue(() => ls);
+			seenQueue.add(peerA, ['0'.repeat(32)]);
 			${fns}
 			${applyRestoredCode}
 
@@ -334,6 +337,7 @@ Deno.test('Messenger draft guards: restore different account and cross-tab erase
 		);
 
 		const res2 = await runDifferentRestore({
+			createSeenQueue,
 			loadDrafts,
 			saveDrafts,
 			saveDraftEntry,
@@ -353,6 +357,7 @@ Deno.test('Messenger draft guards: restore different account and cross-tab erase
 		assertEquals(res2.storedDrafts, null, 'account A draft must not be written back after restoring account B');
 		assertEquals(res2.memDraft, '');
 		assertEquals(res2.memDrafts, {});
+		assertEquals(ls.getItem('miga.seen-queue'), null, 'receipts of account A must not go out signed by account B');
 	} finally {
 		Object.defineProperty(globalThis, 'localStorage', { value: origLocal, configurable: true, writable: true });
 	}
@@ -617,6 +622,8 @@ Deno.test('Recheck A: applyRestored keeps drafts and resets replacingAccount on 
 			let reloaded = 0;
 			const location = { reload() { reloaded++; } };
 			const $state = { snapshot: (x) => x };
+			const seenQueue = deps.createSeenQueue(() => ls);
+			seenQueue.add(peerA, ['0'.repeat(32)]);
 			${fns}
 
 			let threw = false;
@@ -637,6 +644,7 @@ Deno.test('Recheck A: applyRestored keeps drafts and resets replacingAccount on 
 			};
 		`
 		)({
+			createSeenQueue,
 			loadDrafts,
 			saveDraftEntry,
 			setDraft,
@@ -653,6 +661,7 @@ Deno.test('Recheck A: applyRestored keeps drafts and resets replacingAccount on 
 		assertEquals(resBefore.threw, true, 'failure before saveIdentity must rethrow so RestoreDialog shows the error');
 		assertEquals(resBefore.replacingAccount, false, 'replacingAccount must reset when old identity is still stored');
 		assertEquals(resBefore.reloaded, 0);
+		assertEquals(ls.getItem('miga.seen-queue') !== null, true, 'nothing was replaced, the receipts still wait');
 		assertEquals(resBefore.storedAfter, 'typed after failed restore', 'drafts must remain intact and writable after failed restore');
 
 		// Case A2: saveIdentity succeeds, then a later write (saveDevices) throws -> old drafts wiped, error notice shown, reload scheduled, old drafts not resurrected on pagehide.
@@ -687,6 +696,8 @@ Deno.test('Recheck A: applyRestored keeps drafts and resets replacingAccount on 
 			let reloaded = 0;
 			const location = { reload() { reloaded++; } };
 			const $state = { snapshot: (x) => x };
+			const seenQueue = deps.createSeenQueue(() => ls);
+			seenQueue.add(peerA, ['0'.repeat(32)]);
 			${fns}
 
 			let threw = false;
@@ -706,6 +717,7 @@ Deno.test('Recheck A: applyRestored keeps drafts and resets replacingAccount on 
 			};
 		`
 		)({
+			createSeenQueue,
 			loadDrafts,
 			saveDraftEntry,
 			setDraft,
@@ -724,6 +736,7 @@ Deno.test('Recheck A: applyRestored keeps drafts and resets replacingAccount on 
 		assertEquals(resAfter.notices.length, 1);
 		assertEquals(resAfter.reloaded, 1);
 		assertEquals(resAfter.storedDrafts, null);
+		assertEquals(ls.getItem('miga.seen-queue'), null);
 	} finally {
 		Object.defineProperty(globalThis, 'localStorage', { value: origLocal, configurable: true, writable: true });
 	}

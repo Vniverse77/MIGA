@@ -1632,7 +1632,6 @@
 				chats = data.chats;
 				blocked = data.blocked;
 				receipts = loadReceipts();
-				seenQueue.load(receipts);
 				linkPreviews = loadLinkPreviews();
 				typingMode = loadTypingMode();
 				pins = data.pins;
@@ -1810,6 +1809,7 @@
 	/** Opens two connections: one as the account, one as this device (for sync between devices). */
 	function start(me: Identity): void {
 		identity = me;
+		seenQueue.load(receipts, me.address);
 		testRunner.restore('MIGA', t('nchk_test_later'), openNotificationSettings);
 		revalidate(me.address);
 		device = loadDevice();
@@ -2462,6 +2462,7 @@
 						localStorage.removeItem('miga.watchToken');
 						localStorage.removeItem(SESSION_KEY);
 						localStorage.removeItem(DRAFTS_KEY);
+						seenQueue.clear();
 					} catch {}
 					// Another device removed this one: leave no trace here. The short delay lets the
 					// acknowledgement reach the relay, so the notice is not kept there.
@@ -2693,6 +2694,7 @@
 			localStorage.removeItem('miga.watchToken');
 			localStorage.removeItem(SESSION_KEY);
 			localStorage.removeItem(DRAFTS_KEY);
+			seenQueue.clear();
 		} catch {}
 		// Give the goodbye a moment to leave before the keys are gone.
 		void finishErase(400);
@@ -2742,6 +2744,7 @@
 				done = true;
 				const me = identityFromSecret(hexToBytes(bundle.secret));
 				saveIdentity(me);
+				seenQueue.clear();
 				profile = cleanProfile(bundle.profile);
 				saveProfile($state.snapshot(profile));
 				const mine = loadDevice();
@@ -4709,6 +4712,7 @@
 				picked = null;
 				pickedCaption = '';
 				draftDirtyPeer = null;
+				seenQueue.clear();
 				try {
 					localStorage.removeItem(DRAFTS_KEY);
 				} catch {}

@@ -42,10 +42,23 @@ Deno.test('the queue is bounded and drops the oldest; bad stored data is ignored
 	assertEquals(queue.entries()[0][1][0], id(3));
 	queue.add(other, [id(1)]);
 	assertEquals(queue.entries().map(([, ids]) => ids.length), [SEEN_MAX - 1, 1]);
-	for (const bad of ['{', 'null', '[1]', JSON.stringify({ nobody: [id(1)], [peer]: ['x', 5] })]) {
+	for (const bad of ['{', 'null', '[1]', JSON.stringify({ o: '', q: { nobody: [id(1)], [peer]: ['x', 5] } })]) {
 		store.map.set('miga.seen-queue', bad);
 		const loaded = createSeenQueue(() => store);
 		loaded.load(true);
 		assertEquals(loaded.size, 0);
 	}
+});
+
+Deno.test('receipts left by one account are not loaded for another', () => {
+	const store = memory();
+	const first = createSeenQueue(() => store);
+	first.load(true, peer);
+	first.add(other, [id(1)]);
+	const same = createSeenQueue(() => store);
+	same.load(true, peer);
+	assertEquals(same.size, 1);
+	const next = createSeenQueue(() => store);
+	next.load(true, other);
+	assertEquals([next.size, store.map.size], [0, 0]);
 });

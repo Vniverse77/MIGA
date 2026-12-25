@@ -6,12 +6,13 @@ export const SEEN_MAX = 2000;
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 /** Read receipts that have not gone out yet. Kept over a restart: the message is already counted as read, so nothing
- * would send them later. */
+ * would send them later. They belong to one account: signed by another, they would tell old contacts its address. */
 export function createSeenQueue(store: () => Store = () => localStorage) {
 	const waiting = new Map<string, Set<string>>();
+	let owner = '';
 	function save(): void {
 		try {
-			if (waiting.size) store().setItem(KEY, JSON.stringify(Object.fromEntries([...waiting].map(([p, ids]) => [p, [...ids]]))));
+			if (waiting.size) store().setItem(KEY, JSON.stringify({ o: owner, q: Object.fromEntries([...waiting].map(([p, ids]) => [p, [...ids]])) }));
 			else store().removeItem(KEY);
 		} catch {
 			// Still sent while the app stays open.
@@ -49,13 +50,15 @@ export function createSeenQueue(store: () => Store = () => localStorage) {
 			waiting.clear();
 			save();
 		},
-		/** What an earlier visit left behind. With receipts off it is thrown away. */
-		load(receipts: boolean): void {
+		/** What an earlier visit of this account left behind. With receipts off it is thrown away. */
+		load(receipts: boolean, account = ''): void {
 			waiting.clear();
+			owner = account;
 			if (receipts) {
 				try {
-					const raw: unknown = JSON.parse(store().getItem(KEY) ?? '{}');
-					for (const [peer, ids] of Object.entries(raw && typeof raw === 'object' ? raw : {}))
+					const raw = JSON.parse(store().getItem(KEY) ?? 'null') as { o?: unknown; q?: unknown } | null;
+					const q = raw?.o === account && raw.q && typeof raw.q === 'object' ? raw.q : {};
+					for (const [peer, ids] of Object.entries(q))
 						if (isAddress(peer) && Array.isArray(ids)) add(peer, ids.filter(isMsgId));
 				} catch {
 					// Unreadable: start empty.
