@@ -172,11 +172,39 @@ class MainActivity : TauriActivity() {
 
   private fun prefs() = getSharedPreferences("miga", Context.MODE_PRIVATE)
 
+  private var privacyCover: android.view.View? = null
+
   private fun applyLockSecure() {
     val on = prefs().getBoolean("lock_on", false)
     val held = prefs().getBoolean("lock_held", false)
-    if (on && (held || !front)) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!on)
+    if (on && (held || !front || !hasWindowFocus())) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+  }
+
+  private fun showPrivacyCover() {
+    if (!prefs().getBoolean("lock_on", false) || privacyCover != null) return
+    val cover = android.view.View(this)
+    cover.setBackgroundColor(android.graphics.Color.BLACK)
+    addContentView(
+      cover,
+      android.view.ViewGroup.LayoutParams(
+        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+        android.view.ViewGroup.LayoutParams.MATCH_PARENT
+      )
+    )
+    privacyCover = cover
+  }
+
+  private fun hidePrivacyCover() {
+    privacyCover?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+    privacyCover = null
+  }
+
+  private fun protectOnLeave() {
+    if (!prefs().getBoolean("lock_on", false)) return
+    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    showPrivacyCover()
   }
 
   private fun ensureBioKey() {
@@ -279,6 +307,7 @@ class MainActivity : TauriActivity() {
       this, wakePage, android.content.IntentFilter(MigaWatchService.ACTION_WAKE_PAGE), ContextCompat.RECEIVER_NOT_EXPORTED
     )
     if (savedInstanceState == null || intent?.action != Intent.ACTION_VIEW) routeIntent(intent)
+    applyLockSecure()
     applyBackground()
     watchMicrophone(true)
     window.setBackgroundDrawable(backdrop)
@@ -319,9 +348,24 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (!hasFocus) protectOnLeave()
+    else {
+      hidePrivacyCover()
+      applyLockSecure()
+    }
+  }
+
+  override fun onUserLeaveHint() {
+    protectOnLeave()
+    super.onUserLeaveHint()
+  }
+
   override fun onResume() {
     super.onResume()
     front = true
+    hidePrivacyCover()
     if (prefs().getBoolean("lock_on", false)) {
       window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     } else {
@@ -340,6 +384,7 @@ class MainActivity : TauriActivity() {
 
   override fun onPause() {
     front = false
+    protectOnLeave()
     if (prefs().getBoolean("lock_on", false)) {
       window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     }

@@ -63,7 +63,7 @@ Wrong backup passphrases count toward the growing wait.
 ## Android extras
 
 - Fingerprint or face only through the platform `BiometricPrompt` with `BIOMETRIC_STRONG` (API 30+), bound to a Keystore key. Only after a code is set. If the enrolled set changes, the code is asked once, then the marker is renewed.
-- Recent apps show no content while the lock is on. Screenshots stay possible while the app is unlocked. On resume the secure flag stays until the page has decided the lock.
+- Recent apps show no content while the lock is on. Recents screenshots are turned off from API 33, and a blank cover plus the secure flag are applied as soon as the window loses focus, before gesture overview. Screenshots stay possible while the app is unlocked and in front. On resume the secure flag stays until the page has decided the lock.
 - Closed-app notifications stay generic.
 
 ## What this does not stop
