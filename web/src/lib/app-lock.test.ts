@@ -810,6 +810,31 @@ Deno.test('LockScreen reads mode with untrack and follows nextLockScreenMode', a
 	assertEquals(screen.includes("if (lock.view.state === 'damaged') mode = 'forgot'"), false);
 });
 
+Deno.test('lock screen and settings use the app look, a marked delay, and a named file button', async () => {
+	const screen = await Deno.readTextFile(new URL('./app/LockScreen.svelte', import.meta.url));
+	const settings = await Deno.readTextFile(new URL('./app/LockSettings.svelte', import.meta.url));
+	for (const src of [screen, settings]) {
+		assert(src.includes('min-height: 44px') || src.includes('min-height: 2.75rem'));
+		assert(src.includes('var(--accent)'));
+		assert(src.includes('var(--radius)'));
+		assert(src.includes('focus-visible') || src.includes(':focus'));
+		assert(src.includes('button.primary') || src.includes('.primary'));
+		assert(src.includes('button.danger') || src.includes('.danger'));
+	}
+	assert(settings.includes('padding'));
+	assert(settings.includes('aria-pressed'));
+	assert(settings.includes("[aria-pressed='true']") || settings.includes('[aria-pressed="true"]') || settings.includes("aria-pressed='true'"));
+	assert(settings.includes('gap:'));
+	assert(screen.includes('data-lock-file'));
+	assert(screen.includes("t('rs_file')"));
+	assert(screen.includes('fileName'));
+	assert(screen.includes('place-items: center') || screen.includes('align-content: center'));
+	assert(screen.includes('data-lock-unlock'));
+	assert(screen.includes('data-lock-erase'));
+	assert(settings.includes('data-lock-change'));
+	assert(settings.includes('data-lock-settings'));
+});
+
 Deno.test('eraseAll removes the lock key', async () => {
 	const { eraseAll } = await import('./storage.ts');
 	localStorage.setItem(LOCK_KEY, '{"v":1}');
