@@ -4072,19 +4072,29 @@
 			...places[n]
 		}));
 		uploads.push(...items);
+		const dropBatch = () => {
+			const gone = uploads.filter((u) => u.batch === batch);
+			if (!gone.length) return;
+			uploads = uploads.filter((u) => u.batch !== batch);
+			for (const g of gone) {
+				uploadData.get(g.key)?.cancel?.();
+				uploadData.delete(g.key);
+				if (g.url) URL.revokeObjectURL(g.url);
+			}
+		};
 		// One is compressed while others are sent; the messages leave in the order they were picked.
 		let before: Promise<unknown> = Promise.resolve();
 		for (const [n, item] of items.entries()) {
 			const mine = () => uploads.find((u) => u.key === item.key);
 			if (!canDeliverTo(peer) || sendEpochOf(peer) !== epoch) {
-				cancelUploadsFor(peer);
+				dropBatch();
 				break;
 			}
 			if (!mine()) continue;
 			try {
 				const prepared = await prepare(files[n].file, { quality: lowData.on ? (hd ? 'standard' : 'small') : hd ? 'hd' : 'standard' });
 				if (!canDeliverTo(peer) || sendEpochOf(peer) !== epoch) {
-					cancelUploadsFor(peer);
+					dropBatch();
 					break;
 				}
 				const live = mine();
@@ -4096,7 +4106,7 @@
 				before = sendUpload(item.key);
 			} catch (e) {
 				if (!canDeliverTo(peer) || sendEpochOf(peer) !== epoch) {
-					cancelUploadsFor(peer);
+					dropBatch();
 					break;
 				}
 				if (!mine()) continue;

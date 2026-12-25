@@ -227,3 +227,72 @@ Deno.test('attachFiles: cancelling one photo in an album still sends later photo
 	assertEquals(epochChanged.sent, ['u1']);
 	assertEquals(epochChanged.left, []);
 });
+
+Deno.test('Recheck C: stale album loop after block and unblock drops only its own batch, never a newer batch', async () => {
+	const src = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const attachCode = extractMessengerFn(src, 'attachFiles');
+	const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+
+	const res = await new AsyncFn(
+		`
+		let uploads = [];
+		const uploadData = new Map();
+		let n = 0, epoch = 0;
+		const randomId = () => 'id' + (++n);
+		let draft = '', replyTo = null, picked = null, active = 'p', drafts = {}, identity = {}, blocked = [];
+		const MAX_TEXT = 9999;
+		const canDeliverTo = () => true;
+		const sendEpochOf = () => epoch;
+		const textFits = () => true;
+		const clearDraftFor = () => {};
+		let cancelAllCalls = 0;
+		const cancelUploadsFor = (peer) => {
+			cancelAllCalls++;
+			epoch++;
+			uploads = uploads.filter((u) => peer && u.peer !== peer);
+		};
+		const albumSizes = (k) => [k];
+		const t = () => '';
+		const lowData = { on: false };
+		const showAttError = () => {};
+		const showNotice = () => {};
+		class AttachError extends Error {}
+		const $state = { snapshot: (x) => x };
+		const dropUpload = (k) => { uploads = uploads.filter((u) => u.key !== k); };
+		const URL = { revokeObjectURL() {} };
+		let releaseOld;
+		const sent = [];
+		const prepare = async (f) => {
+			if (f.name === 'old1') {
+				await new Promise((r) => { releaseOld = r; });
+			}
+			return { thumb: 't', w: 10, h: 10 };
+		};
+		const sendUpload = async (k) => {
+			const u = uploads.find((x) => x.key === k);
+			if (u) {
+				sent.push(u.url);
+				uploads = uploads.filter((x) => x.key !== k);
+			}
+		};
+		${attachCode}
+
+		// Start old batch (blocked mid-prepare -> cancelUploadsFor bumps epoch & clears old batch)
+		const pOld = attachFiles('p', [{ file: { type: 'image/jpeg', name: 'old1' }, w: 1, h: 1, url: 'old1' }], true, false, '');
+		await new Promise((r) => setTimeout(r, 5));
+		cancelUploadsFor('p'); // block
+		// Unblock and start a new batch whose item sits in uploads
+		uploads.push({ key: 'new-key', batch: 'new-batch', peer: 'p', url: 'new1', state: 'sending' });
+		const cancelBefore = cancelAllCalls;
+		releaseOld();
+		await pOld;
+		return {
+			cancelAllDelta: cancelAllCalls - cancelBefore,
+			remainingUrls: uploads.map((u) => u.url)
+		};
+	`
+	)();
+
+	assertEquals(res.cancelAllDelta, 0, 'stale album loop must not call cancelUploadsFor(peer)');
+	assertEquals(res.remainingUrls, ['new1'], 'newer batch upload must survive stale album loop finishing');
+});
