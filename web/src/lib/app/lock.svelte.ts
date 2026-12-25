@@ -5,9 +5,9 @@ import {
 	LOCK_WAIT,
 	backupKeyMatches,
 	cleanDamagedWait,
-	longerWait,
 	codeProblem,
 	codesMatch,
+	createWaitTracker,
 	lockHidesContent,
 	makeRecord,
 	monoClock,
@@ -69,7 +69,7 @@ export function createLockRuntime() {
 	let record = $state<LockRecord | 'damaged' | null>(null);
 	let unlocked = $state(false);
 	let hiddenAt: HideStamp | null = null;
-	let waitUntil = 0;
+	const wait = createWaitTracker(waitNow);
 	let mustRenew = $state(false);
 	let hideTimer: ReturnType<typeof setTimeout> | undefined;
 	let channel: BroadcastChannel | null = null;
@@ -85,18 +85,16 @@ export function createLockRuntime() {
 		const view = viewOf(record);
 		if (view.state === 'off') {
 			unlocked = true;
-			waitUntil = 0;
+			wait.reset();
 			mustRenew = false;
 			return;
 		}
-		if (!unlocked) {
-			if (view.state === 'damaged') {
-				const d = cleanDamagedWait(store.get(LOCK_WAIT));
-				waitUntil = d.waitRemain > 0 ? waitNow() + d.waitRemain : waitUntil;
-			} else {
-				waitUntil = view.waitRemain > 0 ? waitNow() + view.waitRemain : waitUntil;
-			}
-		}
+		if (!unlocked) wait.load(storedSnap());
+	}
+
+	function storedSnap(): { fails: number; waitRemain: number } {
+		if (record === 'damaged' || record === null) return cleanDamagedWait(store.get(LOCK_WAIT));
+		return { fails: record.fails, waitRemain: record.waitRemain };
 	}
 
 	function view(): LockView {
@@ -113,20 +111,12 @@ export function createLockRuntime() {
 	}
 
 	function remain(): number {
-		return Math.max(0, waitUntil - waitNow());
-	}
-
-	function storedWait(): number {
-		if (record === 'damaged' || record === null) return cleanDamagedWait(store.get(LOCK_WAIT)).waitRemain;
-		return record.waitRemain;
+		return wait.remain();
 	}
 
 	function adoptStoredWait(): void {
-		const local = remain();
 		reread();
-		const stored = storedWait();
-		// Stored remaining is from the last persist. Only a longer stored wait (another tab) extends this one.
-		if (stored > local) waitUntil = waitNow() + stored;
+		wait.take(storedSnap());
 	}
 
 	function save(next: LockRecord | null): boolean {
@@ -142,23 +132,20 @@ export function createLockRuntime() {
 	}
 
 	function persistRemain(): void {
-		const local = remain();
 		reread();
-		const stored = storedWait();
-		if (local === 0 && stored > 0) waitUntil = waitNow() + stored;
-		const left = remain();
+		if (unlocked && record !== 'damaged') return;
+		const stored = storedSnap();
+		const left = wait.dueWrite(stored);
+		if (left === null) return;
 		if (record === 'damaged' || record === null) {
-			const d = cleanDamagedWait(store.get(LOCK_WAIT));
-			if (left === d.waitRemain) return;
 			try {
-				store.set(LOCK_WAIT, JSON.stringify({ fails: d.fails, waitRemain: left }));
+				store.set(LOCK_WAIT, JSON.stringify({ fails: wait.fails, waitRemain: left }));
 			} catch {
 				// ignored
 			}
 			return;
 		}
 		if (!record) return;
-		if (left === record.waitRemain) return;
 		save(persistWait(record, left));
 	}
 
@@ -183,7 +170,7 @@ export function createLockRuntime() {
 	function afterUnlock(): void {
 		unlocked = true;
 		mustRenew = false;
-		waitUntil = 0;
+		wait.reset();
 		if (record && record !== 'damaged') {
 			const mark = platform.lockBioMark?.() ?? record.bioMark;
 			save({ ...record, fails: 0, waitRemain: 0, bioMark: record.bio ? mark || record.bioMark : '' });
@@ -210,11 +197,11 @@ export function createLockRuntime() {
 				return 'ok';
 			}
 			if (result.reason === 'wait') {
-				waitUntil = waitNow() + result.waitRemain;
+				wait.begin(result.record.fails, result.waitRemain);
 				return 'wait';
 			}
 			if (result.reason === 'short') return 'short';
-			if (result.waitRemain > 0) waitUntil = waitNow() + result.waitRemain;
+			if (result.waitRemain > 0) wait.begin(result.record.fails, result.waitRemain);
 			return 'wrong';
 		});
 	}
@@ -240,13 +227,14 @@ export function createLockRuntime() {
 			const check = await tryCode(record, current, remain());
 			if (!check.ok) {
 				if (!save(check.record)) return 'store';
-				if (check.waitRemain > 0) waitUntil = waitNow() + check.waitRemain;
+				if (check.waitRemain > 0) wait.begin(check.record.fails, check.waitRemain);
 				return check.reason === 'wait' ? 'wait' : check.reason === 'short' ? 'short' : 'wrong';
 			}
 			if (codeProblem(next)) return 'short';
 			if (!codesMatch(next, again)) return 'mismatch';
 			const made = await makeRecord(next, { delay: record.delay, bio: record.bio, bioMark: record.bioMark });
 			if (!save(made)) return 'store';
+			wait.reset();
 			return 'ok';
 		});
 	}
@@ -258,7 +246,7 @@ export function createLockRuntime() {
 			const check = await tryCode(record, code, remain());
 			if (!check.ok) {
 				if (!save(check.record)) return 'store';
-				if (check.waitRemain > 0) waitUntil = waitNow() + check.waitRemain;
+				if (check.waitRemain > 0) wait.begin(check.record.fails, check.waitRemain);
 				return check.reason === 'wait' ? 'wait' : check.reason === 'short' ? 'short' : 'wrong';
 			}
 			if (!save(null)) return 'store';
@@ -268,6 +256,7 @@ export function createLockRuntime() {
 				// ignored
 			}
 			unlocked = true;
+			wait.reset();
 			platform.clearLockNative?.();
 			platform.setLockScreen?.(false, false);
 			return 'ok';
@@ -297,13 +286,13 @@ export function createLockRuntime() {
 			} catch {
 				// ignored
 			}
-			if (waitRemain > 0) waitUntil = waitNow() + waitRemain;
+			if (waitRemain > 0) wait.begin(fails, waitRemain);
 			return;
 		}
 		const fails = record.fails + 1;
 		const waitRemain = waitAfter(fails);
 		save({ ...record, fails, waitRemain });
-		if (waitRemain > 0) waitUntil = waitNow() + waitRemain;
+		if (waitRemain > 0) wait.begin(fails, waitRemain);
 	}
 
 	async function unlockWithBackup(passphrase: string, file?: Uint8Array | null): Promise<'ok' | 'wrong' | 'wait'> {
@@ -382,7 +371,7 @@ export function createLockRuntime() {
 	}
 
 	function onStorage(e: StorageEvent): void {
-		if (e.key && e.key !== LOCK_KEY && e.key !== LOCK_MARK) return;
+		if (e.key && e.key !== LOCK_KEY && e.key !== LOCK_MARK && e.key !== LOCK_WAIT) return;
 		const wasOn = lockOn();
 		reread();
 		if (!wasOn && lockOn()) {
@@ -421,7 +410,7 @@ export function createLockRuntime() {
 		platform.setLockScreen?.(lockOn(), held());
 		platform.setLockLang?.();
 		const waitTick = setInterval(() => {
-			if (remain() > 0) persistRemain();
+			persistRemain();
 		}, 1000);
 		return () => {
 			persistRemain();

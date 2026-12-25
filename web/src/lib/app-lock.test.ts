@@ -27,8 +27,10 @@ import {
 	longerWait,
 	cleanDamagedWait,
 	delayElapsed,
+	createWaitTracker,
 	type HideStamp,
-	type Store
+	type Store,
+	type WaitSnap
 } from './app-lock.ts';
 
 const FAST = { logN: 12, r: 8, p: 1 };
@@ -179,6 +181,132 @@ Deno.test('notifications stay generic while the lock is on', () => {
 
 Deno.test('DEFAULT_KDF is the backup KDF already used by MIGA', () => {
 	assertEquals(DEFAULT_KDF.logN, 16);
+});
+
+function fakeClock() {
+	let t = 0;
+	return {
+		now: () => t,
+		advance: (ms: number) => {
+			t += ms;
+		}
+	};
+}
+
+function applyWrite(store: WaitSnap, tracker: ReturnType<typeof createWaitTracker>): WaitSnap {
+	const next = tracker.dueWrite(store);
+	if (next === null) return store;
+	return { fails: store.fails, waitRemain: next };
+}
+
+Deno.test('wait expiry: leftover stored remain of the same fails does not block the first correct try', () => {
+	const clock = fakeClock();
+	const tab = createWaitTracker(clock.now);
+	let store: WaitSnap = { fails: 5, waitRemain: WAIT_START_MS };
+	tab.load(store);
+	assertEquals(tab.remain() > 0, true);
+	clock.advance(WAIT_START_MS - 80);
+	store = applyWrite(store, tab);
+	assertEquals(store.waitRemain > 0, true);
+	clock.advance(80);
+	assertEquals(tab.remain(), 0);
+	store = applyWrite(store, tab);
+	assertEquals(store.waitRemain, 0);
+	tab.take({ fails: 5, waitRemain: 50 });
+	assertEquals(tab.remain(), 0);
+});
+
+Deno.test('wait expiry after reload in the middle of the wait still opens on the first correct try', () => {
+	const clock = fakeClock();
+	let store: WaitSnap = { fails: 5, waitRemain: WAIT_START_MS };
+	const first = createWaitTracker(clock.now);
+	first.load(store);
+	clock.advance(10_000);
+	store = applyWrite(store, first);
+	assertEquals(store.waitRemain > 0 && store.waitRemain < WAIT_START_MS, true);
+	const reloaded = createWaitTracker(clock.now);
+	reloaded.load(store);
+	assertEquals(reloaded.remain() > 0, true);
+	clock.advance(store.waitRemain);
+	assertEquals(reloaded.remain(), 0);
+	store = applyWrite(store, reloaded);
+	assertEquals(store.waitRemain, 0);
+	reloaded.take({ fails: 5, waitRemain: 40 });
+	assertEquals(reloaded.remain(), 0);
+});
+
+Deno.test('two tabs: wait runs out in both and leftover remain of the same fails is ignored', () => {
+	const clock = fakeClock();
+	let store: WaitSnap = { fails: 5, waitRemain: WAIT_START_MS };
+	const a = createWaitTracker(clock.now);
+	const b = createWaitTracker(clock.now);
+	a.load(store);
+	b.load(store);
+	clock.advance(WAIT_START_MS - 120);
+	store = applyWrite(store, a);
+	store = applyWrite(store, b);
+	assertEquals(store.waitRemain > 0, true);
+	clock.advance(120);
+	store = applyWrite(store, a);
+	store = applyWrite(store, b);
+	assertEquals(a.remain(), 0);
+	assertEquals(b.remain(), 0);
+	assertEquals(store.waitRemain, 0);
+	a.take({ fails: 5, waitRemain: 70 });
+	b.take({ fails: 5, waitRemain: 70 });
+	assertEquals(a.remain(), 0);
+	assertEquals(b.remain(), 0);
+});
+
+Deno.test('a sixth wrong code in tab B extends the wait in tab A', () => {
+	const clock = fakeClock();
+	let store: WaitSnap = { fails: 5, waitRemain: WAIT_START_MS };
+	const a = createWaitTracker(clock.now);
+	const b = createWaitTracker(clock.now);
+	a.load(store);
+	b.load(store);
+	clock.advance(WAIT_START_MS);
+	store = applyWrite(store, a);
+	store = applyWrite(store, b);
+	assertEquals(a.remain(), 0);
+	b.begin(6, waitAfter(6));
+	store = { fails: 6, waitRemain: waitAfter(6) };
+	a.take(store);
+	assertEquals(a.remain(), waitAfter(6));
+	assertEquals(a.fails, 6);
+});
+
+Deno.test('passphrase wait uses the same fails-tied expiry as the code wait', () => {
+	const clock = fakeClock();
+	const tab = createWaitTracker(clock.now);
+	let store: WaitSnap = { fails: 5, waitRemain: WAIT_START_MS };
+	tab.load(store);
+	clock.advance(WAIT_START_MS - 60);
+	store = applyWrite(store, tab);
+	clock.advance(60);
+	assertEquals(tab.remain(), 0);
+	store = applyWrite(store, tab);
+	assertEquals(store.waitRemain, 0);
+	tab.take({ fails: 5, waitRemain: 55 });
+	assertEquals(tab.remain(), 0);
+	tab.begin(6, waitAfter(6));
+	assertEquals(tab.remain(), waitAfter(6));
+});
+
+Deno.test('damaged LOCK_WAIT uses the same fails-tied expiry', () => {
+	const clock = fakeClock();
+	const tab = createWaitTracker(clock.now);
+	let store = cleanDamagedWait({ fails: 5, waitRemain: WAIT_START_MS });
+	tab.load(store);
+	clock.advance(WAIT_START_MS - 50);
+	const left = tab.dueWrite(store);
+	if (left !== null) store = { fails: store.fails, waitRemain: left };
+	clock.advance(50);
+	assertEquals(tab.remain(), 0);
+	const zero = tab.dueWrite(store);
+	assertEquals(zero, 0);
+	tab.take({ fails: 5, waitRemain: 50 });
+	assertEquals(tab.remain(), 0);
 });
 
 Deno.test('eraseAll removes the lock key', async () => {

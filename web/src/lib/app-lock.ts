@@ -231,6 +231,71 @@ export function longerWait(a: number, b: number): number {
 	return Math.min(WAIT_CAP_MS, Math.max(n(a), n(b)));
 }
 
+export type WaitSnap = { fails: number; waitRemain: number };
+
+/**
+ * A tab remembers the fails count of the wait it is running.
+ * It takes a stored wait only on load, or when stored fails is higher (a new wrong try in another tab).
+ * Leftover remain of the same fails is ignored, so a finished wait cannot lock the person out.
+ */
+export function createWaitTracker(now: () => number) {
+	let knownFails = 0;
+	let until = 0;
+	let started = false;
+
+	const remain = () => Math.max(0, until - now());
+
+	function load(stored: WaitSnap): void {
+		knownFails = stored.fails;
+		until = stored.waitRemain > 0 ? now() + stored.waitRemain : 0;
+		started = true;
+	}
+
+	function take(stored: WaitSnap): void {
+		if (!started) {
+			load(stored);
+			return;
+		}
+		if (stored.fails > knownFails) {
+			knownFails = stored.fails;
+			until = stored.waitRemain > 0 ? now() + stored.waitRemain : 0;
+		}
+	}
+
+	function begin(fails: number, waitRemain: number): void {
+		knownFails = fails;
+		until = waitRemain > 0 ? now() + waitRemain : 0;
+		started = true;
+	}
+
+	function reset(): void {
+		knownFails = 0;
+		until = 0;
+		started = true;
+	}
+
+	/** Remaining ms to write, 0 once when this wait ends, or null if storage already matches. */
+	function dueWrite(stored: WaitSnap): number | null {
+		take(stored);
+		const left = remain();
+		if (left > 0) return left === stored.waitRemain ? null : left;
+		if (stored.waitRemain > 0 && stored.fails <= knownFails) return 0;
+		return null;
+	}
+
+	return {
+		load,
+		take,
+		begin,
+		reset,
+		remain,
+		dueWrite,
+		get fails() {
+			return knownFails;
+		}
+	};
+}
+
 export type DamagedWait = { fails: number; waitRemain: number };
 
 export function cleanDamagedWait(raw: unknown): DamagedWait {
