@@ -44,7 +44,7 @@ All of this stays on this device. It is not in backups, not synced to linked dev
 
 Unlocked state lives only in the page memory. A reload starts locked.
 
-`eraseAll` and switching the lock off remove the web keys and the native copies.
+`eraseAll` and switching the lock off remove the web keys and the native copies. Switching off deletes the independent copy first and waits for that commit, then the native copies, then `miga.lock`. If the copy cannot be deleted, the lock stays on. A process that dies between those steps leaves either an open app or a lock the code still opens.
 
 The code is at least 6 digits, or a longer text (at least 7 characters). It is typed twice when set or changed. Changing the code or turning the lock off asks for the current code.
 
