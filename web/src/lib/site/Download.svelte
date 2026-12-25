@@ -3,6 +3,8 @@
 	import SiteHeader from './SiteHeader.svelte';
 	import CopyButton from './CopyButton.svelte';
 	import { t } from '../i18n.svelte';
+	import SeoHead from './SeoHead.svelte';
+	import { downloadSeo } from './seo';
 	import { RELEASE_DATE, RELEASE_VERSION, URLS, YAY, FLATPAK_CMD } from './release';
 
 	type Os = 'linux' | 'android' | 'web' | 'windows';
@@ -31,10 +33,14 @@
 	// "By downloading and using MIGA you agree to its terms" with a link below the card.
 </script>
 
-<svelte:head>
-	<title>{t('dp_title')} · MIGA</title>
-	<meta name="description" content="Download MIGA for Android, Linux and the web." />
-</svelte:head>
+<SeoHead
+	title={downloadSeo.title}
+	description={downloadSeo.description}
+	path={downloadSeo.path}
+	locale={downloadSeo.locale}
+	image={downloadSeo.image}
+	imageAlt={downloadSeo.imageAlt}
+/>
 
 <SiteHeader current="download" />
 

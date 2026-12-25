@@ -4,6 +4,8 @@
 	import SiteHeader from './SiteHeader.svelte';
 	import CopyButton from './CopyButton.svelte';
 	import { t, translate, type Lang } from '../i18n.svelte';
+	import SeoHead from './SeoHead.svelte';
+	import { landingSeo } from './seo';
 	import { RELEASE_VERSION, URLS, YAY, FLATPAK_CMD } from './release';
 	import type { MessageKey } from '../i18n.svelte';
 	import type { SceneHandle } from './landing-scene';
@@ -12,6 +14,7 @@
 	let { lang }: { lang?: Lang } = $props();
 	const tt = (key: MessageKey, vars?: Record<string, string | number>) =>
 		lang ? translate(lang, key, vars) : t(key, vars);
+	const seo = $derived(landingSeo[lang ?? 'en']);
 
 	type Os = 'android' | 'linux' | 'web' | 'windows';
 
@@ -163,13 +166,15 @@
 	});
 </script>
 
-<svelte:head>
-	<title>MIGA — Make Internet Great Again</title>
-	<meta
-		name="description"
-		content="MIGA is an experimental end-to-end encrypted messenger by Vniverse77, built to keep people connected across restricted networks."
-	/>
-</svelte:head>
+<SeoHead
+	title={seo.title}
+	description={seo.description}
+	path={seo.path}
+	locale={seo.locale}
+	image={seo.image}
+	imageAlt={seo.imageAlt}
+	hreflang
+/>
 
 <SiteHeader {lang} landingLang />
 
