@@ -162,21 +162,38 @@
 
 <style>
 	.lock-screen {
+		box-sizing: border-box;
+		width: 100%;
+		max-width: 100%;
 		min-height: 100dvh;
 		display: grid;
-		place-items: center;
+		place-items: start center;
+		align-content: start;
 		padding: 1.25rem;
+		overflow: auto;
 		background: var(--bg, #f4f1ea);
 		color: var(--fg, #1b1b1b);
 	}
 	.card {
+		box-sizing: border-box;
 		width: min(24rem, 100%);
+		max-width: 100%;
+		min-width: 0;
 		display: grid;
 		gap: 0.75rem;
 	}
 	label {
 		display: grid;
 		gap: 0.35rem;
+		min-width: 0;
+		max-width: 100%;
+	}
+	input,
+	button {
+		box-sizing: border-box;
+		width: 100%;
+		max-width: 100%;
+		min-width: 0;
 	}
 	input {
 		font: inherit;
@@ -185,6 +202,13 @@
 		border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
 		background: transparent;
 		color: inherit;
+	}
+	h1,
+	p,
+	button,
+	label,
+	span {
+		overflow-wrap: anywhere;
 	}
 	h1 {
 		margin: 0;

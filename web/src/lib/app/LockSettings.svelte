@@ -130,3 +130,38 @@
 	{/if}
 	{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 </section>
+
+<style>
+	.card {
+		box-sizing: border-box;
+		width: 100%;
+		max-width: 100%;
+		min-width: 0;
+		overflow: auto;
+	}
+	label,
+	.seg,
+	button,
+	input,
+	p,
+	h2,
+	span {
+		box-sizing: border-box;
+		max-width: 100%;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	input,
+	button {
+		width: 100%;
+	}
+	.seg {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+	}
+	.seg button {
+		width: auto;
+		flex: 1 1 8rem;
+	}
+</style>
