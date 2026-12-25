@@ -167,7 +167,12 @@ export function upload(p: Prepared, onProgress: (f: number) => void): Upload {
 			const res = pipe
 				? await uploadPiped(upLane, pipe, sealed.cipher, moved, stop.signal, () => order)
 				: await uploadPaced(upLane, blobBase(), sealed.cipher, moved, stop.signal, () => order);
-			return answered(res.status, await res.json().catch(() => null));
+			const att = answered(res.status, await res.json().catch(() => null));
+			if (stop.signal.aborted) {
+				void deleteRemote(att);
+				throw new AttachError('cancelled');
+			}
+			return att;
 		} catch (e) {
 			if (stop.signal.aborted) throw new AttachError('cancelled');
 			if (e instanceof AttachError) throw e;
@@ -176,7 +181,12 @@ export function upload(p: Prepared, onProgress: (f: number) => void): Upload {
 		const t = Date.now();
 		const xhr = await uploadWhole(sealed.cipher, onProgress, stop.signal);
 		upLane.note(sealed.cipher.length, Date.now() - t);
-		return answered(xhr.status, xhr.response);
+		const att = answered(xhr.status, xhr.response);
+		if (stop.signal.aborted) {
+			void deleteRemote(att);
+			throw new AttachError('cancelled');
+		}
+		return att;
 	};
 	const promise = upGate.run(send, !!p.dur);
 	return { promise, cancel: () => stop.abort() };
@@ -193,7 +203,13 @@ function uploadWhole(data: Uint8Array, onProgress: (f: number) => void, signal: 
 		xhr.onerror = () => reject(new AttachError('network'));
 		xhr.onabort = () => reject(new AttachError('cancelled'));
 		if (signal.aborted) return reject(new AttachError('cancelled'));
-		signal.addEventListener('abort', () => xhr.abort());
+		signal.addEventListener('abort', () => {
+			const r = xhr.readyState === 4 && xhr.status === 201 ? (xhr.response as { id?: string; del?: string } | null) : null;
+			if (r && typeof r.id === 'string' && typeof r.del === 'string') {
+				void fetch(`${blobBase()}/${r.id}`, { method: 'DELETE', headers: { 'X-Delete-Token': r.del }, keepalive: true }).catch(() => {});
+			}
+			xhr.abort();
+		});
 		xhr.send(new Blob([data as BlobPart]));
 	});
 }
@@ -202,7 +218,7 @@ function uploadWhole(data: Uint8Array, onProgress: (f: number) => void, signal: 
 export async function deleteRemote(att: Att): Promise<void> {
 	if (!att.del) return;
 	try {
-		await fetch(`${blobBase()}/${att.blob}`, { method: 'DELETE', headers: { 'X-Delete-Token': att.del } });
+		await fetch(`${blobBase()}/${att.blob}`, { method: 'DELETE', headers: { 'X-Delete-Token': att.del }, keepalive: true });
 	} catch {
 		// The blob expires on its own after 30 days.
 	}

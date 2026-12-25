@@ -33,6 +33,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { orderChatRows, wireContact } from '../chat-order';
 	import { cleanSession, hasAnyChat, isGid, resolveSessionTarget, stepChatKey, type RestoredSession } from '../chat-nav';
 	import { DRAFTS_KEY, DRAFT_SAVE_MS, deleteDraft, draftPreview as formatDraftPreview, loadDrafts, migrateSessionDraft, saveDrafts, setDraft, type DraftMap } from '../drafts';
+	import { canDeliverToPeer } from '../send-guard';
 	import { noticeDuration, whereNoticeShows, type NoticeKind } from '../notice';
 	import PhotoCrop from './PhotoCrop.svelte';
 	import { avatarUrl, groupAvatarUrl } from '../avatar';
@@ -632,8 +633,53 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			if (!erasing) saveDrafts($state.snapshot(drafts));
 		}
 	}
+	const peerSendEpoch = new Map<string, number>();
+	let globalSendEpoch = 0;
+	const previewUploadCancels = new Map<string, () => void>();
+	function sendEpochOf(peer: string): number {
+		return globalSendEpoch + (peerSendEpoch.get(peer) ?? 0);
+	}
+	function canDeliverTo(peer: string): boolean {
+		const g = gc?.get(peer);
+		return canDeliverToPeer(peer, {
+			erasing,
+			hasIdentity: !!identity,
+			blocked,
+			contacts,
+			writableGroup: !!(g && canWrite(g))
+		});
+	}
+	function cancelUploadsFor(peer?: string): void {
+		if (peer) {
+			peerSendEpoch.set(peer, (peerSendEpoch.get(peer) ?? 0) + 1);
+			previewUploadCancels.get(peer)?.();
+			previewUploadCancels.delete(peer);
+			if (draftPreview?.peer === peer) clearDraftPreview();
+			const gone = uploads.filter((u) => u.peer === peer);
+			if (gone.length) {
+				uploads = uploads.filter((u) => u.peer !== peer);
+				for (const item of gone) {
+					uploadData.get(item.key)?.cancel?.();
+					uploadData.delete(item.key);
+					if (item.url) URL.revokeObjectURL(item.url);
+				}
+			}
+		} else {
+			globalSendEpoch++;
+			for (const cancel of previewUploadCancels.values()) cancel();
+			previewUploadCancels.clear();
+			clearDraftPreview();
+			const gone = uploads;
+			uploads = [];
+			for (const item of gone) {
+				uploadData.get(item.key)?.cancel?.();
+				uploadData.delete(item.key);
+				if (item.url) URL.revokeObjectURL(item.url);
+			}
+		}
+	}
 	function restoreFailedDraft(peer: string, text: string, reply?: Reply): void {
-		if (erasing || (!text.trim() && !reply)) return;
+		if (!canDeliverTo(peer) || (!text.trim() && !reply)) return;
 		if (active === peer && !editing && !draft.trim() && !replyTo) {
 			draft = text;
 			replyTo = reply ? { ...reply } : null;
@@ -725,7 +771,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const timer = setTimeout(async () => {
 			previewTried = link;
 			const got: Fetched | null = await fetchLinkPreview(link);
-			if (!got || firstLink(draft) !== link || active !== peer || editing || !linkPreviews || lowData.on) return;
+			if (!got || !canDeliverTo(peer) || firstLink(draft) !== link || active !== peer || editing || !linkPreviews || lowData.on) return;
 			clearDraftPreview();
 			const { meta, image } = got;
 			draftPreview = {
@@ -1963,7 +2009,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					} else contacts.push({ ...contact, verified });
 				}
 				if (message.blocked !== undefined) {
+					const prevBlocked = new Set(blocked);
 					blocked = cleanBlocked(message.blocked, identity?.address);
+					for (const b of blocked) {
+						if (!prevBlocked.has(b)) {
+							clearDraftFor(b);
+							cancelUploadsFor(b);
+						}
+					}
 					saveBlocked($state.snapshot(blocked));
 				}
 				if (message.muted !== undefined) {
@@ -2145,6 +2198,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			case 'bye': {
 				if (message.address === device.address) {
 					erasing = true;
+					cancelUploadsFor();
+					clearTimeout(draftSaveTimer);
+					draftSaveTimer = undefined;
 					relay?.setWatchToken(null);
 					platform.watch?.clear();
 					platform.clearSaveCache?.();
@@ -2260,7 +2316,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			}
 		}
 		const result = applyTombs(added, chats, contacts);
-		for (const t of added) if (t.s !== 'm') { clearUnread(t.c); clearDraftFor(t.c); }
+		for (const t of added) if (t.s !== 'm') { clearUnread(t.c); clearDraftFor(t.c); cancelUploadsFor(t.c); }
 		if (active && result.goneContacts.includes(active)) switchChat(null);
 		persist(beforeBlobs);
 	}
@@ -2342,6 +2398,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			}
 		}
 		erasing = true;
+		cancelUploadsFor();
+		clearTimeout(draftSaveTimer);
+		draftSaveTimer = undefined;
 		reportStore.clearPending();
 		syncPendingReports();
 		await auto.engine.disable().catch(() => {}); // lets go of the remembered file location
@@ -3382,9 +3441,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	 */
 	function pumpMessages(only?: string): void {
 		const me = identity;
-		if (!me) return;
+		if (!me || erasing) return;
 		const now = Date.now();
-		const lists: [string, Message[]][] = only ? [[only, chats[only] ?? []]] : Object.entries(chats);
+		const lists: [string, Message[]][] = (only ? [[only, chats[only] ?? []] as [string, Message[]]] : Object.entries(chats)).filter(([peer]) => canDeliverTo(peer));
 		const mine = lists.map(([peer, list]) => [peer, list.filter((m) => m.mine && m.state === 'pending')] as const);
 		const { send, failed } = plan(mine, retryTrack, held, now, relay?.isReady ? relay.pacer.free(now) : 0);
 		for (const { peer, m } of send) {
@@ -3634,24 +3693,41 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 
 	/** The card for a message: the draft's preview if its link is in `text`, with its picture encrypted and uploaded. */
-	async function previewFor(text: string, d: DraftPreview | null): Promise<Preview | undefined> {
-		if (!d || !linkPreviews || !linkify(text).some((p) => p.url === d.url)) return undefined;
+	async function previewFor(
+		peer: string,
+		text: string,
+		d: DraftPreview | null,
+		stillAllowed: () => boolean
+	): Promise<{ preview: Preview; imgBytes?: Uint8Array } | undefined> {
+		if (!d || !linkPreviews || !linkify(text).some((p) => p.url === d.url) || !stillAllowed()) return undefined;
 		const preview: Preview = { ...d.preview };
+		let imgBytes: Uint8Array | undefined;
 		if (d.prepared) {
 			try {
 				// The text does not wait for the picture: what is not up by now stays behind.
 				const up = upload(d.prepared, () => {});
+				previewUploadCancels.set(peer, up.cancel);
 				const late = setTimeout(up.cancel, PREVIEW_WAIT_MS);
-				const img = await up.promise.finally(() => clearTimeout(late));
-				pendingMediaBlobs.add(img.blob);
-				void saveMedia(img.blob, new Blob([d.prepared.bytes as BlobPart], { type: img.mime }), img.mime);
-				setTimeout(() => pendingMediaBlobs.delete(img.blob), 30_000);
+				const img = await up.promise.finally(() => {
+					clearTimeout(late);
+					if (previewUploadCancels.get(peer) === up.cancel) previewUploadCancels.delete(peer);
+				});
+				if (!stillAllowed()) {
+					void deleteRemote(img);
+					return undefined;
+				}
 				preview.img = img;
+				imgBytes = d.prepared.bytes;
 			} catch {
 				// The card goes out without its picture.
 			}
 		}
-		return cleanPreview(preview, text, true) ?? undefined;
+		const clean = cleanPreview(preview, text, true);
+		if (!clean) {
+			if (preview.img) void deleteRemote(preview.img);
+			return undefined;
+		}
+		return { preview: clean, imgBytes: clean.img ? imgBytes : undefined };
 	}
 
 	async function sendMessage(event: SubmitEvent): Promise<void> {
@@ -3661,6 +3737,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (editing) return saveEdit(text);
 		if (!text || !active || !identity) return;
 		const peer = active;
+		if (!canDeliverTo(peer)) return;
 		if (previewSendingPeers.has(peer)) return;
 		if (text.length > MAX_TEXT) {
 			showNotice(t('n_too_long', { max: MAX_TEXT }), 'long');
@@ -3672,13 +3749,26 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		}
 		const reply = replyTo ? $state.snapshot(replyTo) : undefined;
 		const previewSnap = draftPreview && draftPreview.peer === peer ? draftPreview : null;
+		const epoch = sendEpochOf(peer);
+		const stillAllowed = () => canDeliverTo(peer) && sendEpochOf(peer) === epoch;
 		clearDraftFor(peer);
 		clearDraftPreview();
 		previewSendingPeers.add(peer);
 		let stored = false;
 		try {
-			const preview = await previewFor(text, previewSnap);
-			if (!identity || erasing) return;
+			const res = await previewFor(peer, text, previewSnap, stillAllowed);
+			if (!stillAllowed()) {
+				if (res?.preview.img) void deleteRemote(res.preview.img);
+				return;
+			}
+			const preview = res?.preview;
+			if (preview?.img && res?.imgBytes) {
+				const blobId = preview.img.blob;
+				pendingMediaBlobs.add(blobId);
+				void saveMedia(blobId, new Blob([res.imgBytes as BlobPart], { type: preview.img.mime }), preview.img.mime).finally(() =>
+					pendingMediaBlobs.delete(blobId)
+				);
+			}
 			const id = randomId();
 			if (!chats[peer]) chats[peer] = [];
 			chats[peer].push({
@@ -3696,7 +3786,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			pumpMessages(peer);
 		} finally {
 			previewSendingPeers.delete(peer);
-			if (!stored && !erasing) restoreFailedDraft(peer, text, reply);
+			if (!stored && stillAllowed()) restoreFailedDraft(peer, text, reply);
 		}
 	}
 
@@ -3727,13 +3817,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	/** The composer text is the caption, it goes with the first file. `grouped`: enough of them go out as albums. `hd`: the quality switch of the preview. */
 	async function attachFiles(peer: string, files: PickedFile[], grouped: boolean, hd: boolean, rawCaption: string): Promise<void> {
-		if (!peer || !identity || blocked.includes(peer)) return;
+		if (!canDeliverTo(peer)) return;
 		const caption = rawCaption.trim().slice(0, MAX_TEXT);
 		if (!textFits(caption)) {
 			showNotice(t('n_too_large'), 'long');
 			restoreFailedDraft(peer, rawCaption);
 			return;
 		}
+		const epoch = sendEpochOf(peer);
 		const reply = peer === active ? (replyTo ? $state.snapshot(replyTo) : undefined) : (drafts[peer]?.reply ? $state.snapshot(drafts[peer].reply) : undefined);
 		clearDraftFor(peer);
 		const places = (grouped ? albumSizes(files.length) : files.map(() => 1)).flatMap((size) => {
@@ -3763,17 +3854,27 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		let before: Promise<unknown> = Promise.resolve();
 		for (const [n, item] of items.entries()) {
 			const mine = () => uploads.find((u) => u.key === item.key);
-			if (!mine()) continue; // cancelled while waiting
+			if (!mine() || !canDeliverTo(peer) || sendEpochOf(peer) !== epoch) {
+				if (mine()) cancelUploadsFor(peer);
+				break;
+			}
 			try {
 				const prepared = await prepare(files[n].file, { quality: lowData.on ? (hd ? 'standard' : 'small') : hd ? 'hd' : 'standard' });
 				const live = mine();
-				if (!live) continue; // cancelled while preparing
+				if (!live || !canDeliverTo(peer) || sendEpochOf(peer) !== epoch) {
+					if (live) cancelUploadsFor(peer);
+					break;
+				}
 				live.thumb = prepared.thumb;
 				live.w = prepared.w;
 				live.h = prepared.h;
 				uploadData.set(item.key, { prepared, before });
 				before = sendUpload(item.key);
 			} catch (e) {
+				if (!canDeliverTo(peer) || sendEpochOf(peer) !== epoch) {
+					cancelUploadsFor(peer);
+					break;
+				}
 				dropUpload(item.key);
 				showAttError(e instanceof AttachError ? e.code : 'decode');
 			}
@@ -3790,6 +3891,15 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const item = uploads.find((u) => u.key === key);
 		const data = uploadData.get(key);
 		if (!item || !data?.prepared || !identity) return;
+		const peer = item.peer;
+		const epoch = sendEpochOf(peer);
+		const stillAllowed = () => canDeliverTo(peer) && sendEpochOf(peer) === epoch && uploads.some((u) => u.key === key);
+		if (!stillAllowed()) {
+			uploads = uploads.filter((u) => u.key !== key);
+			uploadData.delete(key);
+			if (item.url) URL.revokeObjectURL(item.url);
+			return;
+		}
 		item.state = 'sending';
 		item.progress = 0;
 		item.error = '';
@@ -3804,7 +3914,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		} catch (e) {
 			const code = e instanceof AttachError ? e.code : 'upload';
 			const live = uploads.find((u) => u.key === key);
-			if (code === 'cancelled' || !live) return;
+			if (code === 'cancelled' || !live || !canDeliverTo(peer) || sendEpochOf(peer) !== epoch) return;
 			live.state = 'failed';
 			live.error = code;
 			if (code === 'network') setTimeout(retryUploads, 10_000);
@@ -3812,10 +3922,15 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			return;
 		}
 		await data.before;
-		if (!uploads.some((u) => u.key === key)) return void deleteRemote(att); // cancelled while it waited for the one before it
+		if (!stillAllowed()) {
+			void deleteRemote(att);
+			uploads = uploads.filter((u) => u.key !== key);
+			uploadData.delete(key);
+			if (item.url) URL.revokeObjectURL(item.url);
+			return;
+		}
 		if (item.url) keepShown(att.blob, item.url);
 		if (item.album) att = { ...att, album: $state.snapshot(item.album) };
-		const peer = item.peer;
 		if (gc?.get(peer)) {
 			// A group: the file is uploaded once; every member gets the same metadata (the delete token stays with me).
 			pendingMediaBlobs.add(att.blob);
@@ -3823,7 +3938,16 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				await saveMedia(att.blob, new Blob([data.prepared.bytes as BlobPart], { type: att.mime }), att.mime);
 				uploads = uploads.filter((u) => u.key !== key);
 				uploadData.delete(key);
-				await groupDeliver(peer, { text: item.caption, att, reply: item.reply });
+				if (!canDeliverTo(peer) || sendEpochOf(peer) !== epoch) {
+					void deleteRemote(att);
+					void deleteMedia([att.blob]);
+					return;
+				}
+				const sent = await groupDeliver(peer, { text: item.caption, att, reply: item.reply });
+				if (!sent) {
+					void deleteRemote(att);
+					void deleteMedia([att.blob]);
+				}
 			} finally {
 				pendingMediaBlobs.delete(att.blob);
 			}
@@ -4521,6 +4645,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			// Already gone: nothing to tell anybody.
 		}
 		clearDraftFor(gid);
+		cancelUploadsFor(gid);
 		gc.tidy(gid);
 	}
 
@@ -4785,6 +4910,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		}
 		gSettingsOpen = false;
 		clearDraftFor(gid);
+		cancelUploadsFor(gid);
 		switchChat(null);
 		setGroupPhotoUrl(gid, null);
 		void clearGroupPhoto(gid);
@@ -4795,6 +4921,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (!gid || !gc) return;
 		gSettingsOpen = false;
 		clearDraftFor(gid);
+		cancelUploadsFor(gid);
 		switchChat(null);
 		setGroupPhotoUrl(gid, null);
 		await clearGroupPhoto(gid);
@@ -4837,6 +4964,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		delete chats[address];
 		clearUnread(address);
 		clearDraftFor(address);
+		cancelUploadsFor(address);
 		rememberDeletes([{ c: address, s: 'k', ts: Date.now() }]);
 		persist(goneMedia);
 	}
@@ -4854,6 +4982,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (!blocked.includes(address)) {
 			blocked = [...blocked, address].slice(-MAX_BLOCKED);
 			clearDraftFor(address);
+			cancelUploadsFor(address);
 			saveBlocked($state.snapshot(blocked));
 			syncAll({ k: 'state', blocked: $state.snapshot(blocked) });
 		}
@@ -4944,6 +5073,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		}
 		clearUnread(address);
 		clearDraftFor(address);
+		cancelUploadsFor(address);
 		rememberDeletes([{ c: address, s: 'c', ts: Date.now() }]);
 		persist(goneMedia);
 	}
@@ -4969,6 +5099,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			if (!ok) return;
 			blocked = [...blocked, address].slice(-MAX_BLOCKED);
 			clearDraftFor(address);
+			cancelUploadsFor(address);
 		} else {
 			blocked = blocked.filter((a) => a !== address);
 		}
@@ -4996,6 +5127,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			// Keep the newest entries: the address just blocked must not be the one dropped when the list is full.
 			blocked = [...blocked, address].slice(-MAX_BLOCKED);
 			clearDraftFor(address);
+			cancelUploadsFor(address);
 			saveBlocked($state.snapshot(blocked));
 			syncAll({ k: 'state', blocked: $state.snapshot(blocked) });
 			denyRequest(address);
@@ -5027,6 +5159,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		delete chats[address];
 		clearUnread(address);
 		clearDraftFor(address);
+		cancelUploadsFor(address);
 		rememberDeletes([{ c: address, s: 'k', ts: Date.now() }]);
 		persist(goneMedia);
 		if (active === address) switchChat(null);
