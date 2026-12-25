@@ -6,6 +6,7 @@
 	import { inFront, pageShown } from '../platform/front';
 	import { createAway } from '../away';
 	import { createReadSync } from '../read-sync';
+	import { createSeenQueue } from '../seen-queue';
 	import { clipboardAvailable, copyText, imagesFrom, nativeImage } from '../clipboard';
 	import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './ConfirmDialog.svelte';
 	import LockScreen from './LockScreen.svelte';
@@ -1631,6 +1632,7 @@
 				chats = data.chats;
 				blocked = data.blocked;
 				receipts = loadReceipts();
+				seenQueue.load(receipts);
 				linkPreviews = loadLinkPreviews();
 				typingMode = loadTypingMode();
 				pins = data.pins;
@@ -2444,6 +2446,7 @@
 				receipts = message.on === true;
 				saveReceipts(receipts);
 				if (receipts) checkSeen();
+				else seenQueue.clear();
 				break;
 			}
 			case 'bye': {
@@ -3018,19 +3021,19 @@
 		readSync.flush();
 		pumpOutbox();
 	}
-	const seenQueue = new Map<string, Set<string>>();
+	const seenQueue = createSeenQueue();
 	function flushSeen() {
 		if (!pageLive || !isPageWriter() || !pageShown() || !inFront() || !identity) return;
-		for (const [peer, ids] of seenQueue) {
-			if (receipts && !blocked.includes(peer)) {
-				const all = [...ids];
-				for (let i = 0; i < all.length; i += MAX_DELETE) {
-					const chunk = all.slice(i, i + MAX_DELETE);
-					if (!sendReceipt(peer, (mid) => encryptReceipt(identity!, peer, mid, 'seen', chunk))) return;
-					for (const id of chunk) ids.delete(id);
-				}
+		for (const [peer, all] of seenQueue.entries()) {
+			if (!receipts || blocked.includes(peer)) {
+				seenQueue.drop(peer);
+				continue;
 			}
-			seenQueue.delete(peer);
+			for (let i = 0; i < all.length; i += MAX_DELETE) {
+				const chunk = all.slice(i, i + MAX_DELETE);
+				if (!sendReceipt(peer, (mid) => encryptReceipt(identity!, peer, mid, 'seen', chunk))) return;
+				seenQueue.done(peer, chunk);
+			}
 		}
 	}
 
@@ -3048,9 +3051,7 @@
 			setRemaining(peer, belowCount - messages.length);
 			readSync.note(peer, false, upTo);
 			if (receipts && !blocked.includes(peer)) {
-				const ids = seenQueue.get(peer) ?? new Set<string>();
-				for (const m of messages) ids.add(m.id);
-				seenQueue.set(peer, ids);
+				seenQueue.add(peer, messages.map((m) => m.id));
 				flushSeen();
 			}
 		}
@@ -3179,6 +3180,7 @@
 		saveReceipts(on);
 		syncAll({ k: 'receipts', on });
 		if (on) checkSeen();
+		else seenQueue.clear();
 	}
 
 	// ── Unread counters and notifications ───────────────────────────────────────────────
