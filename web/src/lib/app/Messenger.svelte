@@ -145,13 +145,15 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { appear, progress, quiet as quietAppear, swipeNav, type Handler, type Rules } from './gestures';
 	import { pwa, promptInstall, setUnreadBadge } from '../pwa.svelte';
 	import BackgroundSetting from './BackgroundSetting.svelte';
+	import NotifyCheck from './NotifyCheck.svelte';
 	import { closeTopLayer, layers, onShortcutKey, shortcutsOn, type ShortcutActions } from './shortcuts.svelte';
 	import { getTheme, isLight, panelColor, shownPalette, toggleTheme } from '../theme.svelte';
 	import Appearance from './Appearance.svelte';
 	import { getLanguage, languages, t, type MessageKey } from '../i18n.svelte';
 	import { isEmojiOnly } from '../emoji';
 	import type { Component } from 'svelte';
-	import type { NotifyPermission } from '../platform/types';
+	import type { NotifyCheckSnapshot, NotifyPermission } from '../platform/types';
+	import { chatListHint, readNotifySnapshot, TEST_NOTIFY_TAG } from '../notify-check';
 	import LangSelect from '../LangSelect.svelte';
 	import LanguageList from './LanguageList.svelte';
 	import { afterSend, Controls, holdBack, HOLD_MS, PACE_BULK, plan, RELAY_LIMIT, type Hold, type Track } from '../outbox';
@@ -290,7 +292,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let muted = $state<string[]>([]);
 	let notifyMode = $state<NotifyMode>('name');
 	let notifyPerm = $state<NotifyPermission>('unsupported');
+	let notifySnap = $state<NotifyCheckSnapshot | null>(null);
 	let bannerDismissed = $state(true);
+	const notifyHint = $derived(notifySnap ? chatListHint(notifySnap, bannerDismissed) : 'none');
 	/** The page can be seen (`pageShown`); read receipts are only sent while the chat can be seen. */
 	let visible = $state(true);
 	let active = $state<string | null>(null);
@@ -361,7 +365,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	function setSummary(p: SettingsPage): string {
 		if (p === 'appearance') return t(`theme_${getTheme()}`);
 		if (p === 'language') return languages.find((l) => l.code === getLanguage())?.name ?? '';
-		if (p === 'notifications') return t(notifyPerm === 'granted' ? 'set_on' : 'set_off');
+		if (p === 'notifications') return t(notifyPerm === 'granted' && notifySnap?.channel !== 'off' ? 'set_on' : 'set_off');
 		if (p === 'data') return t(lowData.on ? 'set_on' : 'set_off');
 		if (p === 'devices') return String(devices.length + 1);
 		if (p === 'advanced') return t('set_erase');
@@ -1133,8 +1137,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			visible = pageShown();
 			if (visible) void refreshPermission();
 		};
+		const onWindowFocus = () => {
+			if (pageShown()) void refreshPermission();
+		};
 		onVisible();
 		document.addEventListener('visibilitychange', onVisible);
+		window.addEventListener('focus', onWindowFocus);
 		// Do not lose batched acks when the tab goes away.
 		const onHide = () => flushAcks();
 		window.addEventListener('pagehide', onHide);
@@ -1148,6 +1156,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			document.title = baseTitle;
 			platform.appLinks?.onArrive(null);
 			document.removeEventListener('visibilitychange', onVisible);
+			window.removeEventListener('focus', onWindowFocus);
 			window.removeEventListener('pagehide', onHide);
 			window.removeEventListener('hashchange', onHash);
 			clearTimeout(ackTimer);
@@ -1209,6 +1218,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			onGroupPhoto: (gid, att) => void takeGroupPhoto(gid, att)
 		});
 		const handleWakeTag = (tag: string) => {
+			if (tag === TEST_NOTIFY_TAG) {
+				openNotificationSettings();
+				return;
+			}
 			if (tag === 'requests') {
 				view = 'requests';
 				menuOpen = false;
@@ -2464,13 +2477,25 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (upTo) syncAll({ k: 'read', peer, upTo });
 	}
 
+	function openNotificationSettings(): void {
+		view = 'settings';
+		setPage = 'notifications';
+		menuOpen = false;
+	}
+
+	function applyNotifySnapshot(snap: NotifyCheckSnapshot): void {
+		notifySnap = snap;
+		notifyPerm = snap.permission;
+	}
+
 	async function refreshPermission(): Promise<void> {
-		notifyPerm = await platform.notifier.permission();
+		applyNotifySnapshot(await readNotifySnapshot(platform));
 	}
 
 	/** Called from a click only: the browser may refuse a prompt that was not asked for by the user. */
 	async function enableNotifications(): Promise<void> {
 		notifyPerm = await platform.notifier.request();
+		await refreshPermission();
 	}
 
 	function dismissBanner(): void {
@@ -5054,11 +5079,16 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 {/snippet}
 
 {#snippet notifyBanner()}
-	{#if notifyPerm === 'default' && !bannerDismissed && identity}
-		<div class="notify-banner" role="region" aria-label={t('notif_title')}>
-			<p>{t('notif_banner')}</p>
-			<button type="button" class="primary" onclick={enableNotifications}>{t('notif_on')}</button>
-			<button type="button" class="quiet" onclick={dismissBanner}>{t('notif_not_now')}</button>
+	{#if notifyHint !== 'none' && identity}
+		<div class="notify-banner" role="region" aria-label={t('notif_title')} data-notify-hint={notifyHint}>
+			{#if notifyHint === 'perm_default'}
+				<p>{t('notif_banner')}</p>
+				<button type="button" class="primary" onclick={enableNotifications}>{t('notif_on')}</button>
+			{:else}
+				<p>{t(notifyHint === 'perm_denied' ? 'nchk_hint_off' : 'nchk_hint_silent')}</p>
+				<button type="button" class="primary" onclick={openNotificationSettings}>{t('nchk_check_btn')}</button>
+			{/if}
+			<button type="button" class="quiet" data-notify-dismiss onclick={dismissBanner}>{t('notif_not_now')}</button>
 		</div>
 	{/if}
 {/snippet}
@@ -5282,6 +5312,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					<LanguageList />
 
 							{:else if curPage === 'notifications'}
+					<NotifyCheck onsnapshot={applyNotifySnapshot} ontesttap={openNotificationSettings} />
 					<section class="card">
 						<h2>{t('notif_title')}</h2>
 						<p class="hint" data-notif-state={notifyPerm}>{t(`notif_state_${notifyPerm === 'granted' ? 'on' : notifyPerm}`)}</p>

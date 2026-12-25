@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Settings > Notifications: keep MIGA connected while its window is closed (desktop tray) or the app is in
 	// the background (Android service). Shown only where the platform can do it.
+	import { onMount } from 'svelte';
 	import { platform } from '../platform';
 	import { t } from '../i18n.svelte';
 
@@ -24,8 +25,15 @@
 			await control?.set(next);
 		} finally {
 			await load();
+			window.dispatchEvent(new Event('miga-bg-changed'));
 		}
 	}
+
+	onMount(() => {
+		const onBg = () => void load();
+		window.addEventListener('miga-bg-changed', onBg);
+		return () => window.removeEventListener('miga-bg-changed', onBg);
+	});
 </script>
 
 {#if control && ready}
