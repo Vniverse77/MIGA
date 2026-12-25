@@ -769,6 +769,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			gifOpen = false;
 			return true;
 		}
+		if (searchOpen) {
+			closeSearch();
+			return true;
+		}
 		if (view === 'settings' && phoneLayout && setPage) {
 			setPage = '';
 			return true;
@@ -4227,15 +4231,19 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let searchField = $state<HTMLInputElement | null>(null);
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
+	const searchSource = $derived<readonly { id: string; mine: boolean; text: string }[]>(
+		activeGroup ? gTimeline.filter((m) => !m.sys) : activeMessages
+	);
+
 	const searchHits = $derived.by(() => {
 		if (!searchOpen || !searchQuery.trim()) return [];
-		return searchMessages(activeMessages, searchQuery);
+		return searchMessages(searchSource, searchQuery);
 	});
 
 	/** Runs one search and records how long it took (shown as data-ms on the bar, for tests). */
 	function runSearch(text: string): number {
 		const t0 = performance.now();
-		const n = searchMessages(activeMessages, text).length;
+		const n = searchMessages(searchSource, text).length;
 		searchMs = Math.round((performance.now() - t0) * 10) / 10;
 		return n;
 	}
@@ -5365,6 +5373,29 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	{/each}
 {/snippet}
 
+{#snippet chatSearchBar()}
+	{#if searchOpen}
+		<div class="searchbar" role="search" data-ms={searchMs}>
+			<input
+				bind:this={searchField}
+				bind:value={searchInput}
+				type="search"
+				autocomplete="off"
+				placeholder={t('search_placeholder')}
+				aria-label={t('search_placeholder')}
+				oninput={onSearchInput}
+				onkeydown={onSearchKey}
+			/>
+			<span class="count" aria-live="polite" data-count={searchHits.length}>
+				{#if !searchQuery.trim()}{:else if searchHits.length}{searchCur + 1} / {searchHits.length}{:else}{t('search_none')}{/if}
+			</span>
+			<button type="button" class="ibtn" data-search-prev title={t('search_prev')} aria-label={t('search_prev')} disabled={!searchHits.length} onclick={() => stepSearch(-1)}><Icon name="chevron-up" /></button>
+			<button type="button" class="ibtn" data-search-next title={t('search_next')} aria-label={t('search_next')} disabled={!searchHits.length} onclick={() => stepSearch(1)}><Icon name="chevron-down" /></button>
+			<button type="button" class="ibtn" data-search-close title={t('search_close')} aria-label={t('search_close')} onclick={closeSearch}><Icon name="close" /></button>
+		</div>
+	{/if}
+{/snippet}
+
 {#snippet verifiedMark(size: number)}
 	<span class="verified-mark" title={t('safety_verified')}>
 		<svg viewBox="0 0 24 24" width={size} height={size} role="img" aria-label={t('safety_verified')} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -6181,6 +6212,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 							{#if gTypingNames.length}{@render typingText(t(gTypingNames.length > 1 ? 'g_typing_many' : 'g_typing_one', { name: gTypingNames.join(', ') }))}{:else}<small data-members>{t('g_members_n', { n: gst.members.length })}</small>{/if}
 						</span>
 					</button>
+					<button type="button" class="ibtn" data-search-open title={t('search_chat')} aria-label={t('search_chat')} aria-pressed={searchOpen} onclick={() => (searchOpen ? closeSearch() : openSearch())}><Icon name="search" /></button>
 					<div class="menu-wrap">
 						<button type="button" class="ibtn kebab" aria-label={t('chat_menu')} aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}><Icon name="more-v" /></button>
 						{#if menuOpen}
@@ -6209,6 +6241,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 						<button type="button" class="ibtn pin-x" data-unpin aria-label={t('unpin_msg')} title={t('unpin_msg')} onclick={() => active && unpinMessage(active, pinKey(shown))}><Icon name="pin-off" size={18} /></button>
 					</div>
 				{/if}
+
+				{@render chatSearchBar()}
 
 				<div class="messages in-group" bind:this={scroller} onscroll={onMessagesScroll} data-group-messages>
 					{#each groupView.rows as message, i (message.id)}
@@ -6266,7 +6300,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 									<Attachment att={message.att} onview={showPhoto} />
 								{/if}
 								{#if message.text || !message.att}
-									<p class="selectable">{#each mentionParts(message.text, message.mentions, (a) => (a === identity?.address ? myName || t('you') : gName(a))) as part, pi (pi)}{#if part.mention}<span class="mention" class:me={part.mention === identity?.address} data-mention-chip={part.mention}>{part.t}</span>{:else}{#each linkify(part.t) as lp, li (li)}{#if lp.url}<a href={lp.url} target="_blank" rel="noopener noreferrer" onclick={(e) => (e.preventDefault(), platform.openExternal(lp.url as string))}>{lp.t}</a>{:else}{lp.t}{/if}{/each}{/if}{/each}</p>
+									<p class="selectable">{#if searchKeys.has(messageKey(message))}{#each segments(message.text, searchQuery) as seg, si (si)}{#if seg.hit}<mark class:cur={messageKey(message) === searchCurKey}>{seg.t}</mark>{:else}{seg.t}{/if}{/each}{:else}{#each mentionParts(message.text, message.mentions, (a) => (a === identity?.address ? myName || t('you') : gName(a))) as part, pi (pi)}{#if part.mention}<span class="mention" class:me={part.mention === identity?.address} data-mention-chip={part.mention}>{part.t}</span>{:else}{#each linkify(part.t) as lp, li (li)}{#if lp.url}<a href={lp.url} target="_blank" rel="noopener noreferrer" onclick={(e) => (e.preventDefault(), platform.openExternal(lp.url as string))}>{lp.t}</a>{:else}{lp.t}{/if}{/each}{/if}{/each}{/if}</p>
 								{/if}
 								<div class="foot">
 									<small>
@@ -6405,26 +6439,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					</div>
 				{/if}
 
-				{#if searchOpen}
-					<div class="searchbar" role="search" data-ms={searchMs}>
-						<input
-							bind:this={searchField}
-							bind:value={searchInput}
-							type="search"
-							autocomplete="off"
-							placeholder={t('search_placeholder')}
-							aria-label={t('search_placeholder')}
-							oninput={onSearchInput}
-							onkeydown={onSearchKey}
-						/>
-						<span class="count" aria-live="polite" data-count={searchHits.length}>
-							{#if !searchQuery.trim()}{:else if searchHits.length}{searchCur + 1} / {searchHits.length}{:else}{t('search_none')}{/if}
-						</span>
-						<button type="button" class="ibtn" data-search-prev title={t('search_prev')} aria-label={t('search_prev')} disabled={!searchHits.length} onclick={() => stepSearch(-1)}><Icon name="chevron-up" /></button>
-						<button type="button" class="ibtn" data-search-next title={t('search_next')} aria-label={t('search_next')} disabled={!searchHits.length} onclick={() => stepSearch(1)}><Icon name="chevron-down" /></button>
-						<button type="button" class="ibtn" data-search-close title={t('search_close')} aria-label={t('search_close')} onclick={closeSearch}><Icon name="close" /></button>
-					</div>
-				{/if}
+				{@render chatSearchBar()}
 
 				<div class="messages" bind:this={scroller} onscroll={onMessagesScroll}>
 					{#each chatView.rows as message, i (message.mine + message.id)}

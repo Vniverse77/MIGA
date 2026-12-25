@@ -32,7 +32,7 @@ export function fold(text: string): string {
 
 /** Folded text of a message, cached per message object and text. */
 const cache = new WeakMap<object, { text: string; folded: string }>();
-export function foldedText(m: Message): string {
+export function foldedText(m: { text: string }): string {
 	const hit = cache.get(m);
 	if (hit && hit.text === m.text) return hit.folded;
 	const folded = fold(m.text);
@@ -46,10 +46,10 @@ export const messageKey = (m: Pick<Message, 'mine' | 'id'>): string => (m.mine ?
 export const foldQuery = (q: string): string => fold(q.trim().replace(/\s+/g, ' '));
 
 /** Messages whose text (or attachment caption) contains the query, in list order. */
-export function searchMessages(list: readonly Message[], query: string): Message[] {
+export function searchMessages<T extends { text: string }>(list: readonly T[], query: string): T[] {
 	const q = foldQuery(query);
 	if (!q) return [];
-	const out: Message[] = [];
+	const out: T[] = [];
 	for (const m of list) if (m.text && foldedText(m).includes(q)) out.push(m);
 	return out;
 }
