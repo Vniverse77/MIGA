@@ -22,6 +22,7 @@
 	let stopped = false;
 	let starting = false;
 	let openGen = 0;
+	let cameraFailed = false;
 
 	const FRAME_MS = 200;
 	const MAX_SIDE = 1600;
@@ -50,6 +51,7 @@
 	function stop(): void {
 		stopped = true;
 		starting = false;
+		cameraFailed = false;
 		openGen += 1;
 		clearTimeout(timer);
 		stream?.getTracks().forEach((track) => track.stop());
@@ -82,15 +84,16 @@
 	}
 
 	async function startCamera(): Promise<void> {
-		if (held || starting || stream) return;
+		if (held || starting || stream || cameraFailed) return;
 		if (!navigator.mediaDevices?.getUserMedia) {
 			notice = window.isSecureContext ? t('scan_no_camera') : t('scan_insecure');
 			return;
 		}
 		starting = true;
 		const gen = ++openGen;
+		let opened: MediaStream | null = null;
 		try {
-			const opened = await navigator.mediaDevices.getUserMedia({
+			opened = await navigator.mediaDevices.getUserMedia({
 				video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
 				audio: false
 			});
@@ -113,6 +116,12 @@
 			frame();
 		} catch (error) {
 			if (gen !== openGen) return;
+			opened?.getTracks().forEach((track) => track.stop());
+			if (!opened || stream === opened) {
+				stream = null;
+				camera = false;
+			}
+			cameraFailed = true;
 			const denied = error instanceof DOMException && error.name === 'NotAllowedError';
 			notice = t(denied ? 'scan_denied' : 'scan_no_camera');
 		} finally {
