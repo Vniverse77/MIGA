@@ -148,6 +148,7 @@
 				<span>{t('lock_file')}</span>
 				<input data-lock-file type="file" accept=".miga,application/octet-stream" aria-label={t('lock_file')} onchange={onFile} />
 			</label>
+			{#if waitLeft > 0}<p class="notice" role="status">{t('lock_wait', { n: waitLeft })}</p>{/if}
 			<button type="submit" class="primary" disabled={busy || !pass || waitLeft > 0}>{t('lock_unlock')}</button>
 			<button type="button" class="quiet danger" data-lock-erase onclick={() => (mode = 'erase1')}>{t('lock_erase')}</button>
 			{#if lock.view.state !== 'damaged'}
