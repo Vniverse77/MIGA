@@ -1,4 +1,5 @@
 import { assertEquals } from 'jsr:@std/assert';
+import { stripTypeScriptTypes } from 'node:module';
 import { eraseAll } from './storage.ts';
 import { localWireStore, setWireStore } from './wire.ts';
 
@@ -133,4 +134,86 @@ Deno.test('Android watcher and Messenger prevent background write-back or reuse 
 	const onWatchOkLine = msgSrc.split('\n').find((l) => l.includes('onWatchOk:')) ?? '';
 	const onWatchOkCtx = msgSrc.slice(msgSrc.indexOf(onWatchOkLine), msgSrc.indexOf(onWatchOkLine) + 220);
 	assertEquals(onWatchOkCtx.includes('erasing'), true, 'Messenger onWatchOk must not re-configure watcher while erasing');
+});
+
+Deno.test('Finding 5: AutoBackup.disable(timeoutMs) bounds hangs and erase/bye still erase or show error and reload', async () => {
+	(globalThis as Record<string, unknown>).__MIGA_TARGET__ = 'web';
+	const { AutoBackup } = await import('./autobackup.ts');
+	let savedCfg: unknown = 'untouched';
+	const engine = new AutoBackup({
+		load: () => ({ ref: 'r1', place: 'p1', mode: 'silent', chats: true, created: 1, key: 'k' } as never),
+		save: (c) => {
+			savedCfg = c;
+		},
+		snapshot: async () => ({} as never),
+		identity: () => null,
+		target: {
+			silent: true,
+			pick: async () => null,
+			write: async () => 'ok',
+			forget: async () => {}
+		}
+	});
+	// Simulate an in-flight backup that never settles.
+	(engine as unknown as { running: Promise<unknown> }).running = new Promise(() => {});
+
+	let settled = false;
+	const race = await Promise.race([
+		(engine.disable as (ms?: number) => Promise<void>)(40).then(() => {
+			settled = true;
+			return 'done';
+		}),
+		new Promise<'stuck'>((r) => setTimeout(() => r('stuck'), 200))
+	]);
+	assertEquals(race, 'done', 'AutoBackup.disable(timeoutMs) must not hang forever on a stuck running backup');
+	assertEquals(settled, true);
+	assertEquals(savedCfg, null, 'AutoBackup.disable(timeoutMs) must clear stored config on timeout');
+
+	// Verify Messenger.svelte finishErase / eraseThisDevice handles hanging disable() and failing eraseAll().
+	const msgSrc = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const idx = msgSrc.search(/\n\tasync function finishErase\(/);
+	assertEquals(idx >= 0, true, 'Messenger.svelte must define finishErase() for bounded disable + eraseAll error handling');
+	const end = msgSrc.indexOf('\n\t}\n', idx);
+	const fnCode = stripTypeScriptTypes(msgSrc.slice(idx + 1, end + 3));
+	const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+
+	// Case A: disable() hangs forever -> eraseAll() and reload() still run.
+	const resHang = await new AsyncFn(
+		`
+		const ERASE_DISABLE_MS = 30;
+		const ERASE_FAIL_RELOAD_MS = 30;
+		let erased = 0, reloaded = 0;
+		const notices = [];
+		const auto = { engine: { disable: () => new Promise(() => {}) } };
+		const eraseAll = async () => { erased++; };
+		const showNotice = (m, d) => notices.push({ m, d });
+		const t = (k) => k;
+		const location = { reload: () => { reloaded++; } };
+		${fnCode}
+		await finishErase(0);
+		return { erased, reloaded, notices };
+	`
+	)();
+	assertEquals(resHang, { erased: 1, reloaded: 1, notices: [] });
+
+	// Case B: eraseAll() throws -> error notice is shown and reload() still runs.
+	const resErr = await new AsyncFn(
+		`
+		const ERASE_DISABLE_MS = 30;
+		const ERASE_FAIL_RELOAD_MS = 20;
+		let reloaded = 0;
+		const notices = [];
+		const auto = { engine: { disable: async () => {} } };
+		const eraseAll = async () => { throw new Error('idb blocked'); };
+		const showNotice = (m, d) => notices.push({ m, d });
+		const t = (k) => k;
+		const location = { reload: () => { reloaded++; } };
+		${fnCode}
+		await finishErase(0);
+		await new Promise((r) => setTimeout(r, 50));
+		return { reloaded, notices };
+	`
+	)();
+	assertEquals(resErr.reloaded, 1);
+	assertEquals(resErr.notices, [{ m: 'erase_failed', d: 'long' }]);
 });

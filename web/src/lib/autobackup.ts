@@ -460,13 +460,56 @@ export class AutoBackup {
 	}
 
 	/** Turns it off and forgets the key. The file stays where it is. */
-	async disable(): Promise<void> {
+	async disable(timeoutMs?: number): Promise<void> {
 		this.stop();
-		await this.running?.catch(() => {});
-		const off = () => this.detach();
-		if (typeof window !== 'undefined' && navigator.locks) await navigator.locks.request('miga.autobackup', off);
-		else await off();
-		await this.deps.store?.adopt();
+		const wait = async () => {
+			await this.running?.catch(() => {});
+			const off = () => this.detach();
+			if (typeof window !== 'undefined' && navigator.locks) {
+				if (timeoutMs && timeoutMs > 0 && typeof AbortController !== 'undefined') {
+					const ac = new AbortController();
+					const timer = setTimeout(() => ac.abort(), timeoutMs);
+					try {
+						await navigator.locks.request('miga.autobackup', { signal: ac.signal }, off);
+					} finally {
+						clearTimeout(timer);
+					}
+				} else {
+					await navigator.locks.request('miga.autobackup', off);
+				}
+			} else {
+				await off();
+			}
+			await this.deps.store?.adopt();
+		};
+		if (!timeoutMs || timeoutMs <= 0) {
+			await wait();
+			return;
+		}
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timed = new Promise<'timeout'>((resolve) => {
+			timer = setTimeout(() => resolve('timeout'), timeoutMs);
+		});
+		try {
+			const res = await Promise.race([wait().then(() => 'done' as const), timed]);
+			if (res === 'timeout') {
+				const c = this.deps.load();
+				this.stop();
+				this.cfg = null;
+				this.deps.save(null);
+				if (c) void this.deps.target.forget(c.ref).catch(() => {});
+				this.emit();
+			}
+		} catch {
+			const c = this.deps.load();
+			this.stop();
+			this.cfg = null;
+			this.deps.save(null);
+			if (c) void this.deps.target.forget(c.ref).catch(() => {});
+			this.emit();
+		} finally {
+			clearTimeout(timer);
+		}
 	}
 
 	private async detach(): Promise<void> {

@@ -2276,13 +2276,7 @@
 					} catch {}
 					// Another device removed this one: leave no trace here. The short delay lets the
 					// acknowledgement reach the relay, so the notice is not kept there.
-					setTimeout(() => {
-						void auto.engine
-							.disable() // lets go of the remembered backup place (handle, path, grant)
-							.catch(() => {})
-							.then(() => eraseAll())
-							.then(() => location.reload());
-					}, 300);
+					void finishErase(300);
 					return true;
 				}
 				devices = devices.filter((d) => d.address !== message.address);
@@ -2448,6 +2442,31 @@
 		saveDevices($state.snapshot(devices));
 	}
 
+	const ERASE_DISABLE_MS = 2500;
+	const ERASE_FAIL_RELOAD_MS = 1200;
+
+	async function finishErase(delayMs: number): Promise<void> {
+		if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			await Promise.race([
+				auto.engine.disable(ERASE_DISABLE_MS).catch(() => {}),
+				new Promise<void>((r) => {
+					timer = setTimeout(r, ERASE_DISABLE_MS);
+				})
+			]);
+		} finally {
+			clearTimeout(timer);
+		}
+		try {
+			await eraseAll();
+			location.reload();
+		} catch {
+			showNotice(t('erase_failed'), 'long');
+			setTimeout(() => location.reload(), ERASE_FAIL_RELOAD_MS);
+		}
+	}
+
 	async function eraseThisDevice(fromLock = false): Promise<void> {
 		if (fromLock) {
 			if (!(await ask({ title: t('set_erase'), body: t('q_erase'), confirm: t('erase'), danger: true }))) return;
@@ -2470,7 +2489,6 @@
 		draftSaveTimer = undefined;
 		reportStore.clearPending();
 		syncPendingReports();
-		await auto.engine.disable().catch(() => {}); // lets go of the remembered file location
 		relay?.setWatchToken(null);
 		platform.watch?.clear();
 		platform.clearSaveCache?.();
@@ -2480,7 +2498,7 @@
 			localStorage.removeItem(DRAFTS_KEY);
 		} catch {}
 		// Give the goodbye a moment to leave before the keys are gone.
-		setTimeout(() => void eraseAll().then(() => location.reload()), 400);
+		void finishErase(400);
 	}
 
 	// ── First run ───────────────────────────────────────────────────────────────────────
@@ -4347,7 +4365,7 @@
 			pickedCaption = '';
 			reportStore.clearPending();
 			syncPendingReports();
-			await auto.engine.disable().catch(() => {});
+			await auto.engine.disable(ERASE_DISABLE_MS).catch(() => {});
 			saveAutoBackupSkip(0);
 			try {
 				localStorage.removeItem(DRAFTS_KEY);
