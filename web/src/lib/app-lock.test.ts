@@ -33,6 +33,8 @@ import {
 	hideStamp,
 	keepHideStamp,
 	backgroundWake,
+	chatHeldOpen,
+	lockNoteBody,
 	type HideStamp,
 	type Store,
 	type WaitSnap
@@ -254,6 +256,18 @@ Deno.test('backup passphrase matches the stored automatic-backup key', async () 
 Deno.test('notifications stay generic while the lock is on', () => {
 	assertEquals(genericNotify(true), true);
 	assertEquals(genericNotify(false), false);
+});
+
+Deno.test('a held lock screen is not reading the open chat', () => {
+	assertEquals(chatHeldOpen(true, true, true, true), false);
+	assertEquals(chatHeldOpen(false, true, true, true), true);
+	assertEquals(chatHeldOpen(false, true, false, true), false);
+});
+
+Deno.test('held or locked notifications, including requests, say only New message', () => {
+	assertEquals(lockNoteBody(true, 'New message request', 'New message'), 'New message');
+	assertEquals(lockNoteBody(true, 'Alice: hello', 'New message'), 'New message');
+	assertEquals(lockNoteBody(false, 'New message request', 'New message'), 'New message request');
 });
 
 Deno.test('DEFAULT_KDF is the backup KDF already used by MIGA', () => {

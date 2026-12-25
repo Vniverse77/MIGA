@@ -465,3 +465,13 @@ export function lockHidesContent(view: LockView, unlocked: boolean): boolean {
 export function genericNotify(lockOn: boolean): boolean {
 	return lockOn;
 }
+
+/** A held lock screen is not reading the chat that was open underneath. */
+export function chatHeldOpen(held: boolean, inChat: boolean, samePeer: boolean, visible: boolean): boolean {
+	return !held && inChat && samePeer && visible;
+}
+
+/** While the lock is on, every notification body is the generic line. */
+export function lockNoteBody(lockOn: boolean, body: string, generic: string): string {
+	return lockOn ? generic : body;
+}
