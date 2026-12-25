@@ -284,6 +284,38 @@ Deno.test('held or locked notifications, including requests, say only New messag
 	assertEquals(lockNoteBody(false, 'New message request', 'New message'), 'New message request');
 });
 
+Deno.test('group mention body hides the sender for lock or generic mode', async () => {
+	const src = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	const group = src.slice(src.indexOf('function announceGroup('));
+	const expr = group.match(/^\s*body: (.+),$/m)?.[1];
+	assert(expr);
+	const body = new Function(
+		'appLock',
+		'notifyMode',
+		'mention',
+		'sender',
+		'text',
+		't',
+		'lockNoteBody',
+		'return ' + expr
+	) as (
+		appLock: { on: boolean; held: boolean },
+		notifyMode: string,
+		mention: boolean,
+		sender: string,
+		text: string,
+		t: (k: string, p?: { name: string }) => string,
+		lockNoteBody: (hide: boolean, body: string, generic: string) => string
+	) => string;
+	const t = (k: string, p?: { name: string }) => (k === 'g_notif_mention' ? (p?.name ?? '') : 'generic');
+	for (const on of [false, true]) {
+		for (const mode of ['generic', 'full'] as const) {
+			const got = body({ on, held: false }, mode, true, 'Fixture', 'text', t, lockNoteBody);
+			assertEquals(got, on || mode === 'generic' ? 'generic' : 'Fixture');
+		}
+	}
+});
+
 Deno.test('DEFAULT_KDF is the backup KDF already used by MIGA', () => {
 	assertEquals(DEFAULT_KDF.logN, 16);
 });
