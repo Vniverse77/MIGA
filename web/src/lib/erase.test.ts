@@ -9,7 +9,8 @@ const KEEP_KEYS = new Set([
 	'miga.theme.day',
 	'miga.theme.night',
 	'miga.accent',
-	'miga.textsize'
+	'miga.textsize',
+	'miga.zoom'
 ]);
 
 function makeStorage(): Storage {

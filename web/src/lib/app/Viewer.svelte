@@ -114,6 +114,7 @@
 	/** On the whole viewer, so that a trackpad pinch over the bar does not zoom the page behind. */
 	function onWheel(e: WheelEvent): void {
 		e.preventDefault();
+		e.stopPropagation();
 		const mode = e.deltaMode; // read before deltaY: Firefox then gives deltaY in that unit
 		zoomBy(wheelFactor(e.deltaY, mode, e.ctrlKey), point(e));
 	}
@@ -207,14 +208,24 @@
 		if (e.key === 'Escape') {
 			e.stopPropagation();
 			onclose();
-		} else if (e.ctrlKey || e.metaKey || e.altKey) return;
+		} else if (e.altKey) return;
+		else if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') {
+			e.preventDefault();
+			e.stopPropagation();
+			zoomBy(1.25);
+		} else if (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') {
+			e.preventDefault();
+			e.stopPropagation();
+			zoomBy(1 / 1.25);
+		} else if (e.key === '0' || e.code === 'Numpad0') {
+			e.preventDefault();
+			e.stopPropagation();
+			view = FIT;
+		} else if (e.ctrlKey || e.metaKey) return;
 		else if (items.length > 1 && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
 			e.preventDefault();
 			go(at + (e.key === 'ArrowLeft' ? -1 : 1));
 		}
-		else if (e.key === '+' || e.key === '=') zoomBy(1.25);
-		else if (e.key === '-') zoomBy(1 / 1.25);
-		else if (e.key === '0') view = FIT;
 	}
 
 	onMount(() => {
@@ -228,7 +239,7 @@
 
 <svelte:window onresize={() => (view = clampView(view, ...sizes()))} />
 
-<div class="viewer" role="dialog" aria-modal="true" aria-label={t('att_img_alt')} onwheel={onWheel}>
+<div class="viewer" data-viewer role="dialog" aria-modal="true" aria-label={t('att_img_alt')} onwheel={onWheel}>
 	<div class="bar">
 		{#if items.length > 1}<span class="count" data-count aria-live="polite">{at + 1} / {items.length}</span>{/if}
 		<button type="button" class="save" disabled={!url || saving} onclick={() => void save()} aria-label={t('att_save')} title={t('att_save')}><Icon name="download" /></button>

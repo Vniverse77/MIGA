@@ -168,6 +168,15 @@ mod shell {
         }
     }
 
+    /// Window zoom (80% to 200%), controlled by Ctrl +/-/0 and Ctrl+wheel on desktop.
+    #[tauri::command]
+    pub fn set_zoom(app: AppHandle, factor: f64) {
+        let clamped = if factor.is_finite() { factor.clamp(0.8, 2.0) } else { 1.0 };
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.set_zoom(clamped);
+        }
+    }
+
     /// A red dot in the top-right corner of the icon.
     fn with_dot(base: &Image<'static>) -> Image<'static> {
         let (w, h) = (base.width() as i64, base.height() as i64);
@@ -317,6 +326,7 @@ pub fn run() {
             shell::set_keep_in_tray,
             shell::set_notify,
             shell::set_unread,
+            shell::set_zoom,
             backup::backup_pick,
             backup::backup_write,
             backup::backup_read,

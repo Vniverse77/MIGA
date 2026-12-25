@@ -23,6 +23,7 @@ import type { Pipe } from '../transfer';
 import { browserDownload } from './download';
 import { webNotifier } from './webnotify';
 import { browserBackupTarget } from './backup-web';
+import { ZOOM_DEFAULT, cleanZoom, loadZoom, saveZoom, stepZoom, zoomKeyAction, zoomWheelAction } from '../desktop-zoom';
 
 /** True inside the Tauri shell; false when this build is opened in an ordinary browser. */
 const inTauri = (): boolean => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -212,9 +213,26 @@ function inside(event: Event, selector: string): boolean {
 	return event.target instanceof Element && event.target.closest(selector) !== null;
 }
 
-/** Makes the window behave like an app: no image dragging, browser menu, reload or page zoom. */
+/** Makes the window behave like an app: no image dragging, browser menu or reload; Ctrl +/-/0/wheel zoom 80-200%. */
 function setupWindow(): void {
 	document.documentElement.classList.add('desktop');
+	let zoom = loadZoom();
+	const applyZoom = (next: number, persist: boolean): void => {
+		zoom = cleanZoom(next);
+		if (persist) saveZoom(zoom);
+		const factor = zoom / 100;
+		document.documentElement.dataset.zoom = String(zoom);
+		if (inTauri()) {
+			void call('set_zoom', { factor }).catch(() => {
+				document.documentElement.style.zoom = String(factor);
+			});
+		} else {
+			document.documentElement.style.zoom = String(factor);
+		}
+		window.dispatchEvent(new Event('miga-zoom'));
+	};
+	applyZoom(zoom, false);
+
 	document.addEventListener('dragstart', (event) => {
 		if (!inside(event, 'input, textarea')) event.preventDefault();
 	});
@@ -222,17 +240,25 @@ function setupWindow(): void {
 		if (!inside(event, TEXT_FIELD + ', .selectable')) event.preventDefault();
 	});
 	document.addEventListener('keydown', (event) => {
-		const key = event.key.toLowerCase();
-		const ctrl = event.ctrlKey || event.metaKey;
-		const blocked =
-			key === 'f5' ||
-			(ctrl && ['r', 'p', 'u', '=', '+', '-', '_', '0'].includes(key));
-		if (blocked) event.preventDefault();
+		const action = zoomKeyAction(event);
+		if (!action) return;
+		if (action === 'block') {
+			event.preventDefault();
+			return;
+		}
+		if (document.querySelector('[data-viewer]')) return;
+		event.preventDefault();
+		if (action === 'reset') applyZoom(ZOOM_DEFAULT, true);
+		else applyZoom(stepZoom(zoom, action === 'in' ? 1 : -1), true);
 	});
 	document.addEventListener(
 		'wheel',
 		(event) => {
-			if (event.ctrlKey) event.preventDefault();
+			if (!event.ctrlKey) return;
+			if (document.querySelector('[data-viewer]')) return;
+			event.preventDefault();
+			const action = zoomWheelAction(event);
+			if (action) applyZoom(stepZoom(zoom, action === 'in' ? 1 : -1), true);
 		},
 		{ passive: false }
 	);

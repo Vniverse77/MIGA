@@ -466,14 +466,24 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	const alwaysPhone = platform.target === 'mobile';
 	$effect(() => {
 		const mq = matchMedia('(max-width: 760px)');
-		narrow = alwaysPhone || mq.matches;
-		const on = (): void => void (narrow = alwaysPhone || mq.matches);
-		mq.addEventListener('change', on);
-		return () => mq.removeEventListener('change', on);
+		const check = (): void => {
+			const z = Number(document.documentElement.dataset.zoom || '100');
+			const cssZoom = document.documentElement.style.zoom && Number.isFinite(z) && z > 0 ? z / 100 : 1;
+			narrow = alwaysPhone || mq.matches || document.documentElement.clientWidth / cssZoom <= 760;
+		};
+		check();
+		mq.addEventListener('change', check);
+		window.addEventListener('resize', check);
+		window.addEventListener('miga-zoom', check);
+		return () => {
+			mq.removeEventListener('change', check);
+			window.removeEventListener('resize', check);
+			window.removeEventListener('miga-zoom', check);
+		};
 	});
-	const phoneLayout = $derived(!isDesktop && narrow);
-	/** List and chat side by side: the desktop app, and the web app in a window wide enough (never the phone app). */
-	const wide = $derived(isDesktop || !narrow);
+	const phoneLayout = $derived(narrow);
+	/** List and chat side by side when the window is wide enough (never the phone app, or desktop zoomed into narrow space). */
+	const wide = $derived(!narrow);
 	const curPage = $derived<SettingsPage | ''>(phoneLayout ? setPage : setPage || 'profile');
 	$effect(() => {
 		if (view !== 'settings') setPage = '';
@@ -4375,7 +4385,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	/** Right click (mouse) opens the menu at the pointer; a long press on a phone opens the sheet. */
 	function rowContext(event: MouseEvent, address: string): void {
-		if (wide) return openMenu(event, address);
+		if (wide || isDesktop) return openMenu(event, address);
 		event.preventDefault();
 		chatSheet = address;
 	}
