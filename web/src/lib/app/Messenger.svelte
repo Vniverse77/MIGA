@@ -28,6 +28,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import VoiceSending from './VoiceSending.svelte';
 	import { AttachError, deleteMedia, deleteRemote, fetchMedia, inflightMediaIds, keepShown, mediaEntries, prepare, saveMedia, upload, type Prepared } from '../media';
 	import { collectGroupMedia, runMediaGc } from '../media-gc';
+	import { isChatMuted } from '../chat-mute';
 	import PhotoCrop from './PhotoCrop.svelte';
 	import { avatarUrl, groupAvatarUrl } from '../avatar';
 	import { GroupsController } from './groups.svelte';
@@ -6326,12 +6327,14 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 {#if chatSheet}
 	{@const addr = chatSheet}
 	{@const who = contacts.find((c) => c.address === addr)}
+	{@const grp = gc?.get(addr)}
+	{@const isMuted = isChatMuted(addr, muted, grp)}
 	<MessageSheet
-		preview={who?.name ?? gc?.get(addr)?.state.name ?? ''}
+		preview={who?.name ?? grp?.state.name ?? ''}
 		onclose={() => (chatSheet = null)}
 		actions={[
 			{ icon: pins.c.includes(addr) ? 'pin-off' : 'pin', label: t(pins.c.includes(addr) ? 'unpin_chat' : 'pin_chat'), run: () => togglePinnedChat(addr) },
-			{ icon: muted.includes(addr) ? 'bell' : 'bell-off', label: t(muted.includes(addr) ? 'unmute_chat' : 'mute_chat'), run: () => toggleMute(addr) }
+			{ icon: isMuted ? 'bell' : 'bell-off', label: t(isMuted ? 'unmute_chat' : 'mute_chat'), run: () => toggleMute(addr) }
 		]}
 	/>
 {/if}
