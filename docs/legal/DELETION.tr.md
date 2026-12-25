@@ -25,6 +25,7 @@ Bu sayfa, Google Play'deki Vniverse77 imzalı "MIGA" uygulaması ile web ve masa
 | Sunucu yedekleri | Aktarıcı veritabanının günlük kopyaları | Son 7 tanesi tutulur, sonra üzerine yazılır. Silinen veri yedekte 7 gün daha kalabilir |
 | Cloudflare ve sunucu barındırıcısı | Kendi politikalarına göre teknik bağlantı verisi (örneğin IP adresi ve zaman) | Bizim denetimimiz dışında; Gizlilik Politikası bölüm 6'ya bak |
 | E-posta kutumuz | Bize yazarsan iletin ve e-posta adresin | Yanıtlamak ve asgari kaydı tutmak için gerektiği kadar saklanır; silmemizi isteyebilirsin |
+| E-posta kutumuz | "Bildir" ile gönderdiğin bildirimler, e-posta adresinle birlikte | Bildirim sonuçlanınca, en geç 3 ay sonra; daha erken silinmesini bize yazarak isteyebilirsin |
 
 Aktarıcı adını, telefon numaranı, e-posta adresini, kişilerini veya mesaj metnini okunur biçimde saklamaz; zaten
 hiçbirine sahip olmaz.
@@ -34,16 +35,13 @@ hiçbirine sahip olmaz.
 1. MIGA'yı aç, Ayarlar'a git, **Gelişmiş** sayfasını aç (Hesap grubunda, yanında "Bu cihazı temizle" yazar),
    **Buradaki her şeyi sil** düğmesine bas ve onayla.
 2. Bu, cihazdan şunları siler: gizli anahtarın, adresin, kişilerin, sohbetlerin ve resimleri (yerel veritabanı), profilin,
-   bağlı cihaz listesi, engellenen ve sessize alınan listeler, sabitlemeler ve ayarların çoğu. Geri alınamaz. Anahtarını
+   uygulama kilidinin kodu, bağlı cihaz listesi, engellenen ve sessize alınan listeler, sabitlemeler ve ayarların çoğu. Geri alınamaz. Anahtarını
    tutan tek cihaz buysa ve yedek almadıysan adresin sonsuza dek kaybolur; biz dahil kimse geri getiremez.
-3. Temizlemek birkaç küçük görünüm tercihini (örneğin dil, tema, hangi varsayılan GIF'lerin gizlendiği) ve Android
-   uygulamasında en son açık sohbetin adresini, varsa gönderilmemiş taslak metinle birlikte silmez (uygulama kaldığın
-   yeri yeniden açabilsin diye tutulur). Uygulamayı kaldırmak veya verisini temizlemek bunları da siler.
+3. Temizlemek yalnızca birkaç görünüm tercihini bırakır: dil, tema, vurgu rengi, yazı boyutu ve yakınlaştırma. Uygulamayı kaldırmak veya verisini temizlemek bunları da siler.
 4. Bağladığın diğer cihazlar çalışmaya devam eder. Birini kaldırmak için Ayarlar'daki Cihazlar bölümünden kaldır
    veya orada da temizle.
 
-Uygulamayı kaldırmak (veya miga.vniverse77.com için tarayıcı verisini temizlemek) o cihazdaki her şeyi siler. Kendi
-dışa aktardığın bir yedek dosyasını silmek sana aittir; MIGA bir kopyasını tutmaz.
+Uygulamayı kaldırmak (veya miga.vniverse77.com için tarayıcı verisini temizlemek) o cihazdaki her şeyi siler. Yedek dosyaları kalır: otomatik olan (Android'de Documents/MIGA klasöründe) ve kendin dışa aktardıkların. Onları kendin silersin; MIGA bir kopyasını tutmaz.
 
 ## 3. Temizledikten sonra aktarıcıda ne olur
 
@@ -70,4 +68,4 @@ Kanun bizi veriyi saklamaya zorluyorsa (örneğin zaten alınmış bir makam tal
 ## 5. Elimizde olmayan diğer şeyler
 
 Bizde hesap, profil, telefon numarası, reklam kimliği veya analitik verisi yoktur. Yukarıdaki aktarıcı verisi dışında
-elimizde olabilecek tek kişisel veri, bize e-postayla gönderdiğindir; isteğin üzerine sileriz.
+elimizde olabilecek tek kişisel veri, bize bildirimler dahil e-postayla gönderdiğindir; isteğin üzerine sileriz.

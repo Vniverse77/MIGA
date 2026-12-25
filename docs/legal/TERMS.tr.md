@@ -63,8 +63,7 @@ zararlardan sorumlu değildir. Hizmet, kanunun izin verdiği ölçüde "olduğu 
   engellemesi ve bildirmesi önemlidir.
 
 Kullanıcılar uygulamada adresleri engelleyebilir ve sohbet menüsündeki (veya bir grup mesajının menüsündeki) **Bildir** ile
-bir adresi bildirebilir. Bildir, kullanıcının kendi e-posta uygulamasını işleticiye hazır bir iletiyle açar; MIGA kendiliğinden
-hiçbir şey göndermez ve mesaj metni eklemez. Çocukların cinsel istismarı ve sömürülmesi
+bir adresi bildirebilir. Bildir, uygulamada bir sayfa açar: kullanıcı bir neden seçer, isterse not ve en çok 10 yazılı mesaj ekler ve gidecek metni aynen görür. Son adım, kullanıcının kendi e-posta uygulamasını bu metinle ve support@vniverse77.com adresine açar; MIGA kendiliğinden bir şey göndermez. İşletici bildirimi okuyabilir ve gönderenin e-posta adresini görür. Kullanıcı seçmedikçe sohbetten hiçbir şey eklenmez. Çocukların cinsel istismarı ve sömürülmesi
 [çocuk güvenliği sayfasında](/child-safety) anlatıldığı gibi ele alınır. İşletici, hizmeti korumak ya da kanuna uymak için, acil
 durumlarda haber vermeden hizmeti sınırlayabilir veya durdurabilir. Kötüye kullanımı bildirmek için:
 support@vniverse77.com.

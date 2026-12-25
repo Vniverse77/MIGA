@@ -31,12 +31,12 @@ adı geçen kişinin işlettiği aktarıcıyı ve web uygulamasını kapsar. KVK
 - Telefon numarası, e-posta adresi, ad veya hesap yok. Kayıt olmazsın.
 - Tek istisna, yalnızca bize kendin yazarsan: Android testçisi olmak için support@vniverse77.com adresine e-posta
   gönderirsen, e-posta adresini yalnızca seni Google Play Console'da kapalı teste eklemek için kullanırız (Google onu
-  testçi adresi olarak görür) ve test bitince listemizden sileriz. Uygulama ve web sitesi bunu hiç istemez.
+  testçi adresi olarak görür) ve test bitince listemizden sileriz. Uygulama ve web sitesi bunu hiç istemez. Bildirim için de aynısı geçerlidir: e-posta uygulamandan gider, bu yüzden e-posta adresini görürüz (bölüm 3).
 - Analitik, reklam veya takip çerezi yok. Üçüncü tarafa tek istek isteğe bağlı bağlantı önizlemesidir (bölüm 5):
   Android ve masaüstü uygulamalarında mesaj kutusuna bir bağlantı yazdığında veya yapıştırdığında (Gönder'e basmadan önce) cihazın o web sayfasını ve resmini kendisi yükleyebilir. Varsayılan
   olarak açıktır; Ayarlar, Gizlilik'ten kapatılır. Web uygulaması bunu hiç yapmaz.
 - Mesaj içeriği, kişi listesi ve profil adı yok: bunlar yalnızca cihazlarında, aralarında ise şifreli olarak bulunur.
-  Aktarıcıda bunları açabilecek anahtar yoktur.
+  Aktarıcıda bunları açabilecek anahtar yoktur. Tek istisna, bir bildirim için kendin seçtiğin yazılardır (bölüm 3).
 
 Kimliğin, cihazında üretilen bir anahtar çiftidir. "Adresin" açık anahtardır. Gizli anahtarı kaybedersen kimse,
 biz dahil, hesabını kurtaramaz.
@@ -51,6 +51,7 @@ biz dahil, hesabını kurtaramaz.
 | Bekleyen her mesajda tek bir işaret: bildirim gerektirip gerektirmediği | Okundu bilgisi gibi arka plan trafiğinin telefonunu uyandırmaması | İstanbul'daki aktarıcı veritabanı | Mesajın kendisi kadar |
 | Günlük veritabanı yedekleri (o günkü bekleyen mesajları, ek kayıtlarını ve bildirim kayıtlarını içerir, ek dosyalarını içermez) | Arıza sonrası kurtarma | Sunucu diski | Son 7 yedek tutulur; silinen bir mesaj yedekte 7 gün daha kalabilir |
 | Aktarıcının teknik hata mesajları | Arızaları gidermek | Sunucu günlüğü (sistem günlüğü, 14 gün / 200 MB ile sınırlı; PM2 günlük dosyaları, 7 günlük döndürme) | Mesaj içeriği ve istemci IP adresi içermez; yalnızca başlatma ve hata satırları |
+| "Bildir" ile gönderdiğin bildirimler: bildirilen adres, neden, tarih, bildirimin sohbetten, gruptan veya istekten geldiği, isteğe bağlı notun ve seçtiğin en çok 10 yazılı mesaj. Bildirimi kendi e-posta uygulaman gönderir, bu yüzden **e-posta adresini de görürüz**. Sen eklemedikçe MIGA adresin yer almaz | Kötüye kullanımı incelemek ve yasal yükümlülükleri yerine getirmek | İşleticinin posta kutusu, support@vniverse77.com. Bildirim normal bir e-postadır, MIGA onu uçtan uca şifrelemez; yoldaki e-posta sağlayıcıları işleyebilir | Bildirim sonuçlanana kadar, en çok 3 ay; daha uzun süre yalnızca kanun gerektirirse |
 
 Silinen kayıtlar veritabanından çıkarılır, ancak baytları üzerine yazılana kadar boş veritabanı sayfalarında
 kalabilir. Sunucuda sana ait başka hiçbir şey saklanmaz: kullanıcı tablosu ve oturum yoktur; yukarıdaki bildirim kayıtları dışında cihaz listesi de yoktur.
@@ -97,7 +98,15 @@ gönderilmeden önce cihazında şifrelenir.
 
 Anahtarın, kişilerin, sohbetlerin, resimlerin ve ayarların cihazında (tarayıcı depolaması veya uygulama veri klasörü)
 durur ve yüklenmez. Tarayıcı verisini temizlemek, uygulamayı kaldırmak veya "Bu cihazı temizle" seçeneği bunları siler ve
-geri alınamaz. "Bu cihazı temizle" anahtarını, kişilerini, sohbetlerini, profilini ve ayarların çoğunu siler; birkaç küçük görünüm tercihini ve Android uygulamasında son açık sohbeti, varsa gönderilmemiş taslakla birlikte bırakır (veri silme sayfasına bak). Başka bir cihazı bağlamak, aynı 30 günlük üst sınırla aktarıcı üzerinden şifreli bir paket gönderir. Adım adım anlatım [veri silme sayfasındadır](/data-deletion).
+geri alınamaz. "Bu cihazı temizle" anahtarını, kişilerini, sohbetlerini, profilini, gönderilmemiş taslaklarını ve ayarlarını siler; yalnızca birkaç görünüm tercihini bırakır: dil, tema, vurgu rengi, yazı boyutu ve yakınlaştırma (veri silme sayfasına bak). Başka bir cihazı bağlamak, aynı 30 günlük üst sınırla aktarıcı üzerinden şifreli bir paket gönderir. Adım adım anlatım [veri silme sayfasındadır](/data-deletion).
+
+**Mikrofon:** uygulama mikrofonu yalnızca sen izin verdikten sonra ve sesli mesaj kaydederken kullanır. Kayıt, fotoğraflar gibi, gönderilmeden önce cihazında şifrelenir.
+
+**Kamera:** uygulama kamerayı yalnızca sen izin verdikten sonra ve QR kod tarayıcısı açıkken kullanır. Görüntü cihazında okunur, kaydedilmez ve gönderilmez.
+
+**Uygulama kilidi:** açarsan parmak izini veya yüzünü MIGA değil, telefonun kontrol eder. MIGA yalnızca kontrolün başarılı olup olmadığını öğrenir, parmak izi veya yüz verisi almaz. Kilidin ayarları bu cihazda kalır, yedeğe girmez. Kilit ekranı gizler, cihazda saklanan anahtarları şifrelemez.
+
+**Yedek dosyası:** parola belirlersen MIGA anahtarının, kişilerinin ve sohbet yazılarının şifreli bir yedeğini tutar. Android 10 ve üzerinde Documents/MIGA klasöründe, diğerlerinde senin seçtiğin yerdedir. Onu yalnızca parolan açar, dosya bize hiç gelmez. Cihazı temizlesen veya uygulamayı kaldırsan da dosya orada kalır; istemiyorsan kendin sil.
 
 ## 8. İşleme amacı ve hukuki sebep
 
@@ -124,7 +133,7 @@ veremeyiz, çünkü okuyamıyoruz. Bölüm 1'deki iletişime yaz. Ücretsizdir v
 
 ## 11. Makam talepleri
 
-Bir makam (mahkeme, savcılık, düzenleyici kurum veya yabancı makam) yasal talep gönderirse, bu talep bölüm 1'deki iletişime yazılı olmalıdır. Talebin geçerli olduğunu ve gönderenin yetkisini kontrol eder, yalnızca kanunun gerektirdiği kadarını ve yalnızca elimizde olanı yanıtlarız. Kanun yasaklıyorsa ilgili kişiye haber vermeyiz, yasaklamıyorsa verebiliriz. Henüz şeffaflık raporu yayımlamıyoruz. Elimizde en fazla bulunabilecekler: son 30 günde bekleyen mesajların (ve son 7 günlük yedeğin) gönderen ve alıcı adresleri, zamanları ve şifreli metni; bir adresin Android bildirim kaydı; ek dosyası boyutları ve bitiş zamanları; ve bize yazdıkların. Bulunmayan ve verilemeyenler: mesaj düz metni,
+Bir makam (mahkeme, savcılık, düzenleyici kurum veya yabancı makam) yasal talep gönderirse, bu talep bölüm 1'deki iletişime yazılı olmalıdır. Talebin geçerli olduğunu ve gönderenin yetkisini kontrol eder, yalnızca kanunun gerektirdiği kadarını ve yalnızca elimizde olanı yanıtlarız. Kanun yasaklıyorsa ilgili kişiye haber vermeyiz, yasaklamıyorsa verebiliriz. Henüz şeffaflık raporu yayımlamıyoruz. Elimizde en fazla bulunabilecekler: son 30 günde bekleyen mesajların (ve son 7 günlük yedeğin) gönderen ve alıcı adresleri, zamanları ve şifreli metni; bir adresin Android bildirim kaydı; ek dosyası boyutları ve bitiş zamanları; ve bize yazdıkların; bildirimler ve onlar için seçtiğin mesajlar dahil. Bulunmayan ve verilemeyenler: mesaj düz metni,
 kişi listeleri, profil adları, bir adresin arkasındaki kimlik veya aktarıcıdan geçmiş IP adresleri (kaydedilmez).
 Cloudflare ve barındırıcı kendi verilerinden kendileri sorumludur. Arka kapı eklemeyiz, şifrelemeyi zayıflatmayız. Uçtan uca şifreleme nedeniyle hiçbir şeyin şifresini çözemeyiz; geçerli bir emir bile mesaj içeriğini vermemizi sağlayamaz.
 

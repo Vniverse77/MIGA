@@ -37,9 +37,7 @@ yoktur; biri her zaman yeni bir adres üretebilir. Bu yüzden kullanıcıların 
 
 ## 3. Nasıl bildirilir
 
-- **Uygulamada:** sohbeti aç, menüye (üç nokta) dokun ve **Bildir**'i seç. Grupta bir mesajın
-  menüsünü açıp Bildir'i seç. MIGA, bildirilen adresi içeren hazır bir iletiyle e-posta uygulamanı açar. MIGA kendisi hiçbir
-  şey göndermez; kendin yapıştırmadıkça mesaj metni eklenmez. Aynı adımda kişiyi engelleyebilirsin.
+- **Uygulamada:** sohbeti aç, menüye (üç nokta) dokun ve **Bildir**'i seç. Grupta bir mesajın menüsünü açıp Bildir'i seç. "Çocuğa yönelik tehlike" nedenini seç, istersen not veya en çok 10 yazılı mesaj ekle ve metni kontrol et. Ardından e-posta uygulaman bu metinle açılır, oradan gönder. E-posta adresini görürüz. MIGA fotoğraf ve video eklemez. Aynı adımda kişiyi engelleyebilirsin.
 - **E-postayla:** support@vniverse77.com adresine yaz. Adresi (sohbetteki uzun adres), tarihi ve ne olduğunu belirt.
 - Bir çocuk şu anda tehlikedeyse önce yerel acil numarayı veya polisi ara.
 - Lütfen çocuk istismarı görsellerini veya videolarını, ülkenin makamlarının söylediğinden öte bize iletme. Nerede olduğunu (adres, tarih) yaz; neler yapabileceğimize bakarız.
@@ -55,7 +53,7 @@ yoktur; biri her zaman yeni bir adres üretebilir. Bu yüzden kullanıcıların 
    alıcı adresleri, zamanlar, boyutlar ve şifreli metin. Mesaj metnini veya kişinin kimliğini veremeyiz.
 5. Bildirenin yanıt yolu varsa ve güvenliyse, ne yaptığımızı ona söyleyebiliriz.
 
-Bir bildirimin ve yaptığımızın en az düzeyde bir kaydını tutabiliriz.
+Bildirimi ve yaptığımızın kısa kaydını en çok 3 ay tutarız; daha uzun süre yalnızca kanun gerektirirse.
 
 ## 5. Çocuk güvenliği iletişim noktası
 

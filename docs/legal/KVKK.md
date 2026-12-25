@@ -29,6 +29,7 @@ publishing as Vniverse77.
 - Daily database backups: the last 7 are kept.
 - Registration: not registered in VERBİS (we believe the exemption for small controllers applies; to be confirmed).
 - E-mail address and correspondence, if you write to us: to answer your request, for as long as needed.
+- Reports: reported address, reason, date, optional note, up to 10 text messages that you pick, the sender's e-mail address: to look into abuse and meet legal duties. Until dealt with, at most 3 months.
 
 ## Legal basis and method
 

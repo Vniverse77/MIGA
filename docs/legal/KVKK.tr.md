@@ -32,9 +32,10 @@ Hizmet, Vniverse77 takma adıyla yayın yapan bireysel bir geliştirici tarafın
 | Şifreli ek dosyası, boyutu, oluşturma ve bitiş zamanı | Alıcının dosyayı indirmesi | En fazla 30 gün |
 | Veritabanı yedekleri | Arıza sonrası kurtarma | Son 7 günlük yedek |
 | İletişim e-postası ve yazışma (bize yazarsan) | Talebin yanıtlanması | Yazışma gerekli olduğu sürece |
+| Bildirim ("Bildir"): bildirilen adres, neden, tarih, isteğe bağlı not, senin seçtiğin en çok 10 yazılı mesaj, gönderenin e-posta adresi | Kötüye kullanımın incelenmesi, hukuki yükümlülükler | Bildirim sonuçlanana kadar, en çok 3 ay |
 
-Ad, telefon, e-posta, konum, kişi listesi veya mesaj içeriği toplanmaz. Özel nitelikli kişisel veri istenmez ve
-şifreli içerik nedeniyle işlenemez.
+Ad, telefon, e-posta, konum, kişi listesi veya mesaj içeriği toplanmaz (bildirim için kendin seçtiğin yazılar hariç).
+Özel nitelikli kişisel veri istenmez; bildirim notuna yazmamanı rica ederiz.
 
 Sicile kayıt: VERBİS'e kayıtlı değiliz (küçük veri sorumlularına tanınan istisnanın geçerli olduğunu düşünüyoruz; doğrulanacaktır).
 

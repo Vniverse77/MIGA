@@ -25,6 +25,7 @@ This page is for the app "MIGA" by Vniverse77 on Google Play, and for the web an
 | Server backups | Daily copies of the relay database | The last 7 are kept, then overwritten. Deleted data can sit there for up to 7 more days |
 | Cloudflare and the server host | Technical connection data (for example IP address and time) under their own policies | Outside our control; see the Privacy Policy, section 6 |
 | Our e-mail inbox | If you write to us, your message and e-mail address | Kept as long as needed to answer and to keep a minimal record; ask us to delete it |
+| Our e-mail inbox | Reports you sent with "Report", with your e-mail address | When the report is dealt with, after 3 months at the latest; write to us to have it deleted earlier |
 
 The relay does not store your name, phone number, e-mail address, contacts or message text in readable form. It
 cannot, because it never has them.
@@ -34,16 +35,14 @@ cannot, because it never has them.
 1. Open MIGA, then Settings, then **Advanced** (in the Account group, labelled "Erase this device"), then
    **Erase everything here**, then confirm.
 2. This removes from the device: your secret key, address, contacts, chats and their pictures (the local database),
-   your profile, the list of linked devices, blocked and muted lists, pins and most settings. It cannot be undone.
+   your profile, the app lock code, the list of linked devices, blocked and muted lists, pins and most settings. It cannot be undone.
    If this is the only device that holds your key and you made no backup, your address is gone for good; nobody,
    including us, can restore it.
-3. Erasing does not clear a few small display preferences (for example language, theme, which default GIFs are
-   hidden) and, in the Android app, the address of the chat that was open last together with any unsent draft text
-   (kept so the app can reopen where you were). Removing the app or clearing its data removes these too.
+3. Erasing leaves only a few display preferences: language, theme, accent color, text size and zoom. Removing the app or clearing its data removes these too.
 4. Other devices you linked keep working. To remove one of them, remove it under Devices in Settings, or erase it there too.
 
 Removing the app (or clearing the browser data for miga.vniverse77.com) deletes everything stored on that device.
-A backup file that you exported yourself is yours to delete; MIGA does not hold a copy.
+Backup files stay: the automatic one (on Android in the Documents/MIGA folder) and any you exported yourself. Delete them yourself; MIGA does not hold a copy.
 
 ## 3. What happens on the relay after you erase
 
@@ -70,4 +69,4 @@ If the law requires us to keep data (for example for an authority request alread
 ## 5. Other things we do not hold
 
 No account, profile, phone number, advertising identifier or analytics data exists on our side. The only personal
-data we may hold besides the relay data above is what you send us in an e-mail, and we delete it on request.
+data we may hold besides the relay data above is what you send us in an e-mail, including a report, and we delete it on request.

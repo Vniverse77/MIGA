@@ -31,12 +31,12 @@ and web app operated by the person named above. The Turkish information notice u
 - No phone number, e-mail address, name or account. You do not sign up.
 - One exception, only if you write to us: if you e-mail support@vniverse77.com to become an Android tester, we use
   your e-mail address only to add you to the Google Play closed test in Google Play Console (Google then sees it as a
-  tester address) and delete it from our list when the test ends. The app and the website never ask for it.
+  tester address) and delete it from our list when the test ends. The app and the website never ask for it. The same is true for a report: it is sent from your e-mail app, so we see your e-mail address (section 3).
 - No analytics, advertising or tracking cookies. The only request to a third party is the optional link preview
   (see section 5): in the Android and desktop apps, when you type or paste a link in the message box (before you press Send), your device itself may load that web page and its picture.
   It is on by default and can be switched off in Settings, Privacy. The web app never does this.
 - No message content, no contact list, no profile name: these exist only on your devices and, as encrypted
-  data, on the way between them. The relay holds no key that can open them.
+  data, on the way between them. The relay holds no key that can open them. The only exception is text that you pick yourself for a report (section 3).
 
 Your identity is a key pair made on your device. Your "address" is the public key. If you lose the secret key
 nobody, including us, can recover your account.
@@ -51,6 +51,7 @@ nobody, including us, can recover your account.
 | One mark on each queued message: whether it should cause a notification | So that receipts and other background traffic do not wake your phone | Relay database in Istanbul | As long as the message itself |
 | Daily database backups (they contain the queued messages, attachment records and notification records of that day, not attachment files) | Recovery after a fault | Server disk | The last 7 are kept, so a deleted message can remain in a backup for up to 7 more days |
 | Technical error messages of the relay | To fix faults | Server log (system journal, capped at 14 days / 200 MB; PM2 log files, 7 daily rotations) | Contain no message content and no client IP addresses; start-up and error lines only |
+| Reports you send with "Report": the reported address, the reason, the date, whether it came from a chat, a group or a request, your optional note and up to 10 text messages that you pick. Your own e-mail app sends the report, so **we also see your e-mail address**. Your MIGA address is not in it unless you add it | To look into abuse and to answer legal duties | The operator's mailbox, support@vniverse77.com. A report is a normal e-mail, not end-to-end encrypted by MIGA; the e-mail providers on the way can handle it | Until the report is dealt with, at most 3 months, longer only if the law requires it |
 
 Deleted rows are removed from the database but their bytes may stay in free database pages until they are
 overwritten. Nothing else is stored on the server about you: no user table, no sessions, and no list of devices other than the notification records above.
@@ -96,8 +97,16 @@ because it is encrypted on your device before it is sent.
 
 Your key, contacts, chats, pictures and settings are stored on your device (browser storage or the app's data
 folder). They are not uploaded. Clearing browser data, removing the app or using "Erase this device" deletes
-them, and it cannot be undone. "Erase this device" removes your key, contacts, chats, profile and most settings; it leaves a few small display preferences and, in the Android app, the last open chat with any unsent draft (see the data deletion page). Linking another device sends an encrypted bundle through the relay under the
+them, and it cannot be undone. "Erase this device" removes your key, contacts, chats, profile, unsent drafts and settings; it leaves only a few display preferences: language, theme, accent color, text size and zoom (see the data deletion page). Linking another device sends an encrypted bundle through the relay under the
 same 30-day maximum. A full step-by-step guide is on the [data deletion page](/data-deletion).
+
+**Microphone:** the app uses it only while you record a voice message, after you allow it. The recording is encrypted on your device before it is sent, like a photo.
+
+**Camera:** the app uses it only while the QR code scanner is open, after you allow it. The camera picture is read on your device and is not saved or sent.
+
+**App lock:** if you turn it on, your phone checks your fingerprint or face, not MIGA. MIGA only learns whether the check worked and never receives fingerprint or face data. The settings of the lock stay on this device and are not part of a backup. The lock hides the screen; it does not encrypt the keys stored on the device.
+
+**Backup file:** if you set a passphrase, MIGA keeps an encrypted backup of your key, contacts and chat texts. On Android 10 and newer it is in the Documents/MIGA folder, elsewhere in the place you choose. Only your passphrase opens it, and we never receive it. The file stays there after you erase the device or remove the app; delete it yourself if you no longer want it.
 
 ## 8. Why we process data, and the legal basis
 
@@ -127,7 +136,7 @@ and we answer within 30 days (KVKK Art. 13). You may also ask to receive the dat
 ## 11. Requests from authorities
 
 If an authority (a court, a prosecutor, a regulator or a foreign authority) sends a legal request, it must be in writing to the contact in section 1. We check that it is valid and that the sender has the power to ask, and we answer only what the law requires and only about what we hold. We do not tell the person concerned if the law forbids it, and otherwise we may. We publish no transparency report yet. What we hold at most: the sender and recipient addresses, times and ciphertext
-of messages queued in the last 30 days (and in the last 7 daily backups), the Android notification record of an address, attachment sizes and expiry times, and whatever you wrote to us. What does not exist and cannot be
+of messages queued in the last 30 days (and in the last 7 daily backups), the Android notification record of an address, attachment sizes and expiry times, and whatever you wrote to us, including reports and the messages you picked for them. What does not exist and cannot be
 handed over: message plaintext, contact lists, profile names, the identity behind an address, or past IP
 addresses from the relay (it does not log them). Cloudflare and the host hold their own data and answer for it.
 We do not add backdoors or weaken the encryption. Because of end-to-end encryption we cannot decrypt anything, so even a valid order cannot make us hand over message content.

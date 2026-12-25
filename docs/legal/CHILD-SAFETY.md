@@ -37,10 +37,7 @@ matter.
 
 ## 3. How to report
 
-- **In the app:** open the chat, tap the menu (three dots), and choose **Report**. In a
-  group, open the menu of a message and choose Report. MIGA opens your e-mail app with a prepared message that names
-  the reported address. Nothing is sent by MIGA itself, and no message text is attached unless you paste it. You may
-  also block the person in the same step.
+- **In the app:** open the chat, tap the menu (three dots), and choose **Report**. In a group, open the menu of a message and choose Report. Pick "Danger to a child", add a note or up to 10 text messages if you want, and check the text. Your e-mail app then opens with that text; send it from there. We see your e-mail address. MIGA never attaches photos or videos. You may also block the person in the same step.
 - **By e-mail:** write to support@vniverse77.com. Name the address (the long address from the chat), the date, and what
   happened.
 - If a child is in danger now, contact your local emergency number or police first.
@@ -58,7 +55,7 @@ matter.
    addresses, times, sizes and ciphertext for up to 30 days. We cannot give message text or the person's identity.
 5. We may tell the reporter what we did, if they gave a way to answer and it is safe to do so.
 
-We may keep a minimal record of a report and what we did about it.
+We keep a report and a short record of what we did for at most 3 months, longer only if the law requires it.
 
 ## 5. Contact point for child safety
 

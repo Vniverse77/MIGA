@@ -60,8 +60,7 @@ The operator cannot read messages and cannot tell who is behind an address. For 
   by users matter.
 
 Users can block addresses in the app, and can report an address with **Report** in the chat menu (or the menu of a
-group message). Report opens the user's own e-mail app with a prepared message to the operator; MIGA sends nothing by
-itself and attaches no message text. Child sexual abuse and exploitation are handled as described on the
+group message). Report opens a page in the app: the user picks a reason, may add a note and up to 10 text messages, and sees the exact text. The last step opens the user's own e-mail app with that text, addressed to support@vniverse77.com; MIGA sends nothing by itself. The operator can read a report and sees the sender's e-mail address. Nothing from a chat is added unless the user picks it. Child sexual abuse and exploitation are handled as described on the
 [child safety page](/child-safety). The operator may limit or stop the service to protect it or to comply with the
 law, without notice where urgent. To report abuse write to: support@vniverse77.com.
 
