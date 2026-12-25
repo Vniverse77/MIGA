@@ -79,7 +79,7 @@ export class BackupWriteError extends Error {
 }
 
 /** Where the backup file lives: `place` is what the person sees, `ref` what the platform needs to find it again. */
-export type BackupPlace = { place: string; ref: string };
+export type BackupPlace = { place: string; ref: string; created?: boolean };
 
 /**
  * The file that automatic backup rewrites. The person picks it once (`pick`, from a tap); after that `write` replaces its
@@ -91,7 +91,7 @@ export interface BackupTarget {
 	/** False when every write needs a tap (download fallback). */
 	readonly silent: boolean;
 	/** Lets the person choose where the file goes. Null when they cancelled. Must be called straight from a tap. */
-	pick(name: string): Promise<BackupPlace | null>;
+	pick(name: string, newOnly?: boolean): Promise<BackupPlace | null>;
 	/**
 	 * The platform's own MIGA folder, shown to the person (Android 10+: "Documents/MIGA"). Unset where there is none; the
 	 * first backup then goes through `pick`.

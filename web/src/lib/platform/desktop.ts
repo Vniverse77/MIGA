@@ -137,8 +137,8 @@ const failure = (e: unknown): BackupWriteError => {
 const nativeBackupTarget: BackupTarget = {
 	kind: 'native',
 	silent: true,
-	async pick(name) {
-		const path = await call<string | null>('backup_pick', { name });
+	async pick(name, newOnly) {
+		const path = await call<string | null>('backup_pick', { name, newOnly });
 		if (!path) return null;
 		return { place: path, ref: path };
 	},

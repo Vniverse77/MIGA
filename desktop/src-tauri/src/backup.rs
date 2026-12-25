@@ -108,7 +108,11 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// Native save dialog; remembers the chosen path. `name` is only the suggested file name (directories are stripped).
 /// Async on purpose: the blocking dialog must not run on the main thread.
 #[tauri::command]
-pub async fn backup_pick(app: AppHandle, name: String) -> Result<Option<String>, String> {
+pub async fn backup_pick(
+    app: AppHandle,
+    name: String,
+    new_only: Option<bool>,
+) -> Result<Option<String>, String> {
     let name: String = Path::new(&name)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -124,6 +128,14 @@ pub async fn backup_pick(app: AppHandle, name: String) -> Result<Option<String>,
         return Ok(None);
     };
     let path = picked.into_path().map_err(|_| "io".to_string())?;
+    // Continuing after data loss must never replace another file, even if the dialog allows it.
+    if new_only == Some(true) {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|e| code(&e))?;
+    }
     remember(&app, &path)?;
     Ok(Some(path.to_string_lossy().into_owned()))
 }

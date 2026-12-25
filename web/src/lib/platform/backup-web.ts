@@ -34,9 +34,11 @@ const getHandle = (): Promise<Handle | undefined> => idb<Handle>('readonly', (s)
 const handleTarget: BackupTarget = {
 	kind: 'handle',
 	silent: true,
-	async pick(name): Promise<BackupPlace | null> {
+	async pick(name, newOnly): Promise<BackupPlace | null> {
 		try {
 			const handle = await picker()!({ suggestedName: name, types: [{ description: 'MIGA backup', accept: { 'application/octet-stream': ['.miga'] } }] });
+			// Check the selected file before replacing the remembered handle. A failed read is not an empty file.
+			if (newOnly && (await handle.getFile()).size !== 0) throw new BackupWriteError('io');
 			await idb('readwrite', (s) => s.put(handle, 'file'));
 			return { place: handle.name, ref: '' };
 		} catch (e) {

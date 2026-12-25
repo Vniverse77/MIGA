@@ -157,6 +157,37 @@ file with a backup it made, or open the save dialog again.
 - Changes that were not written yet when the app closed are remembered (a flag in the configuration) and written at the
   next start; the page also tries to write on hide or close, best effort.
 
+### When chats are missing
+
+The account key and backup settings live in localStorage. Contacts, chats and groups live in IndexedDB. Losing only
+IndexedDB can leave a working account with no chats. Two checks protect the last good backup.
+
+1. **Store ID.** The app saves the same random ID in IndexedDB (`meta`) and localStorage (`miga.store`). A missing or
+   different ID in IndexedDB means the store was lost. Older installations get an ID after a successful load and the
+   count check. "Erase this device" removes the ID. The ID stays on this device.
+2. **Counts.** The app compares contacts, groups and messages with the last verified file. It accounts for committed
+   deletions, including deletions synced from other devices. One unexplained missing contact or group, or more than 20
+   missing messages, stops writes. Turning off chat history skips the message comparison. Older configurations take
+   their initial counts from the existing file when it can be read.
+
+A failed database open or read is retried twice at startup. If it still fails, backups pause. The app checks again
+every 30 seconds and reloads when the database is readable and no draft, upload or restore is in progress.
+Messages that arrived in the meantime are added without replacing existing records.
+
+While data is missing or unavailable, the app skips scheduled writes, retries, writes on hide, repairs, manual updates,
+passphrase and location changes, and local media cleanup. A confirmed loss stays recorded across restarts. The chat list
+and Settings > Key backup show "Chats are missing on this device. Your backup was not changed."
+
+- **Restore** opens the existing restore dialog. Backups resume after the same account is restored and the counts match
+  within the limits above.
+- **Go on without them** keeps the original file and starts a separate one with the same passphrase. The app uses the
+  MIGA folder where available and otherwise opens the usual picker. Existing backup files are refused.
+
+Each page checks the saved configuration before writing. Where Web Locks are available, tabs also take turns writing
+and verifying the file. After another page changes the backup, a stale page asks for a reload. It can still turn off
+automatic backups. A file belonging to a different account or using a different salt is detached and left intact.
+A damaged copy of this account's file is repaired only when the local data passes both checks.
+
 ### Settings > Key backup
 
 Last successful backup time, location, size, "Include chat history" (with its size), "Back up now", "Change location",

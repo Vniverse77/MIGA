@@ -307,6 +307,11 @@ class MainActivity : TauriActivity() {
     unregisterReceiver(wakePage)
     tellWatcher(MigaWatchService.ACTION_UI_DESTROYED)
     super.onDestroy()
+    // Another font or display size: Android rebuilds the activity, and the new one loads the page again in a web view of
+    // its own. Nobody closes the old view, so its page would run on beside the new one, marked as "in the background",
+    // and alert for the chat that is open on the screen.
+    web?.destroy()
+    web = null
   }
 
   // MigaWatchService lives in another process, so it is told everything by intent. The last settings are kept here to

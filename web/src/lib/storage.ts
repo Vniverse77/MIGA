@@ -89,6 +89,7 @@ const KEY_HX = 'miga.hx';
 const KEY_BACKUP = 'miga.backup';
 const KEY_AUTOBACKUP = 'miga.autobackup';
 const KEY_AUTOBACKUP_SKIP = 'miga.autobackup-skip';
+const KEY_STORE = 'miga.store';
 
 /** What a notification shows: sender and text, sender only (default), or nothing but "New message". */
 export type NotifyMode = 'full' | 'name' | 'generic';
@@ -396,6 +397,14 @@ export type AutoBackupConfig = {
 	error?: 'lost' | 'permission' | 'io';
 	/** A change was made after the last successful write (survives a restart). */
 	dirty?: boolean;
+	/** Changes when a different page must reload before writing a backup. */
+	revision?: string;
+	/** What the last verified file holds, less what was deleted here since. Unknown before 0.10.17. */
+	counts?: { contacts: number; groups: number; messages: number };
+	/** Chats are missing on this device: the file is not touched until the person restores or goes on without them. */
+	hold?: boolean;
+	/** This file was started while the database could not be opened, so it follows the data kept outside of it. */
+	solo?: boolean;
 };
 
 const hexOf = (n: number) => new RegExp(`^[0-9a-f]{${n * 2}}$`);
@@ -408,6 +417,8 @@ export function loadAutoBackup(): AutoBackupConfig | null {
 	const r = num(s.r, 1, 16);
 	const p = num(s.p, 1, 4);
 	if (logN === null || r === null || p === null) return null;
+	const n = (s.counts ?? null) as Record<string, unknown> | null;
+	const whole = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 	const time = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined);
 	return {
 		v: 1,
@@ -423,7 +434,11 @@ export function loadAutoBackup(): AutoBackupConfig | null {
 		lastOk: time(s.lastOk),
 		lastSize: time(s.lastSize),
 		error: s.error === 'lost' || s.error === 'permission' || s.error === 'io' ? s.error : undefined,
-		dirty: s.dirty === true ? true : undefined
+		dirty: s.dirty === true ? true : undefined,
+		revision: typeof s.revision === 'string' ? s.revision : undefined,
+		counts: n && whole(n.contacts) && whole(n.groups) && whole(n.messages) ? { contacts: n.contacts, groups: n.groups, messages: n.messages } : undefined,
+		hold: s.hold === true ? true : undefined,
+		solo: s.solo === true ? true : undefined
 	};
 }
 
@@ -472,6 +487,17 @@ function changed(what: 'data' | 'chats' = 'data'): void {
 		}
 	}
 }
+
+type Removed = { contacts?: number; groups?: number; messages?: number };
+const removedListeners = new Set<(n: Removed) => void>();
+/** Called when the app deletes something a backup holds, so that a smaller backup is not taken for lost data. */
+export function onDataRemoved(listener: (n: Removed) => void): () => void {
+	removedListeners.add(listener);
+	return () => removedListeners.delete(listener);
+}
+export const notifyDataRemoved = (n: Removed): void => removedListeners.forEach((l) => l(n));
+/** Whether a message goes into a backup: a photo or video without a caption does not (backup-data.ts). */
+export const inBackup = (m: { att?: unknown; text?: unknown }): boolean => !m.att || !!m.text;
 
 /** Resolves when every queued database write has been committed (before a page reload). */
 export async function flushWrites(): Promise<void> {
@@ -542,6 +568,7 @@ export async function eraseAll(): Promise<void> {
 		KEY_BACKUP,
 		KEY_AUTOBACKUP,
 		KEY_AUTOBACKUP_SKIP,
+		KEY_STORE,
 		RECENT_EMOJI_KEY
 	]) {
 		localStorage.removeItem(key);
@@ -566,6 +593,53 @@ export type AppData = {
 	/** An unfinished history copy from another device, if any. */
 	hx: HistoryJob | null;
 };
+
+/**
+ * Whether the database is the one this device wrote before. A random id is kept in localStorage and in the database:
+ * `ok` = the same in both; `new` = none yet (new account, or an install from before 0.10.17); `lost` = this device had a
+ * database and it is gone or another one; `failed` = it could not be opened or read, which says nothing about its content.
+ */
+export type StoreState = 'new' | 'ok' | 'lost' | 'failed';
+let state: StoreState = 'new';
+export const storeState = (): StoreState => state;
+
+const STORE_ID = /^[0-9a-f]{32}$/;
+const cleanStoreId = (v: unknown): string | null => (typeof v === 'string' && STORE_ID.test(v) ? v : null);
+export function judgeStore(local: string | null, stored: string | null): StoreState {
+	return stored && (!local || local === stored) ? 'ok' : local ? 'lost' : 'new';
+}
+
+/** Accepts the database as it is now. The database first: an id only in localStorage would read as "lost". */
+export async function adoptStore(): Promise<void> {
+	if (erased || !db || (state !== 'new' && state !== 'lost')) return;
+	try {
+		const id = await tx(db, ['meta'], 'readwrite', async (t) => {
+			const meta = t.objectStore('meta');
+			const previous = cleanStoreId(await req(meta.get('store')));
+			if (previous && state === 'new') return previous; // another tab got there first
+			const next = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+			meta.put(next, 'store');
+			return next;
+		});
+		if (erased) return;
+		localStorage.setItem(KEY_STORE, id);
+		state = 'ok';
+	} catch {
+		// Tried again at the next start.
+	}
+}
+
+/** After a failed load: can the database be opened and read by now? The page then reloads. */
+export async function storeReadable(): Promise<boolean> {
+	try {
+		const d = await openDb();
+		await tx(d, ['messages', 'contacts', 'meta'], 'readonly', (t) => Promise.all(['messages', 'contacts', 'meta'].map((s) => req(t.objectStore(s).count()))));
+		d.close();
+		return true;
+	} catch {
+		return false;
+	}
+}
 
 let db: IDBDatabase | null = null;
 let erased = false;
@@ -639,30 +713,48 @@ function messageRecords(chats: Chats): Map<string, MessageRecord> {
 }
 
 /**
- * Opens the database, moves a v0.5.0 profile over once, and returns everything stored.
- * Migration: only when the `migrated` marker is missing and old localStorage data exists. Data and
- * marker are written in ONE transaction; the old keys are removed only after it committed, so an
- * interrupted run just repeats (puts are idempotent) and never loses data.
+ * Opens the database, moves what is in localStorage over, and returns everything stored. Such data is a v0.5.0 profile, or
+ * what arrived while the database could not be opened. It only adds, never replaces, and is written in ONE transaction; the
+ * old keys are removed only after it committed, so an interrupted run just repeats and never loses data.
  */
 export async function loadData(): Promise<AppData> {
+	if (typeof indexedDB === 'undefined') {
+		state = 'failed';
+		return legacyData();
+	}
+	for (const wait of [200, 800, 0]) {
+		const data = await readData();
+		if (data) return data;
+		if (wait) await new Promise((r) => setTimeout(r, wait));
+	}
+	// No usable IndexedDB (some private modes, or a fault that may pass): keep working from localStorage.
+	state = 'failed';
+	return legacyData();
+}
+
+async function readData(): Promise<AppData | null> {
 	try {
 		db = await openDb();
 		// Ask the browser not to evict our storage; failure is fine.
 		navigator.storage?.persist?.().catch(() => {});
 		const d = db;
-		const done = await tx(d, ['meta'], 'readonly', (t) => req(t.objectStore('meta').get('migrated')));
 		const hasLegacy = [KEY_CONTACTS, KEY_CHATS, KEY_BLOCKED].some((k) => localStorage.getItem(k) !== null);
-		if (!done && hasLegacy) {
-			const old = legacyData();
-			await tx(d, ['messages', 'contacts', 'meta'], 'readwrite', (t) => {
-				for (const r of messageRecords(old.chats).values()) t.objectStore('messages').put(r);
-				old.contacts.forEach((c, i) => t.objectStore('contacts').put({ ...c, i }));
-				t.objectStore('meta').put(old.blocked, 'blocked');
-				t.objectStore('meta').put(Date.now(), 'migrated');
-			});
-		}
 		if (hasLegacy) {
-			// Committed (or already migrated earlier): the old copies are no longer needed.
+			const old = legacyData();
+			await tx(d, ['messages', 'contacts', 'meta'], 'readwrite', async (t) => {
+				const [messages, contacts, meta] = ['messages', 'contacts', 'meta'].map((s) => t.objectStore(s));
+				const have = (await req(messages.getAllKeys())) as [string, string][];
+				const known = new Set(have.map((k) => JSON.stringify(k)));
+				const count = new Map<string, number>();
+				for (const [chat] of have) count.set(chat, (count.get(chat) ?? 0) + 1);
+				const people = new Set((await req(contacts.getAllKeys())) as string[]);
+				const blocked = cleanBlocked(await req(meta.get('blocked')));
+				for (const [k, r] of messageRecords(old.chats)) if (!known.has(k)) messages.put({ ...r, i: r.i + (count.get(r.chat) ?? 0) });
+				old.contacts.forEach((c, i) => people.has(c.address) || contacts.put({ ...c, i: people.size + i }));
+				meta.put([...new Set([...blocked, ...old.blocked])].slice(0, MAX_BLOCKED), 'blocked');
+				meta.put(Date.now(), 'migrated');
+			});
+			// Committed: the old copies are no longer needed.
 			for (const k of [KEY_CONTACTS, KEY_CHATS, KEY_BLOCKED]) localStorage.removeItem(k);
 		}
 		return await tx(d, ['messages', 'contacts', 'meta'], 'readonly', async (t) => {
@@ -674,6 +766,10 @@ export async function loadData(): Promise<AppData> {
 			const pins = cleanPinState(await req(t.objectStore('meta').get('pins')));
 			const tombs = cleanTombs(await req(t.objectStore('meta').get('tombs')));
 			const hx = cleanHistoryJob(await req(t.objectStore('meta').get('hx')));
+			const local = cleanStoreId(localStorage.getItem(KEY_STORE));
+			const stored = cleanStoreId(await req(t.objectStore('meta').get('store')));
+			state = judgeStore(local, stored);
+			if (stored && !local) localStorage.setItem(KEY_STORE, stored);
 			const chats: Chats = {};
 			storedMessages = new Map();
 			for (const { chat, i, ...m } of msgs as MessageRecord[]) {
@@ -697,9 +793,8 @@ export async function loadData(): Promise<AppData> {
 			return { contacts, chats, blocked, unread, muted, pins, tombs, hx };
 		});
 	} catch {
-		// No usable IndexedDB (some private modes): keep working from localStorage as before.
 		db = null;
-		return legacyData();
+		return null;
 	}
 }
 
@@ -715,7 +810,11 @@ export function saveContacts(contacts: Contact[]): void {
 			const s = t.objectStore('contacts');
 			for (const [, v] of puts) s.put(JSON.parse(v));
 			for (const k of dels) s.delete(k);
-		}).then(() => ((storedContacts = next), changed()));
+		}).then(() => {
+			if (dels.length) notifyDataRemoved({ contacts: dels.length });
+			storedContacts = next;
+			changed();
+		});
 	});
 }
 
@@ -732,7 +831,11 @@ export function saveChats(chats: Chats): void {
 			const s = t.objectStore('messages');
 			for (const [k] of puts) s.put(records.get(k)!);
 			for (const k of dels) s.delete(JSON.parse(k));
-		}).then(() => ((storedMessages = next), changed('chats')));
+		}).then(() => {
+			if (dels.length) notifyDataRemoved({ messages: dels.filter((k) => inBackup(JSON.parse(storedMessages.get(k)!))).length });
+			storedMessages = next;
+			changed('chats');
+		});
 	});
 }
 

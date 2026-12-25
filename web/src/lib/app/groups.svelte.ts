@@ -6,7 +6,7 @@ import { GroupEngine, type GroupEvent, type GroupTransport, type Notify } from '
 import { IdbGroupStore } from '../group-store';
 import type { Identity, Plain } from '../crypto';
 import type { GroupMessage, GroupRecord, GroupSync } from '../groups';
-import { notifyDataSaved, type Contact } from '../storage';
+import { notifyDataRemoved, notifyDataSaved, type Contact } from '../storage';
 import { inFront } from '../platform/front';
 import { TYPING_EXPIRE_MS } from '../typing';
 
@@ -68,7 +68,7 @@ export class GroupsController {
 	constructor(private h: GroupHost) {
 		this.engine = new GroupEngine({
 			me: h.me,
-			store: new IdbGroupStore(notifyDataSaved),
+			store: new IdbGroupStore(notifyDataSaved, notifyDataRemoved),
 			transport: { send: h.send, sendLive: h.sendLive, ready: h.ready, room: h.room, syncAll: h.syncAll },
 			contactOf: (a) => h.contactOf(a),
 			isBlocked: (a) => h.isBlocked(a),

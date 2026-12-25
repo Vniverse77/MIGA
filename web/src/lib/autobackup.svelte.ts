@@ -4,31 +4,44 @@ import { AutoBackup, chatsSize, type AutoStatus } from './autobackup';
 import type { Snapshot } from './backup-data';
 import type { Identity } from './crypto';
 import { platform } from './platform';
-import { loadAutoBackup, onDataSaved, saveAutoBackup } from './storage';
+import { adoptStore, flushWrites, loadAutoBackup, onDataRemoved, onDataSaved, saveAutoBackup, storeState } from './storage';
+import type { Tomb } from './sync';
 
-export function createAutoBackup(identity: () => Identity | null, snapshot: () => Promise<Snapshot> | Snapshot) {
-	let status = $state<AutoStatus>({ on: false, phase: 'idle', place: '', chats: true, mode: 'silent', due: false });
+export function createAutoBackup(identity: () => Identity | null, snapshot: () => Promise<Snapshot> | Snapshot, tombs: () => Tomb[]) {
+	let status = $state<AutoStatus>({ on: false, phase: 'idle', place: '', chats: true, mode: 'silent', due: false, missing: false });
 	const engine = new AutoBackup({
 		target: platform.backupTarget,
 		identity,
 		snapshot,
 		load: loadAutoBackup,
 		save: saveAutoBackup,
+		store: { state: storeState, adopt: adoptStore },
+		tombs,
+		// A delete reaches memory first and storage a moment later (groups store on their own).
+		settled: async () => {
+			await flushWrites();
+			await new Promise((r) => setTimeout(r, 500));
+		},
 		onStatus: (s) => (status = s)
 	});
 	status = engine.status();
 
 	$effect(() => {
 		const off = onDataSaved((what) => engine.touch(what));
+		const offRemoved = onDataRemoved((n) => engine.removed(n));
 		const visible = (): void => {
 			if (document.visibilityState === 'visible') engine.resumeNow();
 			else engine.flush();
 		};
 		const leaving = (): void => engine.flush();
+		const updated = (e: StorageEvent) => { if (e.key === 'miga.autobackup' || !e.key) status = engine.status(); };
+		addEventListener('storage', updated);
 		document.addEventListener('visibilitychange', visible);
 		addEventListener('pagehide', leaving);
 		return () => {
 			off();
+			offRemoved();
+			removeEventListener('storage', updated);
 			document.removeEventListener('visibilitychange', visible);
 			removeEventListener('pagehide', leaving);
 			engine.stop();
