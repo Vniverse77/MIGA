@@ -33,6 +33,8 @@ export type Contact = {
 	unverified?: boolean;
 	/** Do not send my profile photo to this contact. */
 	hidePhoto?: boolean;
+	/** Local-only timestamp (ms) when this contact was added, used to order empty chats. */
+	added?: number;
 };
 /** Empty name means anonymous. `share` decides whether the name is sent to the people you write to. */
 /** `photo`: also share the profile photo (only when `share` is on too). Default on. */

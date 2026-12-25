@@ -30,6 +30,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { collectGroupMedia, runMediaGc } from '../media-gc';
 	import { isChatMuted } from '../chat-mute';
 	import { formatAttLabel } from '../att-label';
+	import { orderChatRows } from '../chat-order';
 	import PhotoCrop from './PhotoCrop.svelte';
 	import { avatarUrl, groupAvatarUrl } from '../avatar';
 	import { GroupsController } from './groups.svelte';
@@ -161,7 +162,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import LangSelect from '../LangSelect.svelte';
 	import LanguageList from './LanguageList.svelte';
 	import { afterSend, Controls, holdBack, HOLD_MS, PACE_BULK, plan, RELAY_LIMIT, type Hold, type Track } from '../outbox';
-	import { MAX_PINNED_CHATS, MAX_PINS, cleanPinState, emptyPinState, isPinned, orderWithPins, pinKey, prunePins, toggleChatPin, togglePin, unpin, type PinState } from '../pins';
+	import { MAX_PINNED_CHATS, MAX_PINS, cleanPinState, emptyPinState, isPinned, pinKey, prunePins, toggleChatPin, togglePin, unpin, type PinState } from '../pins';
 	import { TYPING_EXPIRE_MS, TYPING_IDLE, typingStep, type TypingMode, type TypingState } from '../typing';
 	import { RelayClient, type Incoming, type RelayEvents, type Status } from '../relay';
 	import {
@@ -1090,16 +1091,9 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			: []
 	);
 	const gTypingNames = $derived(activeGroup && gc ? (gc.typing[activeGroup.state.id] ?? []).map(gName) : []);
-	/** Chat list rows: contacts and groups together. Without any group the old order stays; with groups it is pinned first, then newest activity. */
-	const chatRows = $derived.by(() => {
-		const cs = chatContacts.map((c) => ({ key: c.address, c, g: undefined as GroupRecord | undefined, ts: chats[c.address]?.at(-1)?.ts ?? 0, pin: pins.c.indexOf(c.address) }));
-		const gl = gc?.chats ?? [];
-		if (!gl.length || !gc) return cs;
-		const gs = gl.map((g) => ({ key: g.state.id, c: undefined, g, ts: gc!.last[g.state.id]?.ts ?? g.since, pin: pins.c.indexOf(g.state.id) }));
-		const all = [...cs, ...gs];
-		return [...all.filter((r) => r.pin >= 0).sort((a, b) => a.pin - b.pin), ...all.filter((r) => r.pin < 0).sort((a, b) => b.ts - a.ts)];
-	});
-	const chatContacts = $derived(orderWithPins(contacts.filter((c) => !c.request), pins.c));
+	/** Chat list rows: always pinned first, then newest activity (or added time; unknown time below in original order). */
+	const chatRows = $derived(orderChatRows(contacts, chats, gc?.chats ?? [], gc?.last ?? {}, pins.c));
+	const chatContacts = $derived(chatRows.flatMap((r) => (r.c ? [r.c] : [])));
 	const activeContact = $derived(chatContacts.find((c) => c.address === active) ?? null);
 	/** Safety number with the open contact; the same digits show on the contact's device. */
 	const activeSafety = $derived(
@@ -3002,6 +2996,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			contacts.push({
 				address,
 				name: clean || t('name_unknown') + ' ' + address.slice(0, 6),
+				added: Date.now(),
 				...(request ? { request: true, ...(request.unverified ? { unverified: true } : {}) } : {})
 			});
 		} else if (!known.custom && clean) {
@@ -3663,11 +3658,12 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	}
 
 	function insertContact(address: string, name: string, custom: boolean): void {
-		const contact: Contact = { address, name, custom };
-		reviveContact(address, Date.now());
+		const now = Date.now();
+		const contact: Contact = { address, name, custom, added: now };
+		reviveContact(address, now);
 		contacts.push(contact);
 		persist();
-		syncAll({ k: 'state', contacts: [contact] });
+		syncAll({ k: 'state', contacts: [{ address, name, custom }] });
 	}
 
 	/**
@@ -4541,6 +4537,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (!contact?.request) return;
 		delete contact.request;
 		delete contact.unverified;
+		if (!contact.added) contact.added = Date.now();
 		const list = chats[address] ?? [];
 		const unseen = list.filter((m) => !m.mine && !m.seen).length;
 		if (unseen) {
@@ -4551,7 +4548,8 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		flushAcks();
 		persist();
 		syncAll({ k: 'accept', peer: address });
-		syncAll({ k: 'state', contacts: [$state.snapshot(contact)] });
+		const { added: _added, ...wireContact } = $state.snapshot(contact);
+		syncAll({ k: 'state', contacts: [wireContact] });
 		if (open) openChat(address);
 	}
 
