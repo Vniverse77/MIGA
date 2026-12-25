@@ -226,7 +226,9 @@ class MainActivity : TauriActivity() {
 
   private fun setPendingFind(gen: Long, outcome: String) {
     synchronized(findStateLock) {
-      if (gen <= 0L || gen != prefs().getLong("find_gen", 0L)) return
+      val cur = prefs().getLong("find_gen", 0L)
+      val acked = prefs().getLong("acked_find_gen", 0L)
+      if (gen <= 0L || gen != cur || gen <= acked) return
       prefs().edit().putString("pending_find_outcome", "$gen:$outcome").apply()
     }
   }
@@ -464,10 +466,8 @@ class MainActivity : TauriActivity() {
     // Persist the grant BEFORE listing or answering the page so app lock or an activity rebuild carries on via find(false).
     synchronized(findStateLock) {
       prefs().edit().putString("backup_tree_uri", treeUri.toString()).apply()
-      if (gen > 0L && gen == prefs().getLong("find_gen", 0L)) {
-        prefs().edit().putString("pending_find_outcome", "$gen:listing").apply()
-      }
     }
+    setPendingFind(gen, "listing")
     Thread { listTreeBackups(treeUri, reqId, releaseIfEmpty = !hadGrant, fromAsk = true, gen = gen) }.start()
   }
 
@@ -1504,19 +1504,20 @@ class MainActivity : TauriActivity() {
     }
 
     // Called by a live RestoreDialog after it has handled a result (with `gen`) or closed (`gen == 0`).
-    // Never clears a newer generation's pending state.
+    // Retires the acknowledged/dismissed generation in prefs so a late worker can never republish it.
     @JavascriptInterface
     fun clearPendingRestore(gen: Long) {
       synchronized(findStateLock) {
         val cur = prefs().getLong("find_gen", 0L)
+        val prevAck = prefs().getLong("acked_find_gen", 0L)
         if (gen == 0L) {
           if (pendingFindReqId == null) {
-            prefs().edit().remove("restore_pending").remove("pending_find_outcome").apply()
+            prefs().edit().putLong("acked_find_gen", maxOf(prevAck, cur)).remove("restore_pending").remove("pending_find_outcome").apply()
           }
           return
         }
         if (gen == cur && pendingFindReqId == null) {
-          prefs().edit().remove("restore_pending").remove("pending_find_outcome").apply()
+          prefs().edit().putLong("acked_find_gen", maxOf(prevAck, gen)).remove("restore_pending").remove("pending_find_outcome").apply()
         }
       }
     }
