@@ -201,7 +201,6 @@ class MainActivity : TauriActivity() {
   private val maxFoundBackups = 50
   private val scanBatchSize = 250
   private val backupHeadBytes = 67
-  private val findStateLock = Any()
   @Volatile private var pendingFindReqId: String? = null
   @Volatile private var pendingFindGen: Long = 0L
 
@@ -1748,5 +1747,7 @@ class MainActivity : TauriActivity() {
     const val MAX_LINK = 2048
     const val PAGE_AWAKE_MS = 55_000L // Chromium freezes a hidden page after 60 s
     const val PAGE_WAKE_MS = 8_000L // long enough to connect and store; the watcher waits 6 s
+    // Shared across activity recreations so a worker from an old activity cannot race acknowledgment in a new one.
+    val findStateLock = Any()
   }
 }
