@@ -5,6 +5,7 @@
 	import { platform } from '../platform';
 	import { inFront, pageShown } from '../platform/front';
 	import { createAway } from '../away';
+	import { createReadSync } from '../read-sync';
 	import { clipboardAvailable, copyText, imagesFrom, nativeImage } from '../clipboard';
 	import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './ConfirmDialog.svelte';
 	import LockScreen from './LockScreen.svelte';
@@ -1712,9 +1713,15 @@
 			visible = pageShown();
 			lookAgain();
 			if (visible) void refreshPermission();
-			if (document.visibilityState === 'hidden') flushDraftsNow();
+			if (document.visibilityState === 'hidden') {
+				flushDraftsNow();
+				flushReads();
+			}
 		};
-		const onPause = () => flushDraftsNow();
+		const onPause = () => {
+			flushDraftsNow();
+			flushReads();
+		};
 		const onWindowFocus = () => {
 			if (pageShown()) { void refreshPermission(); lookAgain(); checkSeen(); }
 		};
@@ -1748,6 +1755,7 @@
 		const onHide = () => {
 			flushDraftsNow();
 			flushAcks();
+			flushReads();
 		};
 		window.addEventListener('pagehide', onHide);
 		return () => {
@@ -2999,6 +3007,17 @@
 		}
 	}
 
+	const readSync = createReadSync((peer, group, upTo) => {
+		if (!deviceRelay?.isReady && devices.length) return false;
+		syncAll(group ? { k: 'gread', gid: peer, upTo } : { k: 'read', peer, upTo });
+		return true;
+	});
+	onDestroy(readSync.stop);
+	/** The page is left: what was read goes out now, not a second from now. */
+	function flushReads(): void {
+		readSync.flush();
+		pumpOutbox();
+	}
 	const seenQueue = new Map<string, Set<string>>();
 	function flushSeen() {
 		if (!pageLive || !isPageWriter() || !pageShown() || !inFront() || !identity) return;
@@ -3024,10 +3043,10 @@
 		if (!upTo) return;
 		if (activeGroup) {
 			gc?.advance(peer, upTo, messages.map((m) => m.id));
-			syncAll({ k: 'gread', gid: peer, upTo });
+			readSync.note(peer, true, upTo);
 		} else {
 			setRemaining(peer, belowCount - messages.length);
-			syncAll({ k: 'read', peer, upTo });
+			readSync.note(peer, false, upTo);
 			if (receipts && !blocked.includes(peer)) {
 				const ids = seenQueue.get(peer) ?? new Set<string>();
 				for (const m of messages) ids.add(m.id);
