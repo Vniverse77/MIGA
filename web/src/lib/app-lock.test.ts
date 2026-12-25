@@ -456,6 +456,17 @@ Deno.test('damaged LOCK_WAIT uses the same fails-tied expiry', () => {
 	assertEquals(tab.remain(), 0);
 });
 
+Deno.test('lock marker stays on the device and is not sent as a cookie', async () => {
+	const runtime = await Deno.readTextFile(new URL('./app/lock.svelte.ts', import.meta.url));
+	const storage = await Deno.readTextFile(new URL('./storage.ts', import.meta.url));
+	assertEquals(runtime.includes('document.cookie'), false);
+	assertEquals(runtime.includes('miga_lock_on'), false);
+	assertEquals(storage.includes('miga_lock_on'), false);
+	assert(runtime.includes('miga-lock'));
+	assert(runtime.includes('markReady'));
+	assert(runtime.includes('refreshMark'));
+});
+
 Deno.test('Android recents hide lock content before gesture overview, including focus loss', async () => {
 	const main = await Deno.readTextFile(new URL('../../../desktop/android-patch/MainActivity.kt', import.meta.url));
 	assert(main.includes('setRecentsScreenshotEnabled'));
