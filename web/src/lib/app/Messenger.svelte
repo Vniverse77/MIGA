@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { PAGE, opening, grownCount, lineKey, readIndex, lowestVisible, afterDelete, reachedTime, cleanReadTime } from '../unread';
+	import { PAGE, opening, drawn, hiddenAfter, grownCount, lineKey, readIndex, lowestVisible, afterDelete, reachedTime, cleanReadTime } from '../unread';
 	import { holdOpening } from '../read-viewport';
 	import { loadEnterSends, saveEnterSends, sendsOnEnter } from '../enter-key';
 	import { platform } from '../platform';
@@ -2906,6 +2906,8 @@
 	let farFromBottom = $state(false);
 	// Draw one page, or enough to include the opening line and its context.
 	let shownCount = $state(PAGE);
+	/** Newest rows not drawn yet: a long backlog is appended while it is read. */
+	let later = $state(0);
 	let shownFor = '';
 	let shownLen = 0;
 	const fullList = $derived<(Message | GroupMessage)[]>(activeGroup ? gTimeline : activeMessages);
@@ -2914,6 +2916,7 @@
 		cancelOpenPin();
 		const start = opening(fullList, openKey ? belowCount : 0);
 		shownCount = start.count;
+		later = start.later;
 		lineIds = start.ids;
 		shownLen = fullList.length;
 	}
@@ -2924,20 +2927,23 @@
 			if (key !== shownFor) {
 				shownFor = key;
 				drawFromLine();
-			} else if ((farFromBottom || lineIds.length) && len > shownLen) {
+			} else if (later || ((farFromBottom || lineIds.length) && len > shownLen)) {
+				if (later) later = hiddenAfter(fullList, shownLast, later);
 				shownCount = grownCount(fullList, shownFirst, shownCount);
 			}
 			shownLen = len;
 		});
 	});
 
-	const shownMessages = $derived(activeMessages.slice(albumStart(activeMessages, Math.max(0, activeMessages.length - shownCount))));
-	const shownTimeline = $derived(gTimeline.slice(albumStart(gTimeline, Math.max(0, gTimeline.length - shownCount))));
-	// The first message on screen, as it was before the list changes again.
+	const shownMessages = $derived(drawn(activeMessages, shownCount, later));
+	const shownTimeline = $derived(drawn(gTimeline, shownCount, later));
+	// The first and last drawn message, as they were before the list changes again.
 	let shownFirst = '';
+	let shownLast = '';
 	$effect(() => {
-		const first = (activeGroup ? shownTimeline : shownMessages)[0];
-		shownFirst = first ? itemKey(first) : '';
+		const rows = activeGroup ? shownTimeline : shownMessages;
+		shownFirst = rows.length ? itemKey(rows[0]) : '';
+		shownLast = rows.length ? itemKey(rows[rows.length - 1]) : '';
 	});
 	// Albums take one row; `*Albums` holds their photos by the key of that row.
 	const chatView = $derived(albumRows(shownMessages));
@@ -2967,7 +2973,11 @@
 	async function bubbleOf(key: string): Promise<HTMLElement | undefined> {
 		const list = fullList;
 		const at = list.findIndex((m) => (m.mine ? 'm' : 't') + m.id === key);
-		if (at >= 0 && at < list.length - shownCount) {
+		if (at >= list.length - later && at >= 0) {
+			quietAppear(600);
+			later = Math.max(0, list.length - at - PAGE);
+			await tick();
+		} else if (at >= 0 && at < list.length - shownCount) {
 			quietAppear(600);
 			shownCount = list.length - at + 20;
 			await tick();
@@ -2977,17 +2987,27 @@
 
 	function updateReading() {
 		if (!openKey || !scroller || !positioned || suppressAutoScroll) return;
-		farFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 2;
+		farFromBottom = later > 0 || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 2;
 		checkSeen();
 	}
 
 	function onMessagesScroll(): void {
 		updateReading();
+		const el = scroller;
+		if (later && el && el.scrollHeight - el.scrollTop - el.clientHeight < 1000 && !suppressAutoScroll) later = Math.max(0, later - PAGE);
 		if (openKey && positioned && scroller && scroller.scrollTop < 70 && !suppressAutoScroll) void showOlder();
 	}
 	function jumpToLatest(): void {
 		if (!openKey || !scroller) return;
 		cancelOpenPin();
+		if (later) {
+			// The rows in between are not drawn: start again from the end.
+			shownCount = PAGE;
+			later = 0;
+			lineIds = [];
+			void tick().then(jumpToLatest);
+			return;
+		}
 		scroller.scrollTop = scroller.scrollHeight;
 		updateReading();
 	}
@@ -7232,13 +7252,13 @@
 						</div>
 					{/each}
 					{@render albumUploads()}
-					{#if liveIn && liveIn.peer === active}
+					{#if !later && liveIn && liveIn.peer === active}
 						<div class="live-line" data-live aria-live="off">
 							<span class="live-tag"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>{t('live_tag')}</span>
 							<span class="live-text">{liveIn.text}</span>
 						</div>
 					{/if}
-					{#if active && typingIn[active] && !(liveIn && liveIn.peer === active)}
+					{#if !later && active && typingIn[active] && !(liveIn && liveIn.peer === active)}
 						<div class="typing-row" data-typing-row role="status"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="sr">{t('typing_now')}</span></div>
 					{/if}
 					{@render jumpButton()}

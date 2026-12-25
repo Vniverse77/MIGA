@@ -383,7 +383,8 @@ its conversation, same rule); `ts` = when it was deleted. They are kept in Index
 
 The unread count selects the last N incoming messages. System lines, outgoing messages and
 missing `seen` flags in older history do not affect the count. The opening line starts at the first
-unread row (including a whole album), at most 2000 incoming messages back. The normal page of 50
+unread row (including a whole album), however many are unread. A long backlog is not drawn at once: 200
+rows are drawn from the line and newer ones are appended as the reader gets near the end. The normal page of 50
 grows to include it. When the unread part fits, the chat opens at the bottom. Otherwise the line
 sits just below the previous message. It stays until a local send or reopening. Explicit jumps
 take precedence. Removing an unread item also removes it from the count.

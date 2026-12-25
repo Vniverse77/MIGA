@@ -13,14 +13,29 @@ export function unreadTail<T extends Item>(list: readonly T[], n: number): T[] {
 	return result.reverse();
 }
 
-/** The line is at the first unread message, so that nothing above it counts as read at the first look. The limit
- * only keeps an enormous backlog from being drawn in one go. */
-const OPEN_MAX = 2000;
+/** How many rows are drawn from the unread line at opening. */
+export const OPEN_ROWS = 200;
 
+/** The line is at the first unread message, however many there are: nothing above it is skipped or counts as read at
+ * the first look. A long backlog is not drawn in one go: the `later` newest rows are appended while reading. */
 export function opening(list: Item[], n: number) {
-	const tail = unreadTail(list, Math.min(OPEN_MAX, n));
+	const tail = unreadTail(list, n);
 	const start = tail.length ? albumStart(list, list.lastIndexOf(tail[0])) : list.length;
-	return { ids: tail.map(itemKey), count: Math.max(PAGE, list.length - start + 2) };
+	const later = Math.max(0, list.length - start - OPEN_ROWS);
+	return { ids: tail.map(itemKey), count: Math.max(PAGE, list.length - start + 2), later };
+}
+
+/** The drawn rows: `count` from the end, without the newest `later` ones. Albums are not cut. */
+export function drawn<T extends Item>(list: T[], count: number, later: number): T[] {
+	const from = albumStart(list, Math.max(0, list.length - count));
+	return list.slice(from, later ? albumStart(list, Math.max(from, list.length - later)) : list.length);
+}
+
+/** The list changed: how many rows now follow the last drawn one. */
+export function hiddenAfter(list: readonly Item[], last: string, later: number): number {
+	const at = last ? list.findLastIndex((m) => itemKey(m) === last) : -1;
+	// The row is gone (deleted): keep the number, but never hide everything.
+	return at < 0 ? Math.min(later, Math.max(0, list.length - PAGE)) : list.length - 1 - at;
 }
 
 /** The list grew: how many to draw so that the first drawn message stays drawn. What was copied in above it

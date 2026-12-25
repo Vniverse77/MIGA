@@ -2,20 +2,24 @@ import { assertEquals } from 'jsr:@std/assert@1';
 import { albumRows, itemKey } from './album.ts';
 import type { GroupMessage } from './groups.ts';
 import { GroupReads, cleanGroupUnread } from './group-read.ts';
-import { afterDelete, cleanReadTime, grownCount, lineKey, opening, reachedTime, readIndex, unreadTail } from './unread.ts';
+import { afterDelete, cleanReadTime, drawn, grownCount, hiddenAfter, lineKey, opening, OPEN_ROWS, reachedTime, readIndex, unreadTail } from './unread.ts';
 
 const gid = 'a'.repeat(32);
 const messages = (n: number): GroupMessage[] => Array.from({ length: n }, (_, i) => ({
 	gid, id: i.toString(16).padStart(32, '0'), text: 'hello', mine: false, from: 'b'.repeat(64), ts: i + 1
 }));
 
-for (const n of [0, 1, 60, 500, 600, 2000, 2100]) {
+for (const n of [0, 1, 60, 200, 500, 2100]) {
 	Deno.test('opening with ' + n + ' unread and no seen flags', () => {
 		const list = messages(2115);
 		const start = opening(list, n);
-		assertEquals(start.ids.length, Math.min(2000, n));
-		assertEquals(start.ids[0], n ? itemKey(list[2115 - Math.min(2000, n)]) : undefined);
-		assertEquals(start.count, Math.max(50, Math.min(2000, n) + 2));
+		assertEquals(start.ids.length, n);
+		assertEquals(start.ids[0], n ? itemKey(list[2115 - n]) : undefined);
+		assertEquals(start.count, Math.max(50, n + 2));
+		assertEquals(start.later, Math.max(0, n - OPEN_ROWS));
+		const view = drawn(list, start.count, start.later);
+		assertEquals(view.length, n > OPEN_ROWS ? OPEN_ROWS + 2 : Math.max(50, n + 2));
+		if (n) assertEquals(view.includes(list[2115 - n]), true);
 	});
 }
 
@@ -123,4 +127,16 @@ Deno.test('the drawn window grows by what lands after its first message, not by 
 	assertEquals(grownCount([...list.slice(0, 360), ...history, ...list.slice(360)], first, 50), 1050);
 	assertEquals(grownCount(list.slice(0, 340), first, 50), 50);
 	assertEquals(grownCount(list, '', 50), 50);
+});
+
+Deno.test('undrawn newer rows: counted from the last drawn one, an album at the edge is not cut', () => {
+	const list = messages(400);
+	const last = itemKey(list[199]);
+	assertEquals(hiddenAfter([...list, ...messages(1).map((m) => ({ ...m, mine: true }))], last, 200), 201);
+	assertEquals(hiddenAfter(list.slice(0, 300), last, 200), 100);
+	assertEquals(hiddenAfter(list, itemKey(list[399]), 200), 0);
+	assertEquals(hiddenAfter(list.slice(0, 100), last, 200), 50, 'the drawn row is gone: never hide everything');
+	for (let i = 198; i < 202; i++) list[i].att = { album: { id: gid, i: i - 198 } } as GroupMessage['att'];
+	assertEquals(drawn(list, 400, 200).length, 198);
+	assertEquals(drawn(list, 400, 0).length, 400);
 });
