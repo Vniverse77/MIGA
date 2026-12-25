@@ -108,3 +108,46 @@ Deno.test('MainActivity.kt provides chunked temp-file save and always deletes te
 	assertEquals(kt.includes('fun saveAbort('), true, 'MainActivity.kt must expose saveAbort');
 	assertEquals(kt.includes('miga-save-'), true, 'MainActivity.kt must stage chunks in app cache temp file');
 });
+
+Deno.test('Item 1: stale miga-save-*.tmp files are swept in onCreate off main thread and on account erase', async () => {
+	const kt = await Deno.readTextFile(new URL('../../../desktop/android-patch/MainActivity.kt', import.meta.url));
+	const onCreateMatch = kt.match(/override fun onCreate\([\s\S]*?\n  \}/);
+	assertEquals(Boolean(onCreateMatch), true, 'MainActivity.kt must define onCreate');
+	assertEquals(
+		onCreateMatch![0].includes('sweepSaveCache('),
+		true,
+		'onCreate must sweep stale miga-save-*.tmp files off the main thread'
+	);
+	assertEquals(kt.includes('fun clearSaveCache('), true, 'MainActivity.kt must expose clearSaveCache on Chrome');
+	assertEquals(
+		kt.includes('sweepSaveCache(keepActive: Boolean'),
+		true,
+		'sweepSaveCache must support preserving active saves during startup'
+	);
+	assertEquals(
+		kt.includes('writingSaveFiles'),
+		true,
+		'MainActivity.kt must protect active writing save files from startup sweep'
+	);
+
+	const types = await Deno.readTextFile(new URL('./platform/types.ts', import.meta.url));
+	const mobile = await Deno.readTextFile(new URL('./platform/mobile.ts', import.meta.url));
+	const app = await Deno.readTextFile(new URL('./app/Messenger.svelte', import.meta.url));
+	assertEquals(types.includes('clearSaveCache?(): void;'), true, 'Platform must expose optional clearSaveCache');
+	assertEquals(mobile.includes('clearSaveCache'), true, 'mobile platform must wire clearSaveCache to MigaNative');
+
+	const byeBlock = app.match(/case 'bye': \{[\s\S]*?return true;\n\t\t\t\t\}/);
+	assertEquals(Boolean(byeBlock), true, 'Messenger.svelte must have bye handler');
+	assertEquals(
+		byeBlock![0].includes('platform.clearSaveCache?.()'),
+		true,
+		'bye erase path must clear native save cache'
+	);
+	const eraseBlock = app.match(/async function eraseThisDevice\(\): Promise<void> \{[\s\S]*?\n\t\}/);
+	assertEquals(Boolean(eraseBlock), true, 'Messenger.svelte must have eraseThisDevice');
+	assertEquals(
+		eraseBlock![0].includes('platform.clearSaveCache?.()'),
+		true,
+		'local eraseThisDevice path must clear native save cache'
+	);
+});

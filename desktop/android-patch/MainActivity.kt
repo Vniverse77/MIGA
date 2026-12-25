@@ -72,6 +72,7 @@ class MainActivity : TauriActivity() {
   private var stagingSaveStream: java.io.FileOutputStream? = null
   private var stagingSaveId: String? = null
   private var stagingSaveBytes: Long = 0L
+  private val writingSaveFiles = mutableSetOf<java.io.File>()
   private val maxSaveBytes: Long = 100L * 1024L * 1024L
 
   private fun dropSaveStaging() {
@@ -86,16 +87,43 @@ class MainActivity : TauriActivity() {
   }
 
   private fun dropPendingSaveFile() {
-    val file = pendingSaveFile
-    pendingSaveFile = null
+    val file = synchronized(saveStagingLock) {
+      val f = pendingSaveFile
+      pendingSaveFile = null
+      f
+    }
     try { file?.delete() } catch (_: Exception) {}
+  }
+
+  private fun deleteStaleSaveFiles(keepActive: Boolean) {
+    try {
+      cacheDir.listFiles()?.forEach { f ->
+        if (!f.isFile || !f.name.startsWith("miga-save-") || !f.name.endsWith(".tmp")) return@forEach
+        val active = if (keepActive) {
+          synchronized(saveStagingLock) {
+            f == stagingSaveFile || f == pendingSaveFile || f in writingSaveFiles
+          }
+        } else false
+        if (!active) {
+          try { f.delete() } catch (_: Exception) {}
+        }
+      }
+    } catch (_: Exception) {}
+  }
+
+  private fun sweepSaveCache(keepActive: Boolean = true) {
+    Thread { deleteStaleSaveFiles(keepActive) }.start()
   }
 
   private fun finishDocumentSave(uri: Uri?, ok: Boolean) {
     val bytes = pendingSave
     pendingSave = null
-    val file = pendingSaveFile
-    pendingSaveFile = null
+    val file = synchronized(saveStagingLock) {
+      val f = pendingSaveFile
+      pendingSaveFile = null
+      if (f != null && ok && uri != null) writingSaveFiles.add(f)
+      f
+    }
     if (!ok || uri == null || (bytes == null && file == null)) {
       try { file?.delete() } catch (_: Exception) {}
       web?.evaluateJavascript("window.__migaSaved && window.__migaSaved('cancelled')", null)
@@ -125,6 +153,7 @@ class MainActivity : TauriActivity() {
         "error"
       } finally {
         try { file?.delete() } catch (_: Exception) {}
+        if (file != null) synchronized(saveStagingLock) { writingSaveFiles.remove(file) }
       }
       runOnUiThread {
         web?.evaluateJavascript("window.__migaSaved && window.__migaSaved('$answer')", null)
@@ -283,6 +312,7 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     MigaService.ensureChannels(this)
+    sweepSaveCache(keepActive = true)
     ContextCompat.registerReceiver(
       this, wakePage, android.content.IntentFilter(MigaWatchService.ACTION_WAKE_PAGE), ContextCompat.RECEIVER_NOT_EXPORTED
     )
@@ -791,7 +821,15 @@ class MainActivity : TauriActivity() {
     }
 
     @JavascriptInterface
+    fun clearSaveCache() {
+      dropSaveStaging()
+      dropPendingSaveFile()
+      deleteStaleSaveFiles(keepActive = false)
+    }
+
+    @JavascriptInterface
     fun saveCommit(id: String, name: String, mime: String) {
+      var prevPending: java.io.File? = null
       val staged: java.io.File? = synchronized(saveStagingLock) {
         if (id.isEmpty() || id != stagingSaveId) return@synchronized null
         try {
@@ -806,17 +844,19 @@ class MainActivity : TauriActivity() {
         stagingSaveFile = null
         stagingSaveId = null
         stagingSaveBytes = 0L
+        prevPending = pendingSaveFile
+        pendingSaveFile = f
         f
       }
+      try { prevPending?.delete() } catch (_: Exception) {}
       runOnUiThread {
         if (staged == null || !staged.exists()) {
+          dropPendingSaveFile()
           web?.evaluateJavascript("window.__migaSaved && window.__migaSaved('error')", null)
           return@runOnUiThread
         }
         try {
           pendingSave = null
-          dropPendingSaveFile()
-          pendingSaveFile = staged
           val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = mime

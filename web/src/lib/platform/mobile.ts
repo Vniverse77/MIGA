@@ -37,6 +37,7 @@ type Native = {
 	saveChunk?(id: string, base64: string): boolean;
 	saveCommit?(id: string, name: string, mime: string): void;
 	saveAbort?(id: string): void;
+	clearSaveCache?(): void;
 	notifyPermission?(): string;
 	requestNotifyPermission?(): void;
 	notify?(tag: string, title: string, body: string): void;
@@ -415,6 +416,7 @@ export const platform: Platform = {
 	},
 	clipboard: { writeText: (text) => writeText(text), readText: async () => (await readText().catch(() => '')) || '' },
 	saveFile,
+	clearSaveCache: () => native()?.clearSaveCache?.(),
 	backupTarget: hasNativeBackup() ? nativeBackupTarget : browserBackupTarget,
 	// The native shell does the tick when it can (MainActivity.kt), the Vibration API is the fallback.
 	haptic: () => {

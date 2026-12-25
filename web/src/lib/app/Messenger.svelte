@@ -2143,9 +2143,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					erasing = true;
 					relay?.setWatchToken(null);
 					platform.watch?.clear();
+					platform.clearSaveCache?.();
 					try {
 						localStorage.removeItem('miga.watchToken');
 						localStorage.removeItem(SESSION_KEY);
+						localStorage.removeItem(DRAFTS_KEY);
 					} catch {}
 					// Another device removed this one: leave no trace here. The short delay lets the
 					// acknowledgement reach the relay, so the notice is not kept there.
@@ -2341,6 +2343,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		await auto.engine.disable().catch(() => {}); // lets go of the remembered file location
 		relay?.setWatchToken(null);
 		platform.watch?.clear();
+		platform.clearSaveCache?.();
 		try {
 			localStorage.removeItem('miga.watchToken');
 			localStorage.removeItem(SESSION_KEY);

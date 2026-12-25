@@ -235,6 +235,8 @@ export interface Platform {
 	 * Nothing is uploaded anywhere.
 	 */
 	saveFile(name: string, data: Uint8Array, mime: string): Promise<'saved' | 'cancelled'>;
+	/** Android only: removes temporary files staged in app cache for saving media. */
+	clearSaveCache?(): void;
 	/** Android only: in-app screens take part in the system history, so the Back gesture steps back inside the app. */
 	readonly appHistory?: boolean;
 }
