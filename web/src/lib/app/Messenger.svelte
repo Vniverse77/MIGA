@@ -227,7 +227,9 @@
 		type Unread,
 		storeReadable,
 		storeState,
+		setPageWriter
 	} from '../storage';
+	import { createPageLock, type PageLockHandle } from '../page-lock';
 	import { powDay, solvePow, type Pow } from '../pow';
 	import { classify, needsPow, powKey } from '../requests';
 
@@ -582,6 +584,9 @@
 		view = view === 'settings' ? 'chat' : 'settings';
 	}
 	let ready = $state(false);
+	let pageIdle = $state(false);
+	let pageGate = $state(true);
+	let pageLock: PageLockHandle | null = null;
 	let drafts = $state<DraftMap>({});
 	let draft = $state('');
 	/** Text being edited for an existing message; kept separate from `draft` so editing never overwrites or creates a draft. */
@@ -612,7 +617,7 @@
 		drafts = setDraft(drafts, active, draft, replyTo ? $state.snapshot(replyTo) : null, now);
 	}
 	function canPersistDrafts(): boolean {
-		return ready && !erasing && !replacingAccount && !!identity && hasStoredIdentity(bytesToHex(identity.secret));
+		return ready && !pageIdle && !pageGate && !erasing && !replacingAccount && !!identity && hasStoredIdentity(bytesToHex(identity.secret));
 	}
 	function persistDraftFor(peer: string): void {
 		if (!peer || !canPersistDrafts()) return;
@@ -1603,30 +1608,58 @@
 
 	onMount(() => {
 		let closed = false;
-		// Contacts and chats come from IndexedDB; the UI stays hidden (ready = false) until they are in.
-		void loadData().then((data) => {
+		setPageWriter(false);
+		const bootFromDisk = () => {
+			// Contacts and chats come from IndexedDB; the UI stays hidden (ready = false) until they are in.
+			void loadData().then((data) => {
+				if (closed || pageIdle) return;
+				contacts = data.contacts;
+				chats = data.chats;
+				blocked = data.blocked;
+				receipts = loadReceipts();
+				linkPreviews = loadLinkPreviews();
+				typingMode = loadTypingMode();
+				pins = data.pins;
+				filtered = loadFiltered();
+				strict = loadStrict();
+				unread = data.unread;
+				muted = data.muted;
+				tombs = data.tombs;
+				hx = data.hx;
+				drafts = migrateSessionDraft(loadDrafts());
+				restoreSession();
+				notifyMode = loadNotifyMode();
+				bannerDismissed = loadNotifyBannerDismissed();
+				void refreshPermission();
+				begin();
+				if (storeState() === 'failed') reopenTimer = setInterval(reopen, REOPEN_MS);
+			});
+		};
+		const haltPage = () => {
+			flushDraftsNow();
+			setPageWriter(false);
+			auto.engine.stop();
+			relay?.close();
+			relay = null;
+			deviceRelay?.close();
+			deviceRelay = null;
+			gc = null;
+			clearInterval(outboxTimer);
+			clearInterval(retryTimer);
+			clearInterval(reopenTimer);
+			clearInterval(hxTimer);
+			clearTimeout(ackTimer);
+			ready = false;
+			pageIdle = true;
+			pageGate = false;
+		};
+		const activatePage = () => {
 			if (closed) return;
-			contacts = data.contacts;
-			chats = data.chats;
-			blocked = data.blocked;
-			receipts = loadReceipts();
-			linkPreviews = loadLinkPreviews();
-			typingMode = loadTypingMode();
-			pins = data.pins;
-			filtered = loadFiltered();
-			strict = loadStrict();
-			unread = data.unread;
-			muted = data.muted;
-			tombs = data.tombs;
-			hx = data.hx;
-			drafts = migrateSessionDraft(loadDrafts());
-			restoreSession();
-			notifyMode = loadNotifyMode();
-			bannerDismissed = loadNotifyBannerDismissed();
-			void refreshPermission();
-			begin();
-			if (storeState() === 'failed') reopenTimer = setInterval(reopen, REOPEN_MS);
-		});
+			setPageWriter(true);
+			pageIdle = false;
+			pageGate = false;
+			bootFromDisk();
+		};
 		baseTitle = document.title || 'MIGA';
 		const stopLock = appLock.start();
 		const onVisible = () => {
@@ -1639,6 +1672,12 @@
 			if (pageShown()) void refreshPermission();
 		};
 		onVisible();
+		pageLock = createPageLock({
+			autoTake: platform.target === 'mobile',
+			onActive: activatePage,
+			onIdle: haltPage
+		});
+		void pageLock.start();
 		document.addEventListener('visibilitychange', onVisible);
 		window.addEventListener('miga-pause', onPause);
 		window.addEventListener('focus', onWindowFocus);
@@ -1669,6 +1708,8 @@
 			clearTimeout(draftSaveTimer);
 			clearTimeout(ackTimer);
 			closed = true;
+			pageLock?.stop();
+			pageLock = null;
 			relay?.close();
 			deviceRelay?.close();
 			clearInterval(outboxTimer);
@@ -3183,6 +3224,7 @@
 	}
 
 	function persist(immediateMedia?: Iterable<string>): void {
+		if (pageIdle || pageGate) return;
 		saveContacts($state.snapshot(contacts));
 		saveChats($state.snapshot(chats));
 		scheduleMediaGc(immediateMedia);
@@ -6092,8 +6134,13 @@
 <input bind:this={fileInput} class="file-input" type="file" multiple accept="image/*,video/mp4,video/webm" tabindex="-1" aria-hidden="true" onchange={(e) => { previewFiles([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ''; }} />
 {#if appLock.held && appLock.ready}
 	<LockScreen lock={appLock} onerase={() => eraseThisDevice(true)} />
-{:else if !appLock.ready}
+{:else if !appLock.ready || pageGate}
 	<div class="lock-boot" hidden></div>
+{:else if pageIdle}
+	<div class="page-idle" data-page-idle>
+		<p>{t('page_other_tab')}</p>
+		<button type="button" class="primary" data-page-use onclick={() => void pageLock?.takeOver()}>{t('page_use_here')}</button>
+	</div>
 {:else}
 <div class="shell" use:swipeNav={{ rules: navRules, haptic: () => platform.haptic?.(), ondrag: () => (pressEnd(), rowPressEnd()) }} class:desktop={wide} class:sub={view !== 'chat' && !!identity} class:chat-open={active !== null || view !== 'chat'} class:nav-fwd={nav === 'fwd'} class:nav-back={nav === 'back'} class:nav-fade={nav === 'fade'} class:nav-panel={nav === 'panel'}>
 	{#if ready && !identity}
@@ -7567,6 +7614,31 @@
 	}
 	.hint.warn {
 		color: var(--link);
+	}
+	.page-idle {
+		min-height: 100%;
+		display: grid;
+		place-content: center;
+		gap: 1rem;
+		padding: 1.25rem;
+		text-align: center;
+		background: var(--bg);
+		color: var(--text);
+	}
+	.page-idle p {
+		margin: 0;
+		font-size: 1.05rem;
+		color: var(--heading);
+	}
+	.page-idle button {
+		justify-self: center;
+		min-width: 10rem;
+		padding: 0.65rem 1rem;
+		border: 0;
+		border-radius: 0.5rem;
+		background: var(--accent);
+		color: #fff;
+		font: inherit;
 	}
 	.onboard {
 		grid-column: 1 / -1;

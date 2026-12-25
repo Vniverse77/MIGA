@@ -847,7 +847,9 @@ const en = {
 	lock_store: 'The lock setting could not be saved on this device.',
 	lock_file: 'Backup file',
 	lock_pad: 'Number pad',
-	lock_keys: 'Keyboard'
+	lock_keys: 'Keyboard',
+	page_other_tab: 'MIGA is open in another tab',
+	page_use_here: 'Use it here'
 };
 
 export type MessageKey = keyof typeof en;
@@ -1696,7 +1698,9 @@ const tr: Dictionary = {
 	lock_store: 'Kilit ayarı bu cihaza kaydedilemedi.',
 	lock_file: 'Yedek dosyası',
 	lock_pad: 'Sayı tuşları',
-	lock_keys: 'Klavye'
+	lock_keys: 'Klavye',
+	page_other_tab: 'MIGA başka bir sekmede açık',
+	page_use_here: 'Burada kullan'
 };
 
 // Turkmen: first draft, to be reviewed by a native speaker.
@@ -2544,7 +2548,9 @@ const tk: Dictionary = {
 	lock_store: 'Gulp sazlamasy şu enjamda ýatda saklanyp bilinmedi.',
 	lock_file: 'Ätiýaçlyk faýly',
 	lock_pad: 'San düwmeleri',
-	lock_keys: 'Klaviatura'
+	lock_keys: 'Klaviatura',
+	page_other_tab: 'MIGA başga goýmada açyk',
+	page_use_here: 'Şu ýerde ulan'
 };
 
 const dictionaries = { en, tk, tr } satisfies Record<string, Dictionary>;

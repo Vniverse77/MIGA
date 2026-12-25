@@ -210,7 +210,7 @@ Deno.test('Messenger draft guards: restore different account and cross-tab erase
 			'deps',
 			`
 			const { loadDrafts, saveDrafts, saveDraftEntry, setDraft, deleteDraft, DRAFTS_KEY, DRAFT_SAVE_MS, loadIdentity, hasStoredIdentity, bytesToHex, idA, peerA, peerB, ls } = deps;
-			let ready = true, erasing = false, replacingAccount = false;
+			let ready = true, pageIdle = false, pageGate = false, erasing = false, replacingAccount = false;
 			let identity = idA;
 			let draftSaveTimer, draftDirtyPeer = null;
 			let active = peerA, draft = 'secret A', replyTo = null, picked = { peer: peerA }, pickedCaption = 'cap A';
@@ -293,7 +293,7 @@ Deno.test('Messenger draft guards: restore different account and cross-tab erase
 			'deps',
 			`
 			const { loadDrafts, saveDrafts, saveDraftEntry, setDraft, deleteDraft, DRAFTS_KEY, DRAFT_SAVE_MS, loadIdentity, hasStoredIdentity, bytesToHex, idA, idB, peerA, ls } = deps;
-			let ready = true, erasing = false, replacingAccount = false;
+			let ready = true, pageIdle = false, pageGate = false, erasing = false, replacingAccount = false;
 			let identity = idA;
 			let draftSaveTimer, draftDirtyPeer = null;
 			const ERASE_DISABLE_MS = 2500;
@@ -398,7 +398,7 @@ Deno.test('Finding 6: two tabs do not overwrite each other drafts and sync via s
 			'deps',
 			`
 			const { loadDrafts, hasStoredIdentity, bytesToHex, idA, peerA } = deps;
-			let ready = true, erasing = false, replacingAccount = false;
+			let ready = true, pageIdle = false, pageGate = false, erasing = false, replacingAccount = false;
 			let identity = idA;
 			let drafts = {};
 			const previewSendingPeers = new Set();
@@ -461,7 +461,7 @@ Deno.test('Findings 11 & 12: failed text is preserved (read-only group, editing,
 			'deps',
 			`
 			const { loadDrafts, saveDraftEntry, setDraft, deleteDraft, hasStoredIdentity, bytesToHex, idA, peerA, gid1, MAX_TEXT } = deps;
-			let ready = true, erasing = false, replacingAccount = false, identity = idA;
+			let ready = true, pageIdle = false, pageGate = false, erasing = false, replacingAccount = false, identity = idA;
 			let contacts = [{ address: peerA }], blocked = [];
 			let gc = { get: (id) => (id === gid1 ? { state: { id: gid1 }, status: 'left' } : undefined) };
 			const canDeliverTo = (p) => p === peerA; // gid1 just became read-only
@@ -511,7 +511,7 @@ Deno.test('Findings 11 & 12: failed text is preserved (read-only group, editing,
 			'deps',
 			`
 			const { loadDrafts, saveDraftEntry, setDraft, deleteDraft, hasStoredIdentity, bytesToHex, idA, peerA, MAX_TEXT, DRAFTS_KEY, ls } = deps;
-			let ready = true, erasing = false, replacingAccount = false, identity = idA;
+			let ready = true, pageIdle = false, pageGate = false, erasing = false, replacingAccount = false, identity = idA;
 			let contacts = [{ address: peerA }], blocked = [];
 			let gc = null;
 			const canDeliverTo = () => true;
@@ -589,7 +589,7 @@ Deno.test('Recheck A: applyRestored keeps drafts and resets replacingAccount on 
 			'deps',
 			`
 			const { loadDrafts, saveDraftEntry, setDraft, deleteDraft, DRAFTS_KEY, hasStoredIdentity, bytesToHex, idA, idB, peerA, ls } = deps;
-			let ready = true, erasing = false, replacingAccount = false, restoreOpen = true;
+			let ready = true, pageIdle = false, pageGate = false, erasing = false, replacingAccount = false, restoreOpen = true;
 			let identity = idA;
 			let draftSaveTimer, draftDirtyPeer = null;
 			let active = peerA, draft = 'keep my old draft', replyTo = null, picked = null, pickedCaption = '';
@@ -656,7 +656,7 @@ Deno.test('Recheck A: applyRestored keeps drafts and resets replacingAccount on 
 			'deps',
 			`
 			const { loadDrafts, saveDraftEntry, setDraft, deleteDraft, DRAFTS_KEY, hasStoredIdentity, bytesToHex, idA, idB, peerA, ls } = deps;
-			let ready = true, erasing = false, replacingAccount = false, restoreOpen = true;
+			let ready = true, pageIdle = false, pageGate = false, erasing = false, replacingAccount = false, restoreOpen = true;
 			let identity = idA;
 			let draftSaveTimer, draftDirtyPeer = null;
 			let active = peerA, draft = 'account A private draft', replyTo = null, picked = null, pickedCaption = '';
@@ -757,7 +757,7 @@ Deno.test('Recheck B: preview upload keeps stored draft on flush/switchChat, ign
 			'deps',
 			`
 			const { loadDrafts, saveDraftEntry, setDraft, deleteDraft, hasStoredIdentity, bytesToHex, idA, peerA, peerB, MAX_TEXT, DRAFTS_KEY, ls } = deps;
-			let ready = true, erasing = false, replacingAccount = false, identity = idA;
+			let ready = true, pageIdle = false, pageGate = false, erasing = false, replacingAccount = false, identity = idA;
 			let contacts = [{ address: peerA }, { address: peerB }], blocked = [], gc = null;
 			const canDeliverTo = () => true;
 			let active = peerA, draft = 'hello https://example.com', replyTo = null, picked = null, pickedCaption = '';

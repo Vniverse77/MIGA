@@ -337,6 +337,7 @@ export function saveProfile(profile: Profile): void {
 }
 
 export function saveIdentity(identity: Identity): void {
+	if (blockedWrite()) return;
 	localStorage.setItem(KEY_IDENTITY, bytesToHex(identity.secret));
 }
 
@@ -702,7 +703,8 @@ export async function eraseAll(): Promise<void> {
 		'miga.lock',
 		'miga.lock-on',
 		'miga.lock-wait',
-		'miga.lock-session'
+		'miga.lock-session',
+		'miga.page'
 	];
 	for (const store of [
 		typeof localStorage !== 'undefined' ? localStorage : null,
@@ -809,6 +811,20 @@ export async function storeReadable(): Promise<boolean> {
 
 let db: IDBDatabase | null = null;
 let erased = false;
+/** False while this page is idle behind another tab. Saves become no-ops; erase still runs. */
+let pageWriter = true;
+
+export function setPageWriter(on: boolean): void {
+	pageWriter = on;
+}
+
+export function isPageWriter(): boolean {
+	return pageWriter && !erased;
+}
+
+function blockedWrite(): boolean {
+	return erased || !pageWriter;
+}
 /** Writes run one after another so a later save never overtakes an earlier one. */
 let writeQueue: Promise<unknown> = Promise.resolve();
 /** JSON of what is already stored, to write only what changed. */
@@ -965,7 +981,7 @@ async function readData(): Promise<AppData | null> {
 }
 
 export function saveContacts(contacts: Contact[]): void {
-	if (erased) return;
+	if (blockedWrite()) return;
 	if (!db) return void (localStorage.setItem(KEY_CONTACTS, JSON.stringify(contacts)), changed());
 	const next = new Map(contacts.map((c, i) => [c.address, JSON.stringify({ ...c, i })]));
 	queue(() => {
@@ -985,7 +1001,7 @@ export function saveContacts(contacts: Contact[]): void {
 }
 
 export function saveChats(chats: Chats): void {
-	if (erased) return;
+	if (blockedWrite()) return;
 	if (!db) return void (localStorage.setItem(KEY_CHATS, JSON.stringify(chats)), changed('chats'));
 	const records = messageRecords(chats);
 	const next = new Map([...records].map(([k, r]) => [k, JSON.stringify(r)]));
@@ -1007,7 +1023,7 @@ export function saveChats(chats: Chats): void {
 
 /** Addresses whose messages are dropped on arrival. A deleted contact stays blocked. */
 export function saveBlocked(blocked: string[]): void {
-	if (erased) return;
+	if (blockedWrite()) return;
 	if (!db) return void (localStorage.setItem(KEY_BLOCKED, JSON.stringify(blocked)), changed());
 	const json = JSON.stringify(blocked);
 	queue(async () => {
@@ -1020,7 +1036,7 @@ export function saveBlocked(blocked: string[]): void {
 
 /** Unread counters per chat (small, rewritten whole). */
 export function saveUnread(unread: Unread): void {
-	if (erased) return;
+	if (blockedWrite()) return;
 	if (!db) return void localStorage.setItem(KEY_UNREAD, JSON.stringify(unread));
 	const json = JSON.stringify(unread);
 	queue(async () => {
@@ -1032,7 +1048,7 @@ export function saveUnread(unread: Unread): void {
 
 /** Muted chats (addresses). */
 export function saveMuted(muted: string[]): void {
-	if (erased) return;
+	if (blockedWrite()) return;
 	if (!db) return void (localStorage.setItem(KEY_MUTED, JSON.stringify(muted)), changed());
 	const json = JSON.stringify(muted);
 	queue(async () => {
@@ -1045,7 +1061,7 @@ export function saveMuted(muted: string[]): void {
 
 /** Pinned messages and chats. */
 export function savePins(pins: PinState): void {
-	if (erased) return;
+	if (blockedWrite()) return;
 	if (!db) return void (localStorage.setItem(KEY_PINS, JSON.stringify(pins)), changed());
 	const json = JSON.stringify(pins);
 	queue(async () => {
@@ -1058,7 +1074,7 @@ export function savePins(pins: PinState): void {
 
 /** Delete tombstones (small, rewritten whole when they change). */
 export function saveTombs(tombs: Tomb[]): void {
-	if (erased) return;
+	if (blockedWrite()) return;
 	if (!db) return void localStorage.setItem(KEY_TOMBS, JSON.stringify(tombs));
 	const json = JSON.stringify(tombs);
 	queue(async () => {
@@ -1070,7 +1086,7 @@ export function saveTombs(tombs: Tomb[]): void {
 
 /** Progress of the history copy on a newly linked device; null removes it. */
 export function saveHx(job: HistoryJob | null): void {
-	if (erased) return;
+	if (blockedWrite()) return;
 	if (!db) {
 		if (job) localStorage.setItem(KEY_HX, JSON.stringify(job));
 		else localStorage.removeItem(KEY_HX);
