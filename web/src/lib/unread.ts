@@ -13,8 +13,12 @@ export function unreadTail<T extends Item>(list: readonly T[], n: number): T[] {
 	return result.reverse();
 }
 
+/** The line is at the first unread message, so that nothing above it counts as read at the first look. The limit
+ * only keeps an enormous backlog from being drawn in one go. */
+const OPEN_MAX = 2000;
+
 export function opening(list: Item[], n: number) {
-	const tail = unreadTail(list, Math.min(500, n));
+	const tail = unreadTail(list, Math.min(OPEN_MAX, n));
 	const start = tail.length ? albumStart(list, list.lastIndexOf(tail[0])) : list.length;
 	return { ids: tail.map(itemKey), count: Math.max(PAGE, list.length - start + 2) };
 }

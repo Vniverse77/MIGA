@@ -9,13 +9,13 @@ const messages = (n: number): GroupMessage[] => Array.from({ length: n }, (_, i)
 	gid, id: i.toString(16).padStart(32, '0'), text: 'hello', mine: false, from: 'b'.repeat(64), ts: i + 1
 }));
 
-for (const n of [0, 1, 60, 500, 600]) {
+for (const n of [0, 1, 60, 500, 600, 2000, 2100]) {
 	Deno.test('opening with ' + n + ' unread and no seen flags', () => {
-		const list = messages(615);
+		const list = messages(2115);
 		const start = opening(list, n);
-		assertEquals(start.ids.length, Math.min(500, n));
-		assertEquals(start.ids[0], n ? itemKey(list[615 - Math.min(500, n)]) : undefined);
-		assertEquals(start.count, Math.max(50, Math.min(500, n) + 2));
+		assertEquals(start.ids.length, Math.min(2000, n));
+		assertEquals(start.ids[0], n ? itemKey(list[2115 - Math.min(2000, n)]) : undefined);
+		assertEquals(start.count, Math.max(50, Math.min(2000, n) + 2));
 	});
 }
 
@@ -106,4 +106,10 @@ Deno.test('a read copy that is still on its way is not counted, the position mov
 	assertEquals(cursor.add(list[2]), false);
 	assertEquals(cursor.state, { n: 0, at: false, upTo: 3 });
 	assertEquals(cursor.add(list[4]), true);
+});
+
+Deno.test('800 unread: the first look at the line reads one message, not the 300 above it', () => {
+	const list = messages(900);
+	const start = opening(list, 800);
+	assertEquals(readIndex(list, 800, new Map())(start.ids[0], 800).length, 1);
 });
