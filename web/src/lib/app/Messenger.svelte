@@ -7065,7 +7065,9 @@
 		gap: 0.7rem;
 		box-shadow: 0 0 0 1px var(--edge, transparent);
 		width: 100%;
-		max-width: 40rem;
+		max-width: min(40rem, 100%);
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 	.settings h2 {
 		margin: 0;

@@ -456,6 +456,19 @@ Deno.test('damaged LOCK_WAIT uses the same fails-tied expiry', () => {
 	assertEquals(tab.remain(), 0);
 });
 
+Deno.test('lock screens keep controls inside a narrow large-text viewport', async () => {
+	const screen = await Deno.readTextFile(new URL('./app/LockScreen.svelte', import.meta.url));
+	const settings = await Deno.readTextFile(new URL('./app/LockSettings.svelte', import.meta.url));
+	for (const src of [screen, settings]) {
+		assert(src.includes('max-width: 100%'));
+		assert(src.includes('overflow-wrap: anywhere'));
+		assert(src.includes('box-sizing: border-box'));
+		assert(src.includes('overflow: auto'));
+	}
+	assert(screen.includes('min-width: 0'));
+	assert(settings.includes('min-width: 0'));
+});
+
 Deno.test('eraseAll removes the lock key', async () => {
 	const { eraseAll } = await import('./storage.ts');
 	localStorage.setItem(LOCK_KEY, '{"v":1}');
