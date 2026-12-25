@@ -33,6 +33,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { orderChatRows, wireContact } from '../chat-order';
 	import { cleanSession, hasAnyChat, isGid, resolveSessionTarget, stepChatKey, type RestoredSession } from '../chat-nav';
 	import { DRAFTS_KEY, DRAFT_SAVE_MS, deleteDraft, draftPreview as formatDraftPreview, loadDrafts, migrateSessionDraft, saveDrafts, setDraft, type DraftMap } from '../drafts';
+	import { noticeDuration, whereNoticeShows, type NoticeKind } from '../notice';
 	import PhotoCrop from './PhotoCrop.svelte';
 	import { avatarUrl, groupAvatarUrl } from '../avatar';
 	import { GroupsController } from './groups.svelte';
@@ -670,6 +671,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		gifOpen = false;
 		clearDraftPreview();
 		previewTried = '';
+		clearNotice();
 		const incoming = next ? drafts[next] : undefined;
 		active = next;
 		draft = incoming?.text ?? '';
@@ -1146,6 +1148,26 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	let newAddress = $state('');
 	let newName = $state('');
 	let notice = $state('');
+	let noticeKind = $state<NoticeKind>('short');
+	let noticeSeq = $state(0);
+	function showNotice(text: string, kind: NoticeKind = 'short'): void {
+		notice = text;
+		noticeKind = kind;
+		noticeSeq++;
+	}
+	function clearNotice(): void {
+		notice = '';
+	}
+	$effect(() => {
+		const text = notice;
+		const seq = noticeSeq;
+		const ms = noticeDuration(noticeKind);
+		if (!text) return;
+		const timer = setTimeout(() => {
+			if (notice === text && noticeSeq === seq) notice = '';
+		}, ms);
+		return () => clearTimeout(timer);
+	});
 	let scroller = $state<HTMLElement | null>(null);
 
 	// Key backup (docs/BACKUP.md)
@@ -1778,7 +1800,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					syncPendingReports();
 					if (done) {
 						sentReportIds = [...sentReportIds.slice(-19), done.id];
-						if (!reportCtx) notice = t('rep_sent');
+						if (!reportCtx) showNotice(t('rep_sent'));
 					}
 					return;
 				}
@@ -1806,7 +1828,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 				if (code === 'bad_frame' && !id) return;
 				if (code === 'rate_limited' || code === 'queue_full') {
 					// Temporary pressure on the relay: the message stays pending and goes out again in its turn.
-					notice = t('n_relay_busy');
+					showNotice(t('n_relay_busy'), 'long');
 					const rest = code === 'queue_full' || !relay?.pacer.refused(Date.now());
 					if (!id) return;
 					if (gc?.engine.owns(id)) return gc.engine.refused(id, rest);
@@ -1818,7 +1840,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					return;
 				}
 				if (id) setMessageState(id, 'failed');
-				notice = t('n_relay_rejected', { code });
+				showNotice(t('n_relay_rejected', { code }), 'long');
 			},
 			onWatchOk: () => {
 				if (erasing || !watchToken) return;
@@ -3038,7 +3060,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			cropBitmap = await openImage(file);
 		} catch {
 			cropTarget = null;
-			notice = t('photo_err');
+			showNotice(t('photo_err'), 'long');
 		}
 	}
 
@@ -3054,7 +3076,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		setGroupPhotoUrl(gid, blob);
 		const att = await uploadCroppedBlob(blob);
 		if (!att) {
-			notice = t('g_err', { code: 'photo' });
+			showNotice(t('g_err', { code: 'photo' }), 'long');
 			return;
 		}
 		await saveGroupPhoto(gid, { blob, hash, att: { ...att, del: undefined } });
@@ -3082,7 +3104,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			try {
 				await applyGroupPhotoBlob(target.group, blob, hash);
 			} catch (e) {
-				notice = t('g_err', { code: e instanceof GroupError ? e.code : 'photo' });
+				showNotice(t('g_err', { code: e instanceof GroupError ? e.code : 'photo' }), 'long');
 			}
 			return;
 		}
@@ -3350,7 +3372,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			} catch (e) {
 				if (e instanceof TooLargeError) {
 					failed.push({ peer, m });
-					notice = t('n_too_large');
+					showNotice(t('n_too_large'), 'long');
 					continue;
 				}
 				// One message that cannot be sealed must not stop the others: it backs off like an unanswered one.
@@ -3429,22 +3451,22 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const message = chats[edit.peer]?.find((m) => m.mine && m.id === edit.id);
 		if (!message) return cancelEdit(); // deleted meanwhile
 		if (!text) {
-			notice = t('n_edit_empty');
+			showNotice(t('n_edit_empty'), 'long');
 			return;
 		}
 		if (text.length > MAX_TEXT) {
-			notice = t('n_too_long', { max: MAX_TEXT });
+			showNotice(t('n_too_long', { max: MAX_TEXT }), 'long');
 			return;
 		}
 		if (!textFits(text)) {
-			notice = t('n_too_large');
+			showNotice(t('n_too_large'), 'long');
 			return;
 		}
 		if (text === message.text) return cancelEdit();
 		const ts = Math.max(Date.now(), (message.edited ?? 0) + 1);
 		// Like "delete for everyone": nothing changes anywhere unless the request could be sent.
 		if (!sendCtl(edit.peer, (mid) => encryptEdit(identity!, edit.peer, mid, edit.id, text, ts))) {
-			notice = t('n_edit_offline');
+			showNotice(t('n_edit_offline'), 'long');
 			return;
 		}
 		if (applyEdit(chats[edit.peer], { id: edit.id, mine: true, text, ts })) persist();
@@ -3620,11 +3642,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		const peer = active;
 		if (previewSendingPeers.has(peer)) return;
 		if (text.length > MAX_TEXT) {
-			notice = t('n_too_long', { max: MAX_TEXT });
+			showNotice(t('n_too_long', { max: MAX_TEXT }), 'long');
 			return;
 		}
 		if (!textFits(text)) {
-			notice = t('n_too_large');
+			showNotice(t('n_too_large'), 'long');
 			return;
 		}
 		const reply = replyTo ? $state.snapshot(replyTo) : undefined;
@@ -3687,7 +3709,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (!peer || !identity || blocked.includes(peer)) return;
 		const caption = rawCaption.trim().slice(0, MAX_TEXT);
 		if (!textFits(caption)) {
-			notice = t('n_too_large');
+			showNotice(t('n_too_large'), 'long');
 			restoreFailedDraft(peer, rawCaption);
 			return;
 		}
@@ -4447,7 +4469,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			}
 		} catch (e) {
 			gCreateOpen = false;
-			notice = t('g_err', { code: e instanceof GroupError ? e.code : 'error' });
+			showNotice(t('g_err', { code: e instanceof GroupError ? e.code : 'error' }), 'long');
 		}
 	}
 
@@ -4499,7 +4521,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			stickToBottom();
 			return true;
 		} catch (e) {
-			notice = t('g_err', { code: e instanceof GroupError ? e.code : 'send' });
+			showNotice(t('g_err', { code: e instanceof GroupError ? e.code : 'send' }), 'long');
 			return false;
 		}
 	}
@@ -4511,13 +4533,13 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (editing) {
 			const edit = editing;
 			if (!text) {
-				notice = t('n_edit_empty');
+				showNotice(t('n_edit_empty'), 'long');
 				return;
 			}
 			const mine = gTimeline.find((m) => m.mine && m.id === edit.id);
 			if (!mine || text === mine.text) return cancelEdit();
 			if (!textFits(text)) {
-				notice = t('n_too_large');
+				showNotice(t('n_too_large'), 'long');
 				return;
 			}
 			if (await gc.engine.sendEdit(gid, edit.id, text)) {
@@ -4529,11 +4551,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		}
 		if (!text) return;
 		if (text.length > MAX_TEXT) {
-			notice = t('n_too_long', { max: MAX_TEXT });
+			showNotice(t('n_too_long', { max: MAX_TEXT }), 'long');
 			return;
 		}
 		if (!textFits(text)) {
-			notice = t('n_too_large');
+			showNotice(t('n_too_large'), 'long');
 			return;
 		}
 		const reply = replyTo ? $state.snapshot(replyTo) : undefined;
@@ -4640,7 +4662,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		gMenu = null;
 		try {
 			await navigator.clipboard.writeText(message.text);
-			notice = t('dl_copied');
+			showNotice(t('dl_copied'));
 		} catch {
 			// Clipboard blocked: the text stays selectable on a mouse device.
 		}
@@ -4722,7 +4744,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			else if (action === 'ban') await gc.engine.ban(gid, address);
 			else await gc.engine.transferAdmin(gid, address);
 		} catch (e) {
-			notice = t('g_err', { code: e instanceof GroupError ? e.code : 'error' });
+			showNotice(t('g_err', { code: e instanceof GroupError ? e.code : 'error' }), 'long');
 		}
 	}
 	async function groupLeave(): Promise<void> {
@@ -4731,7 +4753,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		try {
 			await gc.engine.leave(gid);
 		} catch (e) {
-			notice = t('g_err', { code: e instanceof GroupError ? e.code : 'error' });
+			showNotice(t('g_err', { code: e instanceof GroupError ? e.code : 'error' }), 'long');
 			return;
 		}
 		gSettingsOpen = false;
@@ -5023,7 +5045,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		if (!list.length) return;
 		// The request goes first; without a relay connection nothing is deleted anywhere.
 		if (!sendCtl(peer, (mid) => encryptDelete(identity!, peer, mid, list.map((m) => m.id)))) {
-			notice = t('n_delete_offline');
+			showNotice(t('n_delete_offline'), 'long');
 			return;
 		}
 		// Also pull the original back if it is still waiting on the relay (the peer is offline).
@@ -5153,7 +5175,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	async function copyMessage(message: Message): Promise<void> {
 		msgMenu = null;
-		notice = (await copyText(message.text)) ? t('dl_copied') : copyFailedNotice();
+		showNotice((await copyText(message.text)) ? t('dl_copied') : copyFailedNotice());
 	}
 
 	/** Arrow keys move inside the open message menu. */
@@ -5213,6 +5235,11 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 {#snippet composerArea(address: string, group: boolean)}
 	{@const isOff = !group && blocked.includes(address)}
+				<div class="chat-notice-anchor" role="status" aria-live="polite">
+					{#if notice && whereNoticeShows(view, active) === 'chat'}
+						<button type="button" class="chat-notice" data-chat-notice title={t('close')} aria-label="{notice}. {t('close')}" onclick={clearNotice}>{notice}</button>
+					{/if}
+				</div>
 				{#if replyTo && !editing}
 					<div class="replybar">
 						<div class="quote-text">
@@ -5670,8 +5697,10 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			{@render searchResults()}
 			<div class="list-scroll" class:hidden={gResults !== null} onscroll={onListScroll}>
 				{@render backupBanner()}{@render hxBanner()}{@render reportPendingBanner()}{@render notifyBanner()}
-				{#if notice && view === 'chat'}
-					<p class="notice" role="status">{notice}</p>
+				{#if notice && whereNoticeShows(view, active) === 'list'}
+					<div class="notice-wrap" role="status">
+						<button type="button" class="notice notice-btn" title={t('close')} aria-label="{notice}. {t('close')}" onclick={clearNotice}>{notice}</button>
+					</div>
 				{/if}
 				<ul class="contacts">
 					{@render requestsRow()}
@@ -6714,7 +6743,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			try {
 				await gc?.engine.invite(gid, a);
 			} catch (e) {
-				notice = t('g_err', { code: e instanceof GroupError ? e.code : 'error' });
+				showNotice(t('g_err', { code: e instanceof GroupError ? e.code : 'error' }), 'long');
 			}
 		}}
 		onmute={() => toggleMute(gid)}
@@ -7377,6 +7406,41 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 		border-radius: var(--radius);
 		background: var(--panel-2);
 		font-size: 0.85rem;
+	}
+	.notice-btn {
+		display: block;
+		width: 100%;
+		min-height: 0;
+		border: 0;
+		color: var(--text);
+		text-align: left;
+		cursor: pointer;
+	}
+	.chat-notice-anchor {
+		position: relative;
+		flex: none;
+		height: 0;
+		z-index: 25;
+	}
+	.chat-notice {
+		position: absolute;
+		left: 50%;
+		bottom: 10px;
+		transform: translateX(-50%);
+		max-width: min(calc(100% - 24px), 32rem);
+		min-height: 0;
+		margin: 0;
+		padding: 0.55rem 0.9rem;
+		border: 1px solid var(--line-strong);
+		border-radius: var(--radius);
+		background: var(--panel);
+		color: var(--heading);
+		font-size: 0.85rem;
+		line-height: 1.35;
+		text-align: center;
+		overflow-wrap: anywhere;
+		box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
+		cursor: pointer;
 	}
 
 	/* Conversation list */
@@ -9003,6 +9067,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	.list-scroll > :global(.rem),
 	.list-scroll > .hx-banner,
 	.list-scroll > .notify-banner,
+	.list-scroll > .notice-wrap,
 	.list-scroll > .notice {
 		margin: 4px 10px 8px;
 	}
