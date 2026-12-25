@@ -109,11 +109,14 @@ class MigaService : Service() {
     ): Boolean {
       if (!canNotify(context)) return false
       ensureChannels(context)
+      // Extras do not distinguish pending intents. Keep the tag out of system action logs.
+      val route = java.util.UUID.nameUUIDFromBytes("$noteId:$tag:$openTag".toByteArray())
       val openIntent = Intent(context, MainActivity::class.java)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        .setAction("${context.packageName}.OPEN.$route")
+        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
         .putExtra("miga_tag", openTag)
       val open = PendingIntent.getActivity(
-        context, openTag.hashCode(), openIntent,
+        context, noteId, openIntent,
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
       )
       val note = NotificationCompat.Builder(context, CHANNEL_MESSAGES)

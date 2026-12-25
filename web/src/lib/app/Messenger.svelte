@@ -154,7 +154,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	import { isEmojiOnly } from '../emoji';
 	import type { Component } from 'svelte';
 	import type { NotifyCheckSnapshot, NotifyPermission } from '../platform/types';
-	import { chatListHint, readNotifySnapshot, TEST_NOTIFY_TAG } from '../notify-check';
+	import { NotifyTestRunner, chatListHint, readNotifySnapshot, TEST_NOTIFY_TAG } from '../notify-check';
 	import LangSelect from '../LangSelect.svelte';
 	import LanguageList from './LanguageList.svelte';
 	import { afterSend, Controls, holdBack, HOLD_MS, PACE_BULK, plan, RELAY_LIMIT, type Hold, type Track } from '../outbox';
@@ -387,6 +387,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 
 	let notifyMode = $state<NotifyMode>('name');
 	let notifyPerm = $state<NotifyPermission>('unsupported');
+	const testRunner = new NotifyTestRunner({ platform });
 	let notifySnap = $state<NotifyCheckSnapshot | null>(null);
 	let bannerDismissed = $state(true);
 	const notifyHint = $derived(notifySnap ? chatListHint(notifySnap, bannerDismissed) : 'none');
@@ -1255,6 +1256,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 			clearInterval(outboxTimer);
 			clearInterval(retryTimer);
 			clearInterval(reopenTimer);
+			testRunner.dispose();
 			clearTimeout(linkTimer);
 			clearInterval(hxTimer);
 			clearTimeout(hxFlashTimer);
@@ -1284,6 +1286,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 	/** Opens two connections: one as the account, one as this device (for sync between devices). */
 	function start(me: Identity): void {
 		identity = me;
+		testRunner.restore('MIGA', t('nchk_test_later'), openNotificationSettings);
 		revalidate(me.address);
 		device = loadDevice();
 		devices = loadDevices();
@@ -5424,7 +5427,7 @@ import ConfirmDialog, { ask, askChoice, confirmOpen, dismissConfirm } from './Co
 					<LanguageList />
 
 							{:else if curPage === 'notifications'}
-					<NotifyCheck onsnapshot={applyNotifySnapshot} ontesttap={openNotificationSettings} />
+					<NotifyCheck runner={testRunner} onsnapshot={applyNotifySnapshot} ontesttap={openNotificationSettings} />
 					<section class="card">
 						<h2>{t('notif_title')}</h2>
 						<p class="hint" data-notif-state={notifyPerm}>{t(`notif_state_${notifyPerm === 'granted' ? 'on' : notifyPerm}`)}</p>

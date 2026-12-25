@@ -7,7 +7,7 @@ export type Target = 'web' | 'desktop' | 'mobile';
 export type NotifyPermission = 'granted' | 'denied' | 'default' | 'unsupported';
 
 export type NotifyChannelState = 'ok' | 'off' | 'silent' | 'unsupported';
-export type NotifyBatteryState = 'unrestricted' | 'restricted' | 'unknown';
+export type NotifyBatteryState = 'unrestricted' | 'optimized' | 'restricted' | 'unknown';
 export type NotifyDataState = 'ok' | 'restricted' | 'unknown';
 export type NotifySettingTarget =
 	| 'permission'
@@ -50,8 +50,6 @@ export interface NotifyDiagnostics {
 	 * or the app is closed during the wait. Returns true when scheduled natively.
 	 */
 	scheduleTest?(title: string, body: string, delayMs: number): Promise<boolean>;
-	/** Cancels any pending native delayed test notification. */
-	cancelTest?(): void;
 }
 
 export type Note = {

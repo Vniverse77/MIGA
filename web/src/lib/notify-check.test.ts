@@ -74,7 +74,6 @@ function fakePhone(init: Partial<NotifyCheckSnapshot> = {}, opts: { openOk?: boo
 	const opened: NotifySettingTarget[] = [];
 	const scheduled: Array<{ title: string; body: string; delayMs: number }> = [];
 	let requests = 0;
-	let cancelCount = 0;
 
 	const platform: NotifyCheckPlatform = {
 		target: 'mobile',
@@ -99,9 +98,6 @@ function fakePhone(init: Partial<NotifyCheckSnapshot> = {}, opts: { openOk?: boo
 						scheduled.push({ title, body, delayMs });
 						return true;
 					},
-			cancelTest: () => {
-				cancelCount++;
-			}
 		}
 	};
 
@@ -112,9 +108,6 @@ function fakePhone(init: Partial<NotifyCheckSnapshot> = {}, opts: { openOk?: boo
 		scheduled,
 		get requests() {
 			return requests;
-		},
-		get cancelCount() {
-			return cancelCount;
 		},
 		patch(next: Partial<NotifyCheckSnapshot>) {
 			snap = { ...snap, ...next };
@@ -366,7 +359,6 @@ Deno.test('app closed during the 15 seconds: native schedule survives dispose an
 	// App closes 4 seconds into the wait: JS timers cleared, native :watch schedule NOT cancelled.
 	timers.advance(4000);
 	first.dispose();
-	assertEquals(phone.cancelCount, 0);
 
 	// Reopened early (at 8 s): still waiting with 7 s left.
 	timers.setNow(1_700_000_008_000);
@@ -407,4 +399,59 @@ Deno.test('relative background run formatting covers never, just now, minutes, h
 	assertEquals(formatRelativeRun(now - 5 * 60_000, now), { key: 'mins', n: 5 });
 	assertEquals(formatRelativeRun(now - 3 * 3_600_000, now), { key: 'hours', n: 3 });
 	assertEquals(formatRelativeRun(now - 2 * 86_400_000, now), { key: 'days', n: 2 });
+});
+
+Deno.test('optimized battery is informative, only restricted needs a fix', async () => {
+	const snap = await readNotifySnapshot(fakePhone({ battery: 'optimized' }).platform);
+	assertEquals(buildCheckLines(snap).find(l => l.id === 'battery'),
+		{ id: 'battery', status: 'optimized', ok: true, fix: undefined });
+});
+
+Deno.test('browser reload resumes the remaining delay and sends once before asking', async () => {
+	const web = fakeWebOrDesktop('web', 'granted');
+	const timers = fakeTimers();
+	const deps = { platform: web.platform, storage: memStorage(), ...timers };
+	const first = new NotifyTestRunner(deps);
+	await first.start('granted', 'MIGA', 'now', 'later', () => {});
+	timers.advance(4500);
+	first.dispose();
+	const second = new NotifyTestRunner(deps);
+	second.restore('MIGA', 'later', () => {});
+	timers.advance(10499);
+	assertEquals(web.shown.length, 1);
+	timers.advance(1);
+	assertEquals(web.shown.map(n => n.body), ['now', 'later']);
+	assertEquals(second.phase, 'ask');
+	second.sync();
+	assertEquals(web.shown.length, 2);
+});
+
+Deno.test('a missed JS deadline while closed does not ask about a nonexistent alert', async () => {
+	const web = fakeWebOrDesktop('web', 'granted');
+	const timers = fakeTimers();
+	const deps = { platform: web.platform, storage: memStorage(), ...timers };
+	const first = new NotifyTestRunner(deps);
+	await first.start('granted', 'MIGA', 'now', 'later', () => {});
+	first.dispose();
+	timers.advance(16000);
+	const second = new NotifyTestRunner(deps);
+	second.restore('MIGA', 'later', () => {});
+	assertEquals(second.phase, 'idle');
+});
+
+const android = (name: string) => Deno.readTextFile(new URL('../../../desktop/android-patch/' + name + '.kt', import.meta.url));
+Deno.test('Android test-only starts and network callbacks cannot enable a socket', async () => {
+	const service = await android('MigaWatchService');
+	assertEquals(service.includes('ACTION_CANCEL_TEST'), false);
+	assertEquals(service.includes('private var testOnly = true'), true);
+	assertEquals(/fun ensureSocket\(\) \{\s*if \(testOnly \|\|/.test(service), true);
+	assertEquals(service.split('private fun scheduleTest')[1].split('private fun configure')[0].includes('ensureSocket()'), false);
+});
+
+Deno.test('Android pending intent identity separates wake, chat and test even on a hash collision', async () => {
+	const service = await android('MigaService');
+	assertEquals(service.includes('.setAction('), true);
+	assertEquals(service.includes('openTag.hashCode()'), false);
+	assertEquals(service.includes('.setSilent(quiet)'), true);
+	assertEquals(service.includes('.notify(tag, noteId, note)'), true);
 });

@@ -20,9 +20,11 @@
 	} from '../notify-check';
 
 	let {
+		runner,
 		onsnapshot,
 		ontesttap
 	}: {
+		runner: NotifyTestRunner;
 		onsnapshot?: (snap: NotifyCheckSnapshot) => void;
 		ontesttap?: () => void;
 	} = $props();
@@ -31,14 +33,6 @@
 	let openError = $state(false);
 	let testPhase = $state<TestPhase>('idle');
 	let remainingSec = $state(0);
-
-	const runner = new NotifyTestRunner({
-		platform,
-		onChange: () => {
-			testPhase = runner.phase;
-			remainingSec = runner.remainingSec;
-		}
-	});
 
 	const lines = $derived<CheckLine[]>(snap ? buildCheckLines(snap) : []);
 	const brand = $derived(classifyBrand(snap?.manufacturer ?? ''));
@@ -139,7 +133,11 @@
 	}
 
 	onMount(() => {
-		runner.restore();
+		runner.onChange = () => {
+			testPhase = runner.phase;
+			remainingSec = runner.remainingSec;
+		};
+		runner.onChange();
 		void refresh();
 		const onReturn = () => {
 			if (document.visibilityState === 'visible') {
@@ -159,7 +157,7 @@
 			document.removeEventListener('visibilitychange', onReturn);
 			window.removeEventListener('focus', onFocus);
 			window.removeEventListener('miga-bg-changed', onBg);
-			runner.dispose();
+			runner.onChange = undefined;
 		};
 	});
 </script>

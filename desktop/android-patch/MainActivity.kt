@@ -451,7 +451,11 @@ class MainActivity : TauriActivity() {
       val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
       val ignoring = pm?.isIgnoringBatteryOptimizations(packageName) == true
       val bgRestricted = Build.VERSION.SDK_INT >= 28 && am?.isBackgroundRestricted == true
-      val battery = if (ignoring && !bgRestricted) "unrestricted" else "restricted"
+      val battery = when {
+        bgRestricted -> "restricted"
+        ignoring -> "unrestricted"
+        else -> "optimized"
+      }
 
       val backgroundData = if (Build.VERSION.SDK_INT < 24) {
         "unknown"
@@ -568,20 +572,11 @@ class MainActivity : TauriActivity() {
         .putExtra(MigaWatchService.EXTRA_TITLE, title.take(120))
         .putExtra(MigaWatchService.EXTRA_BODY, body.take(240))
         .putExtra(MigaWatchService.EXTRA_DELAY_MS, delayMs.toLong().coerceIn(1_000L, 60_000L))
-        .putExtra(MigaWatchService.EXTRA_BG, prefs().getBoolean("bg", true))
       return try {
         ContextCompat.startForegroundService(this@MainActivity, intent)
         true
       } catch (_: Exception) {
         false
-      }
-    }
-
-    @JavascriptInterface
-    fun cancelTestNotify() {
-      try {
-        startService(Intent(this@MainActivity, MigaWatchService::class.java).setAction(MigaWatchService.ACTION_CANCEL_TEST))
-      } catch (_: Exception) {
       }
     }
 

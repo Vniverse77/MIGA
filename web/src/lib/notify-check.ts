@@ -129,9 +129,9 @@ export function buildCheckLines(snap: NotifyCheckSnapshot): CheckLine[] {
 	if (snap.battery !== 'unknown') {
 		lines.push({
 			id: 'battery',
-			ok: snap.battery === 'unrestricted',
+			ok: snap.battery !== 'restricted',
 			status: snap.battery,
-			fix: snap.battery === 'unrestricted' ? undefined : 'battery'
+			fix: snap.battery === 'restricted' ? 'battery' : undefined
 		});
 	}
 
@@ -194,9 +194,9 @@ export type TestRunnerDeps = {
 	onChange?: () => void;
 };
 
-function defaultStorage(): StorageLike | null {
+function defaultStorage(phone: boolean): StorageLike | null {
 	try {
-		return typeof localStorage !== 'undefined' ? localStorage : null;
+		return phone ? localStorage : sessionStorage;
 	} catch {
 		return null;
 	}
@@ -211,7 +211,8 @@ export class NotifyTestRunner {
 	phase: TestPhase = 'idle';
 	remainingSec = 0;
 	private dueAt = 0;
-	private delayTimer: unknown = null;
+	private later: (() => void) | null = null;
+	onChange?: () => void;
 	private tickTimer: unknown = null;
 	private readonly now: () => number;
 	private readonly setTimer: (fn: () => void, ms: number) => unknown;
@@ -220,23 +221,26 @@ export class NotifyTestRunner {
 	private readonly delayMs: number;
 
 	constructor(private readonly deps: TestRunnerDeps) {
+		this.onChange = deps.onChange;
 		this.now = deps.now ?? (() => Date.now());
 		this.setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
 		this.clearTimer = deps.clearTimer ?? ((id) => clearTimeout(id as ReturnType<typeof setTimeout>));
-		this.storage = deps.storage !== undefined ? deps.storage : defaultStorage();
+		this.storage = deps.storage !== undefined ? deps.storage : defaultStorage(deps.platform.target === 'mobile');
 		this.delayMs = deps.delayMs ?? TEST_DELAY_MS;
 	}
 
 	/** Restores a test that was started before the app closed (or while locked). */
-	restore(): void {
-		const raw = this.readDueAt();
+	restore(title = 'MIGA', body = '', onTap: () => void = () => {}): void {
+		const stored = this.readDueAt();
+		const raw = Math.abs(stored);
 		if (!raw) return;
 		const now = this.now();
-		if (now - raw > TEST_MAX_AGE_MS) {
+		if (now - raw > TEST_MAX_AGE_MS || (stored < 0 && (now >= raw || !body))) {
 			this.clearStored();
 			return;
 		}
 		this.dueAt = raw;
+		if (stored < 0) this.later = () => this.deps.platform.notifier.show({ tag: TEST_NOTIFY_TAG, title, body, onClick: onTap });
 		if (now >= this.dueAt) {
 			this.phase = 'ask';
 			this.remainingSec = 0;
@@ -245,7 +249,7 @@ export class NotifyTestRunner {
 			this.remainingSec = Math.max(1, Math.ceil((this.dueAt - now) / 1000));
 			this.armTick();
 		}
-		this.deps.onChange?.();
+		this.onChange?.();
 	}
 
 	/** Re-syncs countdown state when the app returns from the lock screen or background. */
@@ -254,12 +258,17 @@ export class NotifyTestRunner {
 		const left = this.dueAt - this.now();
 		if (left <= 0) {
 			this.clearTimers();
+			if (this.later) {
+				this.later();
+				this.later = null;
+				this.writeDueAt(this.dueAt);
+			}
 			this.phase = 'ask';
 			this.remainingSec = 0;
-			this.deps.onChange?.();
+			this.onChange?.();
 		} else {
 			this.remainingSec = Math.max(1, Math.ceil(left / 1000));
-			this.deps.onChange?.();
+			this.onChange?.();
 		}
 	}
 
@@ -277,28 +286,18 @@ export class NotifyTestRunner {
 		this.deps.platform.notifier.show({ tag: TEST_NOTIFY_TAG, title, body: bodyNow, onClick: onTap });
 
 		this.dueAt = this.now() + this.delayMs;
-		this.writeDueAt(this.dueAt);
+		// Negative means only this page can fire the second alert. Never ask if its deadline was missed.
+		this.writeDueAt(-this.dueAt);
 		this.phase = 'waiting';
 		this.remainingSec = Math.max(1, Math.ceil(this.delayMs / 1000));
-		this.deps.onChange?.();
+		this.onChange?.();
 
 		const scheduledNatively = this.deps.platform.notifyDiagnostics?.scheduleTest
 			? await this.deps.platform.notifyDiagnostics.scheduleTest(title, bodyLater, this.delayMs).catch(() => false)
 			: false;
 
-		this.delayTimer = this.setTimer(() => {
-			this.delayTimer = null;
-			if (!scheduledNatively) {
-				this.deps.platform.notifier.show({ tag: TEST_NOTIFY_TAG, title, body: bodyLater, onClick: onTap });
-			}
-			this.clearTimers();
-			if (this.phase === 'waiting') {
-				this.phase = 'ask';
-				this.remainingSec = 0;
-				this.deps.onChange?.();
-			}
-		}, this.delayMs);
-
+		if (scheduledNatively) this.writeDueAt(this.dueAt);
+		else this.later = () => this.deps.platform.notifier.show({ tag: TEST_NOTIFY_TAG, title, body: bodyLater, onClick: onTap });
 		this.armTick();
 		return 'started';
 	}
@@ -309,7 +308,7 @@ export class NotifyTestRunner {
 		this.dueAt = 0;
 		this.remainingSec = 0;
 		this.phase = saw ? 'yes' : 'no';
-		this.deps.onChange?.();
+		this.onChange?.();
 	}
 
 	/** Stops JS timers on component unmount without cancelling a native delayed test meant to survive app close. */
@@ -326,24 +325,12 @@ export class NotifyTestRunner {
 		this.tickTimer = this.setTimer(() => {
 			this.tickTimer = null;
 			if (this.phase !== 'waiting') return;
-			const left = this.dueAt - this.now();
-			if (left <= 0) {
-				this.phase = 'ask';
-				this.remainingSec = 0;
-				this.deps.onChange?.();
-				return;
-			}
-			this.remainingSec = Math.max(1, Math.ceil(left / 1000));
-			this.deps.onChange?.();
+			this.sync();
 			this.armTick();
-		}, 1000);
+		}, Math.min(1000, Math.max(0, this.dueAt - this.now())));
 	}
 
 	private clearTimers(): void {
-		if (this.delayTimer !== null) {
-			this.clearTimer(this.delayTimer);
-			this.delayTimer = null;
-		}
 		if (this.tickTimer !== null) {
 			this.clearTimer(this.tickTimer);
 			this.tickTimer = null;
@@ -354,7 +341,7 @@ export class NotifyTestRunner {
 		try {
 			const raw = this.storage?.getItem(KEY_NOTIFY_TEST);
 			const n = raw ? Number(raw) : 0;
-			return Number.isFinite(n) && n > 0 ? n : 0;
+			return Number.isFinite(n) ? n : 0;
 		} catch {
 			return 0;
 		}

@@ -44,7 +44,6 @@ type Native = {
 	notifyDiagnostics?(): string;
 	openNotifySetting?(target: string): boolean;
 	scheduleTestNotify?(title: string, body: string, delayMs: number): boolean;
-	cancelTestNotify?(): void;
 	convertImage?(base64: string, maxEdge: number): string;
 	openExternal?(url: string): boolean;
 	shareText?(text: string): string;
@@ -298,7 +297,7 @@ function parseChannel(v: unknown): NotifyChannelState {
 	return v === 'ok' || v === 'off' || v === 'silent' || v === 'unsupported' ? v : 'unsupported';
 }
 function parseBattery(v: unknown): NotifyBatteryState {
-	return v === 'unrestricted' || v === 'restricted' || v === 'unknown' ? v : 'unknown';
+	return v === 'unrestricted' || v === 'optimized' || v === 'restricted' || v === 'unknown' ? v : 'unknown';
 }
 function parseData(v: unknown): NotifyDataState {
 	return v === 'ok' || v === 'restricted' || v === 'unknown' ? v : 'unknown';
@@ -362,9 +361,6 @@ const notifyDiagnostics: NotifyDiagnostics = {
 	async scheduleTest(title: string, body: string, delayMs: number): Promise<boolean> {
 		const n = native();
 		return !!n?.scheduleTestNotify?.(title, body, delayMs);
-	},
-	cancelTest() {
-		native()?.cancelTestNotify?.();
 	}
 };
 

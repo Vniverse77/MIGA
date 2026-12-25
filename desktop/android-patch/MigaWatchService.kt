@@ -46,7 +46,8 @@ class MigaWatchService : Service() {
   private var backoffMs = MIN_BACKOFF_MS
   private var netCallback: ConnectivityManager.NetworkCallback? = null
   private var testRunnable: Runnable? = null
-  private var testOnly = false
+  // A fresh service has no authority to connect until a normal watcher start.
+  private var testOnly = true
 
   private val pingRunnable = object : Runnable {
     override fun run() {
@@ -77,15 +78,8 @@ class MigaWatchService : Service() {
       ACTION_HANDLED -> markHandled(intent.getStringExtra(EXTRA_ID) ?: "")
       ACTION_CONFIGURE -> configure(intent)
       ACTION_TEST_NOTIFY -> return scheduleTest(intent)
-      ACTION_CANCEL_TEST -> {
-        testRunnable?.let { handler.removeCallbacks(it) }
-        testRunnable = null
-        if (testOnly) {
-          stopSelf()
-          return START_NOT_STICKY
-        }
-      }
       ACTION_CLEAR -> {
+        testOnly = true
         testRunnable?.let { handler.removeCallbacks(it) }
         testRunnable = null
         closeSocket()
@@ -126,12 +120,10 @@ class MigaWatchService : Service() {
 
   // Fires the delayed test notification on the same message channel, even if the screen is locked or the app was closed.
   private fun scheduleTest(intent: Intent): Int {
-    val bgEnabled = intent.getBooleanExtra(EXTRA_BG, true)
     val title = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "MIGA"
     val body = intent.getStringExtra(EXTRA_BODY)?.takeIf { it.isNotBlank() } ?: getString(R.string.miga_new_message)
     val delayMs = intent.getLongExtra(EXTRA_DELAY_MS, 15_000L).coerceIn(1_000L, 60_000L)
     if (!enterForeground()) return START_NOT_STICKY
-    testOnly = !bgEnabled
     testRunnable?.let { handler.removeCallbacks(it) }
     val run = Runnable {
       testRunnable = null
@@ -142,7 +134,6 @@ class MigaWatchService : Service() {
     }
     testRunnable = run
     handler.postDelayed(run, delayMs)
-    if (bgEnabled) ensureSocket()
     return if (testOnly) START_NOT_STICKY else START_STICKY
   }
 
@@ -229,7 +220,7 @@ class MigaWatchService : Service() {
   }
 
   private fun ensureSocket() {
-    if (destroyed || ws != null || connecting) return
+    if (testOnly || destroyed || ws != null || connecting) return
     val cfg = loadWatchConfig() ?: return
     // OkHttp's Request.Builder validates http/https schemes even for WebSocket upgrades.
     val httpUrl = when {
@@ -396,7 +387,6 @@ class MigaWatchService : Service() {
     const val ACTION_UI_BACKGROUND = "com.vniverse77.miga.UI_BACKGROUND"
     const val ACTION_UI_DESTROYED = "com.vniverse77.miga.UI_DESTROYED"
     const val ACTION_TEST_NOTIFY = "com.vniverse77.miga.TEST_NOTIFY"
-    const val ACTION_CANCEL_TEST = "com.vniverse77.miga.CANCEL_TEST"
     const val EXTRA_URL = "url"
     const val EXTRA_ADDRESS = "address"
     const val EXTRA_TOKEN = "token"
@@ -405,7 +395,6 @@ class MigaWatchService : Service() {
     const val EXTRA_TITLE = "title"
     const val EXTRA_BODY = "body"
     const val EXTRA_DELAY_MS = "delay_ms"
-    const val EXTRA_BG = "bg"
 
     private const val WAKE_NOTE_ID = 3
     private const val WAKE_TAG = "miga_wake"
