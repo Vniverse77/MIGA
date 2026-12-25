@@ -536,6 +536,8 @@ export async function eraseAll(): Promise<void> {
 	}
 	try {
 		localStorage.removeItem('miga.gunread');
+		sessionStorage.removeItem('miga.pendingInvite');
+		sessionStorage.removeItem('miga.heldInvite');
 	} catch {
 		// nothing stored
 	}

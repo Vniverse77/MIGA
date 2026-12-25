@@ -165,6 +165,8 @@ export interface Platform {
 	publicOrigin(): string;
 	/** Opens a link outside the app (system browser on desktop and mobile). */
 	openExternal(url: string): void;
+	/** Android: opens the native ACTION_SEND share sheet for plain text. Absent where the browser or shell handles it. */
+	shareText?(text: string): Promise<'done' | 'busy' | 'unavailable'>;
 	/** Opens this app's page in the system settings, for a permission that was refused. Missing where there is no such page. */
 	appSettings?(): void;
 	/** True when the app's files come from inside a package, not from a server. */

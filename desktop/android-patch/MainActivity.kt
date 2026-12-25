@@ -155,6 +155,17 @@ class MainActivity : TauriActivity() {
     web?.evaluateJavascript("window.__migaPerm && window.__migaPerm('$answer')", null)
   }
 
+  // One-tap invite (platform/mobile.ts): Android's WebView has no navigator.share, so the system ACTION_SEND chooser
+  // is launched here. `shareBusy` drops a second tap until the chooser closes or the activity resumes after leaving.
+  private val shareBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+  @Volatile private var shareLeft = false
+  private val shareChooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+    shareLeft = false
+    if (shareBusy.compareAndSet(true, false)) {
+      web?.evaluateJavascript("window.__migaShared && window.__migaShared('done')", null)
+    }
+  }
+
   private fun prefs() = getSharedPreferences("miga", Context.MODE_PRIVATE)
 
   // "Background connection" setting (default on): the foreground service in MigaService.kt.
@@ -263,12 +274,19 @@ class MainActivity : TauriActivity() {
     super.onResume()
     front = true
     main.removeCallbacks(sleepAgain)
+    if (shareLeft) {
+      shareLeft = false
+      if (shareBusy.compareAndSet(true, false)) {
+        web?.evaluateJavascript("window.__migaShared && window.__migaShared('done')", null)
+      }
+    }
     web?.evaluateJavascript("window.__migaBackground=false;document.dispatchEvent(new Event('visibilitychange'))", null)
     tellWatcher(MigaWatchService.ACTION_UI_FOREGROUND)
   }
 
   override fun onPause() {
     front = false
+    if (shareBusy.get()) shareLeft = true
     pausedAt = android.os.SystemClock.elapsedRealtime()
     web?.evaluateJavascript("window.__migaBackground=true;dispatchEvent(new Event('miga-pause'))", null)
     tellWatcher(MigaWatchService.ACTION_UI_BACKGROUND)
@@ -461,6 +479,28 @@ class MainActivity : TauriActivity() {
         }
       }
       return true
+    }
+
+    // platform.shareText: opens the native ACTION_SEND chooser with plain text. Returns "started", "busy" or "error".
+    @JavascriptInterface
+    fun shareText(text: String): String {
+      if (text.isEmpty() || text.length > 4096) return "error"
+      if (!shareBusy.compareAndSet(false, true)) return "busy"
+      shareLeft = false
+      runOnUiThread {
+        try {
+          val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+          }
+          shareChooser.launch(Intent.createChooser(send, null))
+        } catch (e: Exception) {
+          shareLeft = false
+          shareBusy.set(false)
+          web?.evaluateJavascript("window.__migaShared && window.__migaShared('error')", null)
+        }
+      }
+      return "started"
     }
 
     // platform.appSettings: this app's page in the system settings, where a refused permission can be given.

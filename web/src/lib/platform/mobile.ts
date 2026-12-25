@@ -37,6 +37,7 @@ type Native = {
 	batteryExemption?(): void;
 	convertImage?(base64: string, maxEdge: number): string;
 	openExternal?(url: string): boolean;
+	shareText?(text: string): string;
 	appSettings?(): void;
 	// Automatic backup (MainActivity.kt): a document the person picked once, kept writable through a persisted grant.
 	pickBackupFile?(name: string): void;
@@ -60,6 +61,27 @@ type Native = {
 const native = () => (window as unknown as { MigaNative?: Native }).MigaNative;
 
 let saving: { resolve: (r: 'saved' | 'cancelled') => void; reject: (e: Error) => void } | null = null;
+let sharing: ((r: 'done' | 'unavailable') => void) | null = null;
+// MainActivity.kt answers here after the system share sheet closed or could not open.
+function answerShare(result: string): void {
+	const waiting = sharing;
+	sharing = null;
+	waiting?.(result === 'done' ? 'done' : 'unavailable');
+}
+function shareText(text: string): Promise<'done' | 'busy' | 'unavailable'> {
+	const n = native();
+	if (!n?.shareText) return Promise.resolve('unavailable');
+	if (sharing) return Promise.resolve('busy');
+	(window as unknown as { __migaShared?: (result: string) => void }).__migaShared = answerShare;
+	return new Promise((resolve) => {
+		sharing = resolve;
+		const status = n.shareText!(text);
+		if (status !== 'started') {
+			sharing = null;
+			resolve(status === 'busy' ? 'busy' : 'unavailable');
+		}
+	});
+}
 // MainActivity.kt answers here after the system "create document" screen closed: 'saved', 'cancelled' or 'error'.
 function answerSave(result: string): void {
 	const waiting = saving;
@@ -275,6 +297,7 @@ export const platform: Platform = {
 		if (native()?.openExternal?.(url)) return;
 		void window.open(url, '_blank', 'noopener,noreferrer');
 	},
+	shareText,
 	appSettings: () => native()?.appSettings?.(),
 	setupWindow: () => {},
 	convertImage: async (bytes, maxEdge) => {
