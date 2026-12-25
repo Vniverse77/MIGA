@@ -173,6 +173,7 @@ class MainActivity : TauriActivity() {
   private fun prefs() = getSharedPreferences("miga", Context.MODE_PRIVATE)
 
   private var privacyCover: android.view.View? = null
+  private var awaitingResume = false
 
   private fun applyLockSecure() {
     val on = prefs().getBoolean("lock_on", false)
@@ -351,7 +352,10 @@ class MainActivity : TauriActivity() {
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
     if (!hasFocus) protectOnLeave()
-    else applyLockSecure()
+    else {
+      applyLockSecure()
+      if (front && !awaitingResume) hidePrivacyCover()
+    }
   }
 
   override fun onUserLeaveHint() {
@@ -362,6 +366,7 @@ class MainActivity : TauriActivity() {
   override fun onResume() {
     super.onResume()
     front = true
+    awaitingResume = true
     if (prefs().getBoolean("lock_on", false)) {
       window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
       showPrivacyCover()
@@ -381,6 +386,7 @@ class MainActivity : TauriActivity() {
 
   override fun onPause() {
     front = false
+    awaitingResume = true
     protectOnLeave()
     if (prefs().getBoolean("lock_on", false)) {
       window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
@@ -518,6 +524,7 @@ class MainActivity : TauriActivity() {
       prefs().edit().putBoolean("lock_on", on).putBoolean("lock_held", locked).apply()
       runOnUiThread {
         applyLockSecure()
+        awaitingResume = false
         hidePrivacyCover()
       }
     }
