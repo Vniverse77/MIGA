@@ -133,20 +133,41 @@ function zeroTrackSamples(b: Uint8Array, trak: Box): void {
 	const stbl = findChild(b, minf.start + minf.head, minf.end, 'stbl');
 	if (!stbl) return;
 	const stsz = findChild(b, stbl.start + stbl.head, stbl.end, 'stsz');
+	const stz2 = findChild(b, stbl.start + stbl.head, stbl.end, 'stz2');
 	const stsc = findChild(b, stbl.start + stbl.head, stbl.end, 'stsc');
 	const stco = findChild(b, stbl.start + stbl.head, stbl.end, 'stco');
 	const co64 = findChild(b, stbl.start + stbl.head, stbl.end, 'co64');
-	if (!stsz) return;
-	const verHead = stsz.start + stsz.head;
-	if (verHead + 12 > stsz.end) throw new CleanError();
-	const sampleSize = u32(b, verHead + 4);
-	const count = u32(b, verHead + 8);
-	if (count > 100_000) throw new CleanError();
+	if (!stsz && !stz2) throw new CleanError();
 	const sizes: number[] = [];
-	if (sampleSize) for (let i = 0; i < count; i++) sizes.push(sampleSize);
-	else {
-		if (verHead + 12 + count * 4 > stsz.end) throw new CleanError();
-		for (let i = 0; i < count; i++) sizes.push(u32(b, verHead + 12 + i * 4));
+	if (stsz) {
+		const verHead = stsz.start + stsz.head;
+		if (verHead + 12 > stsz.end) throw new CleanError();
+		const sampleSize = u32(b, verHead + 4);
+		const count = u32(b, verHead + 8);
+		if (count > 100_000) throw new CleanError();
+		if (sampleSize) for (let i = 0; i < count; i++) sizes.push(sampleSize);
+		else {
+			if (verHead + 12 + count * 4 > stsz.end) throw new CleanError();
+			for (let i = 0; i < count; i++) sizes.push(u32(b, verHead + 12 + i * 4));
+		}
+	} else if (stz2) {
+		const verHead = stz2.start + stz2.head;
+		if (verHead + 12 > stz2.end) throw new CleanError();
+		const field = b[verHead + 7];
+		const count = u32(b, verHead + 8);
+		if (count > 100_000 || (field !== 4 && field !== 8 && field !== 16)) throw new CleanError();
+		let bit = 0;
+		const data = verHead + 12;
+		for (let i = 0; i < count; i++) {
+			let value = 0;
+			for (let k = 0; k < field; k++) {
+				const byte = data + ((bit + k) >> 3);
+				if (byte >= stz2.end) throw new CleanError();
+				value = (value << 1) | ((b[byte] >> (7 - ((bit + k) & 7))) & 1);
+			}
+			sizes.push(value);
+			bit += field;
+		}
 	}
 	const offsets: number[] = [];
 	if (stco) {
@@ -169,11 +190,12 @@ function zeroTrackSamples(b: Uint8Array, trak: Box): void {
 	}
 	let si = 0;
 	let wiped = 0;
+	let ri = 0;
 	for (let ci = 0; ci < offsets.length; ci++) {
 		let per = 1;
 		if (runs.length) {
-			per = runs[0].per;
-			for (const run of runs) if (run.first <= ci + 1) per = run.per;
+			while (ri + 1 < runs.length && runs[ri + 1].first <= ci + 1) ri++;
+			per = runs[ri].per;
 		} else if (offsets.length === sizes.length) per = 1;
 		let left = 0;
 		for (let s = 0; s < per && si < sizes.length; s++) left += sizes[si++];
@@ -274,7 +296,7 @@ function voidElem(b: Uint8Array, start: number, end: number): void {
 		b.fill(0, start + 2, end);
 	} else {
 		let width = 1;
-		while (width < 8 && size - 1 - width >= 1 << (7 * width)) width++;
+		while (width < 8 && size - 1 - width >= (1 << (7 * width)) - 1) width++;
 		if (1 + width > size) throw new CleanError();
 		const payload = size - 1 - width;
 		b.fill(0, start, end);

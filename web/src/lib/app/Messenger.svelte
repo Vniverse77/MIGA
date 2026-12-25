@@ -1643,17 +1643,15 @@
 			const hadWork = uploads.length > 0 || !!picked;
 			const reloadIdle = pageWasActive;
 			flushDraftsNow();
-			const captionPeers = new Set<string>();
 			const keepCaption = (peer: string, caption: string, reply: Reply | null) => {
 				if (!peer || !caption.trim()) return;
 				const prev = drafts[peer]?.text ?? '';
 				const text = prev && caption.trim() && !prev.includes(caption) ? `${prev}\n${caption}`.slice(0, MAX_TEXT) : prev || caption;
 				drafts = setDraft(drafts, peer, text, reply ?? drafts[peer]?.reply ?? null);
-				captionPeers.add(peer);
+				persistDraftFor(peer);
 			};
 			for (const item of uploads) keepCaption(item.peer, item.caption, item.reply ?? null);
 			if (picked?.peer) keepCaption(picked.peer, pickedCaption, picked.peer === active ? replyTo : (drafts[picked.peer]?.reply ?? null));
-			for (const peer of captionPeers) persistDraftFor(peer);
 			setPageWriter(false);
 			cancelUploadsFor();
 			cancelPicked();

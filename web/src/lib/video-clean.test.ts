@@ -269,6 +269,88 @@ Deno.test('B3 B4 N4: long WebM, live unknown size, large tags', () => {
 	cleanWebm(cleaned);
 });
 
+function ebmlSizeUnknown(b: Uint8Array, at: number): boolean {
+	const first = b[at];
+	let len = 1;
+	let mask = 0x80;
+	while (len <= 8 && !(first & mask)) {
+		len++;
+		mask >>= 1;
+	}
+	let unknown = (first & (mask - 1)) === mask - 1;
+	for (let i = 1; i < len; i++) if (b[at + i] !== 0xff) unknown = false;
+	return unknown;
+}
+
+Deno.test('R2: Void of a 129-byte or 16386-byte element is not unknown size', () => {
+	for (const total of [129, 16386]) {
+		const header = 8; // 4-byte id + 4-byte size from el4/vint4
+		const tags = el4([0x12, 0x54, 0xc3, 0x67], z(total - header));
+		assertEquals(tags.length, total);
+		const file = cat(EB, el4(SEG, tags, el4(CL, z(0))));
+		const clean = cleanWebm(file);
+		const at = clean.indexOf(0xec);
+		assert(at >= 0, 'dropped element becomes Void');
+		assertEquals(ebmlSizeUnknown(clean, at + 1), false, 'Void size must stay known');
+		cleanWebm(clean);
+	}
+});
+
+Deno.test('R3: many stsc runs and chunks end in under a second', () => {
+	const n = 80_000;
+	const stscBody = new Uint8Array(8 + n * 12);
+	stscBody.set(n4(n), 4);
+	for (let i = 0; i < n; i++) {
+		stscBody.set(n4(i + 1), 8 + i * 12);
+		stscBody.set(n4(1), 12 + i * 12);
+		stscBody.set(n4(1), 16 + i * 12);
+	}
+	const stszBody = new Uint8Array(12 + n * 4);
+	stszBody.set(n4(n), 8);
+	for (let i = 0; i < n; i++) stszBody.set(n4(1), 12 + i * 4);
+	const stcoBody = new Uint8Array(8 + n * 4);
+	stcoBody.set(n4(n), 4);
+	for (let i = 0; i < n; i++) stcoBody.set(n4(32 + i), 8 + i * 4);
+	const track = box(
+		'trak',
+		box(
+			'mdia',
+			cat(
+				box('hdlr', cat(z(8), s('meta'), z(12))),
+				box('minf', box('stbl', cat(box('stsc', stscBody), box('stsz', stszBody), box('stco', stcoBody))))
+			)
+		)
+	);
+	const file = cat(box('ftyp', cat(s('isom'), z(4))), box('mdat', z(n + 8)), box('moov', track));
+	const t0 = Date.now();
+	cleanMp4(file);
+	assert(Date.now() - t0 < 1000, 'hostile stsc walk must end in under a second');
+});
+
+Deno.test('R4: metadata track with stz2 sizes is wiped or refused', () => {
+	const f = box('ftyp', cat(s('isom'), z(4)));
+	const base = f.length + 8;
+	const marker = s('GPS-STZ2');
+	const stz2 = box('stz2', cat(z(4), z(3), new Uint8Array([8]), n4(1), new Uint8Array([marker.length])));
+	const track = box(
+		'trak',
+		box(
+			'mdia',
+			cat(
+				box('hdlr', cat(z(8), s('meta'), z(12))),
+				box('minf', box('stbl', cat(stz2, box('stsc', cat(z(4), n4(1), n4(1), n4(1), n4(1))), box('stco', cat(z(4), n4(1), n4(base))))))
+			)
+		)
+	);
+	const file = cat(f, box('mdat', marker), box('moov', track));
+	try {
+		const o = cleanMp4(file);
+		assertEquals(hasMarker(o, 'GPS-STZ2'), false);
+	} catch (e) {
+		assert(e instanceof CleanError);
+	}
+});
+
 Deno.test('B5: GIF and PNG join parts without a number list', () => {
 	const src = Deno.readTextFileSync(new URL('./video-clean.ts', import.meta.url));
 	assert(!/const out: number\[\]/.test(src), 'GIF/PNG must not build a number list');

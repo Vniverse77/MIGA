@@ -162,6 +162,34 @@ Deno.test('B1: hand-over saves every upload caption and keeps a text whose previ
 	writer = false;
 	extracted.clearDraftFor(X);
 	assertEquals(loadDrafts()[X]?.text, 'text being sent');
+
+	localStorage.clear();
+	writer = true;
+	const two = new Function(
+		`
+		const { loadDrafts, saveDraftEntry, setDraft, deleteDraft, hasStoredIdentity, bytesToHex, previewSendingPeers, isPageWriter } = arguments[0];
+		let ready = true, erasing = false, replacingAccount = false, pageIdle = false, pageGate = false, identity = { secret: 1 };
+		let picked = null, pickedCaption = '', active = ${JSON.stringify(X)}, draft = '', replyTo = null, draftDirtyPeer = null, draftSaveTimer;
+		let drafts = loadDrafts();
+		const MAX_TEXT = 4000;
+		const $state = { snapshot: (x) => x };
+		${extractFn(src, 'canPersistDrafts')}
+		${extractFn(src, 'persistDraftFor')}
+		return {
+			persistDraftFor,
+			setDraftMap(peer, text) { drafts = setDraft(drafts, peer, text, null); },
+			getDrafts() { return drafts; }
+		};
+		`
+	)({ loadDrafts, saveDraftEntry, setDraft, deleteDraft, hasStoredIdentity, bytesToHex, previewSendingPeers, isPageWriter });
+	two.setDraftMap(X, 'caption in the open chat');
+	two.persistDraftFor(X);
+	two.setDraftMap(Y, 'caption in another chat');
+	two.persistDraftFor(Y);
+	assertEquals(loadDrafts()[X]?.text, 'caption in the open chat');
+	assertEquals(loadDrafts()[Y]?.text, 'caption in another chat');
+	const keep = halt.split('const keepCaption')[1]?.split('for (const item of uploads)')[0] ?? '';
+	assert(keep.includes('persistDraftFor'), 'keepCaption must persist each chat before the next setDraft');
 });
 
 Deno.test('N6: erase on an idle lock screen takes over first', async () => {
