@@ -5,7 +5,7 @@ Turkish version: TERMS.tr.md. Rendered at /terms in the web app; this comment is
 -->
 # MIGA Terms of Use
 
-Last updated: 2026-12-22
+Last updated: 2026-12-26
 
 > **The short version**
 > MIGA is a free, experimental, encrypted messenger. Be a decent human, send nothing illegal, do not spam or attack

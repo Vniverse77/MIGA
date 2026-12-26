@@ -4,7 +4,7 @@ Not legal advice; no lawyer has reviewed it yet.
 -->
 # KVKK Information Notice (English summary)
 
-Last updated: 2026-12-22
+Last updated: 2026-12-26
 
 > **The short version**
 > Turkish law (KVKK, Law No. 6698, Art. 10) requires a notice in Turkish. This is a summary. MIGA asks for no account,

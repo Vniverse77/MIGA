@@ -3,7 +3,7 @@ Hukuki tavsiye değildir; henüz bir avukat incelemedi. 6698 sayılı Kanun m. 1
 -->
 # KVKK Aydınlatma Metni
 
-Son güncelleme: 2026-12-22
+Son güncelleme: 2026-12-26
 
 > **Kısaca**
 > MIGA hesap, telefon veya e-posta istemez. İşlenen kişisel veri çok azdır: IP adresin (yalnızca bellekte), gönderen ve

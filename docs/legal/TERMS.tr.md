@@ -6,7 +6,7 @@ orada görünmez.
 -->
 # MIGA Kullanım Koşulları
 
-Son güncelleme: 2026-12-22
+Son güncelleme: 2026-12-26
 
 > **Kısaca**
 > MIGA ücretsiz, deneysel, şifreli bir mesajlaşma uygulamasıdır. Düzgün davran, yasa dışı bir şey gönderme, spam yapma

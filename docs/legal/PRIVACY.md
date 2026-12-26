@@ -5,7 +5,7 @@ Turkish version: PRIVACY.tr.md. Turkish KVKK notice: KVKK.tr.md. Rendered at /pr
 -->
 # MIGA Privacy Policy
 
-Last updated: 2026-12-22
+Last updated: 2026-12-26
 
 > **The short version**
 > No accounts, no phone number, no e-mail, no ads, no analytics, and your data is never sold. The relay cannot read

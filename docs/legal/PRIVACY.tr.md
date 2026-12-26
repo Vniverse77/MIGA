@@ -5,7 +5,7 @@ incelemedi; aşağıda "pending legal review" işaretli maddeler açıktır.
 -->
 # MIGA Gizlilik Politikası
 
-Son güncelleme: 2026-12-22
+Son güncelleme: 2026-12-26
 
 > **Kısaca**
 > Hesap yok, telefon numarası yok, e-posta yok, reklam yok, analitik yok ve verilerin satılmaz. Aktarıcı (relay)

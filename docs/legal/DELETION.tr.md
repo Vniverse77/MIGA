@@ -4,7 +4,7 @@ AVUKAT İNCELEMESİ İÇİN TASLAK. Hukuki tavsiye değildir. MIGA kodundan (web
 -->
 # MIGA: Verilerini Sil
 
-Son güncelleme: 2026-12-16
+Son güncelleme: 2026-12-26
 
 > **Kısaca**
 > MIGA'da hesap yok, kapatılacak bir hesap da yok. Kimliğin cihazındaki bir anahtardır. Uygulamada cihazı temizlersen

@@ -5,7 +5,7 @@ makamlar ve hukuki yükümlülükler bir avukatça doğrulanmalıdır.
 -->
 # MIGA: Çocuk Güvenliği Standartları
 
-Son güncelleme: 2026-12-22
+Son güncelleme: 2026-12-26
 
 > **Kısaca**
 > Çocukların cinsel istismarına ve sömürülmesine (CSAE), çocuk istismarı materyaline (CSAM) karşı sıfır toleransımız

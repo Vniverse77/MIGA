@@ -5,7 +5,7 @@ Turkish version: CHILD-SAFETY.tr.md. Rendered at /child-safety; this comment is 
 -->
 # MIGA: Child Safety Standards
 
-Last updated: 2026-12-22
+Last updated: 2026-12-26
 
 > **The short version**
 > We have zero tolerance for child sexual abuse and exploitation (CSAE), including child sexual abuse material

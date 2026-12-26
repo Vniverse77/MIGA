@@ -4,7 +4,7 @@ Turkish version: DELETION.tr.md. Rendered at /data-deletion; this comment is not
 -->
 # MIGA: Delete Your Data
 
-Last updated: 2026-12-16
+Last updated: 2026-12-26
 
 > **The short version**
 > MIGA has no accounts, so there is no account to close. Your identity is a key on your device. Erase the device in
