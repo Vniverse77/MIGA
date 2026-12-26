@@ -106,7 +106,7 @@ geri alınamaz. "Bu cihazı temizle" anahtarını, kişilerini, sohbetlerini, pr
 
 **Uygulama kilidi:** açarsan parmak izini veya yüzünü MIGA değil, telefonun kontrol eder. MIGA yalnızca kontrolün başarılı olup olmadığını öğrenir, parmak izi veya yüz verisi almaz. Kilidin ayarları bu cihazda kalır, yedeğe girmez. Kilit ekranı gizler, cihazda saklanan anahtarları şifrelemez.
 
-**Yedek dosyası:** parola belirlersen MIGA anahtarının, kişilerinin ve sohbet yazılarının şifreli bir yedeğini tutar. Android 10 ve üzerinde Documents/MIGA klasöründe, diğerlerinde senin seçtiğin yerdedir. Onu yalnızca parolan açar, dosya bize hiç gelmez. Cihazı temizlesen veya uygulamayı kaldırsan da dosya orada kalır; istemiyorsan kendin sil.
+**Yedek dosyası:** Parola belirlersen MIGA gizli anahtarını şifreli bir dosyaya kaydeder. Yedekleme tercihlerine göre dosyada kişilerin, profilin ve profil fotoğrafın, grupların, bireysel ve grup sohbetlerindeki yazışmaların, engelleme ve sessize alma listelerin, sabitlediğin sohbetler ve mesajlar ile ayarların da yer alabilir. Mesaj ekleri yedeklenmez. Android 10 ve üzerinde Documents/MIGA klasöründe, diğerlerinde senin seçtiğin yerdedir. Onu yalnızca parolan açar, dosya bize hiç gelmez. Cihazı temizlesen veya uygulamayı kaldırsan da dosya orada kalır; istemiyorsan kendin sil.
 
 ## 8. İşleme amacı ve hukuki sebep
 

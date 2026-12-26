@@ -106,7 +106,7 @@ same 30-day maximum. A full step-by-step guide is on the [data deletion page](/d
 
 **App lock:** if you turn it on, your phone checks your fingerprint or face, not MIGA. MIGA only learns whether the check worked and never receives fingerprint or face data. The settings of the lock stay on this device and are not part of a backup. The lock hides the screen; it does not encrypt the keys stored on the device.
 
-**Backup file:** if you set a passphrase, MIGA keeps an encrypted backup of your key, contacts and chat texts. On Android 10 and newer it is in the Documents/MIGA folder, elsewhere in the place you choose. Only your passphrase opens it, and we never receive it. The file stays there after you erase the device or remove the app; delete it yourself if you no longer want it.
+**Backup file:** If you set a passphrase, MIGA saves your secret key in an encrypted file. Depending on your backup settings, the file can also contain your contacts, profile and profile photo, groups, text from individual and group chats, blocked and muted lists, pinned chats and messages, and settings. Message attachments are excluded. On Android 10 and newer it is in the Documents/MIGA folder, elsewhere in the place you choose. Only your passphrase opens it, and we never receive it. The file stays there after you erase the device or remove the app; delete it yourself if you no longer want it.
 
 ## 8. Why we process data, and the legal basis
 
