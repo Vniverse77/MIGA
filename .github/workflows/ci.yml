@@ -1,0 +1,28 @@
+name: CI
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+permissions:
+  contents: read
+jobs:
+  test:
+    name: Relay and web
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: relay/go.mod
+          cache-dependency-path: relay/go.sum
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.10
+      - run: go vet ./... && go test ./...
+        working-directory: relay
+      - run: deno install --frozen --node-modules-dir=auto
+        working-directory: web
+      - run: deno task check && deno task test && deno task build
+        working-directory: web

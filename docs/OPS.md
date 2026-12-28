@@ -111,3 +111,10 @@ Restore: stop the service, `gunzip -c miga-<ts>.db.gz > /var/lib/miga/miga.db`, 
   (10 MB, 7 files, compressed, daily).
 
 The relay logs no addresses, IPs or message ids.
+
+### Vision releases after the systemd migration
+
+Open a pull request to master and merge after the required **Relay and web**
+check passes. Build from that merged master revision. Run the usual release
+script with `MIGA_LAYOUT=hardened` so it deploys to systemd and /srv/miga/web.
+Administrators retain the direct-push exception for release recovery.
