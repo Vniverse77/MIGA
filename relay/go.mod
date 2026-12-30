@@ -3,7 +3,7 @@ module github.com/Vniverse77/MIGA/relay
 go 1.26.0
 
 require (
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.17
 	modernc.org/sqlite v1.62.0
 )
 
