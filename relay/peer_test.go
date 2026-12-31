@@ -99,10 +99,11 @@ func TestSlowReceiver(t *testing.T) {
 	s.mu.RLock()
 	for p := range s.clients[slow.addr] {
 		p.mu.Lock()
-		q, missing := len(p.queue), p.missing
+		q, backlog, missing, reading := len(p.queue), len(p.backlog), p.missing, p.gone != nil
 		p.mu.Unlock()
-		if q > peerQueue || missing == nothingNew {
-			t.Fatalf("queue %d, missing %d", q, missing)
+		// The rest is still marked as missing, or the writer is already reading it from the database.
+		if q > peerQueue || missing == nothingNew && backlog == 0 && !reading {
+			t.Fatalf("queue %d, backlog %d, missing %d", q, backlog, missing)
 		}
 	}
 	s.mu.RUnlock()
